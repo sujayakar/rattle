@@ -1,0 +1,126 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each stage of `fast` leaves for the next (NOTES.md, Proof: "The contracts to state"). These
+-- are the structural halves of the stage contracts: which splats there are, in which order, and
+-- which tiles list them. What a splat's numbers mean against the spec's (plain's `Shadows`, with
+-- fast's own bounds) is not stated yet.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.fast.types use Worker, project-Place, project-Splat
+from RattleFloats.Value use IsFinite
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from native.Bool use leb, ltb
+from std.List use List, Perm, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- How many Gaussians a chunk of `project` holds (`CHUNK` in lib.rt).
+abbrev pub chunk : ℕ
+chunk = 2048
+
+-- Every number of a splat is finite: what the rasterizer's NaN goals need.
+abbrev pub Finite : project-Splat → Type 0
+Finite s =
+    IsFinite s.x × IsFinite s.y × IsFinite s.s × IsFinite s.w × IsFinite s.iw × IsFinite s.ic
+    × IsFinite s.reach × IsFinite s.fade × IsFinite s.red × IsFinite s.green × IsFinite s.blue
+    × IsFinite s.hy
+
+-- A key is the f32 bits of the splat's depth above its slot; its slot is its place's id.
+abbrev pub slot : ℕ → ℕ
+slot key = key % 2 ^ 32
+
+abbrev pub top : ℕ → ℕ
+top key = key / 2 ^ 32
+
+-- What one call of `project_all` leaves at the starts of its buffers: `count` splats, each
+-- finite, each with its place and key, the k-th in slot `first + k` (its index in the frame's
+-- buffers), so that the keys of a chunk are in scene order, which the sort keeps.
+abbrev pub Projected :
+    (first n count : ℕ) → List project-Splat → List project-Place → List ℕ → Type 0
+Projected first n count splats places keys =
+    (count ≤ n)
+    × ((k : ℕ) → k < count → (s : project-Splat) → get_elem? splats k ≡ some s → Finite s)
+    × ((k : ℕ) → k < count → (p : project-Place) → get_elem? places k ≡ some p → p.id ≡ first + k)
+    × ((k : ℕ) → k < count → (key : ℕ) → get_elem? keys k ≡ some key → slot key ≡ first + k)
+
+-- The visible keys, chunk by chunk: chunk j's are the first `counts[j]` of its slots.
+abbrev pub shown : (j : ℕ) → List ℕ → List ℕ → List ℕ
+shown _ [] _ = []
+shown j (c ∷ rest) keys = take c (drop (j * chunk) keys) ++ shown (suc j) rest keys
+
+-- A list in rising order.
+abbrev pub Rising : List ℕ → Type 0
+Rising keys = (k : ℕ) → (a b : ℕ) → get_elem? keys k ≡ some a → get_elem? keys (suc k) ≡ some b
+    → a ≤ b
+
+-- What `bins::sort` gives: the visible keys, in rising order. As the slots in the low 32 bits
+-- rise through the input (`Projected`), this is the stable order by the depth's bits (FACT
+-- order). `sorted` is the first `count` of the buffer that `sort` names in its result.
+abbrev pub Sorts : (counts keys sorted : List ℕ) → Type 0
+Sorts counts keys sorted = Perm (shown 0 counts keys) sorted × Rising sorted
+
+-- Whether a place's region meets tile (tx, ty): inside its box, and, for a box more than one
+-- tile wide and high, inside the columns that `project` stored for that row of tiles, as
+-- first | last << 16 at `at`'s start in its worker's ranges.
+abbrev pub within : Option ℕ → ℕ → Bool
+within (some range) tx = leb (range % 2 ^ 16) tx && leb tx (range / 2 ^ 16)
+within none _ = false
+
+abbrev pub columns : Option (List ℕ) → ℕ → ℕ → Bool
+columns (some row) at tx = within (get_elem? row at) tx
+columns none _ _ = false
+
+abbrev pub meets : List (List ℕ) → project-Place → (tx ty : ℕ) → Bool
+meets ranges p tx ty =
+    leb p.x0 tx && leb tx p.x1 && leb p.y0 ty && leb ty p.y1
+    && (leb p.x1 p.x0 || leb p.y1 p.y0
+        || columns (get_elem? ranges (p.at / 2 ^ 28)) (p.at % 2 ^ 28 + (ty - p.y0)) tx)
+
+-- The ids of the places that meet a tile, in the order of `places`.
+abbrev pub listed : List (List ℕ) → List project-Place → (tx ty : ℕ) → List ℕ
+listed _ [] _ _ = []
+listed ranges (p ∷ rest) tx ty = cond (meets ranges p tx ty) [ p.id ] [] ++ listed ranges rest tx ty
+
+-- What `bins::bin` gives when it returns `some total`: tile t = ty·columns + tx lists, from
+-- `starts[t]` to `starts[t + 1]` of `list`, exactly the ids of the places that meet it, in order.
+abbrev pub Bins :
+    List (List ℕ) → List project-Place → (columns rows total : ℕ) → (starts list : List ℕ) → Type 0
+Bins ranges places columns rows total starts list =
+    (get_elem? starts (columns * rows) ≡ some total)
+    × ((tx ty : ℕ) → tx < columns → ty < rows → (a b : ℕ)
+        → get_elem? starts (ty * columns + tx) ≡ some a
+        → get_elem? starts (ty * columns + tx + 1) ≡ some b
+        → take (b - a) (drop a list) ≡ listed ranges places tx ty)
+
+-- What `sort` needs of the workers: some worker that found splats has a least bit pattern no
+-- larger than each visible key's top half, and some has a greatest no smaller (`project` keeps
+-- these per worker, and `Frame::sort` folds them into worker 0).
+abbrev pub Spans : List Worker → List ℕ → Type 0
+Spans workers keys = (k key : ℕ) → get_elem? keys k ≡ some key
+    → ((i : ℕ) × (w : Worker) × (get_elem? workers i ≡ some w) × (w.found ≡ true) × (w.low ≤ top key))
+      × ((i : ℕ) × (w : Worker) × (get_elem? workers i ≡ some w) × (w.found ≡ true) × (top key ≤ w.high))
+
+-- The workers' counts of the splats that meet tile t, summed.
+abbrev pub tally : List Worker → ℕ → ℕ
+tally [] _ = 0
+tally (w ∷ rest) t = get_or w.counts t 0 + tally rest t
+
+-- What `bin` needs of `project` (FACT counts, bins): every box inside the picture's tiles, a
+-- wide box's columns stored for each of its rows of tiles inside the box, and each tile's count
+-- exactly the places that meet it.
+abbrev pub Boxed : List (List ℕ) → List project-Place → (columns rows : ℕ) → Type 0
+Boxed ranges places columns rows = (k : ℕ) (p : project-Place) → get_elem? places k ≡ some p
+    → (p.x0 ≤ p.x1) × (p.x1 < columns) × (p.y0 ≤ p.y1) × (p.y1 < rows)
+      × (p.x0 < p.x1 → p.y0 < p.y1 → (ty : ℕ) → p.y0 ≤ ty → ty ≤ p.y1
+          → (row : List ℕ) × (range : ℕ) × (get_elem? ranges (p.at / 2 ^ 28) ≡ some row)
+            × (get_elem? row (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some range)
+            × (range / 2 ^ 16 ≤ p.x1))
+
+abbrev pub Counted : List Worker → List (List ℕ) → List project-Place → (columns rows : ℕ) → Type 0
+Counted workers ranges places columns rows =
+    ((i : ℕ) (w : Worker) → get_elem? workers i ≡ some w → columns * rows ≤ length w.counts)
+    × ((tx ty : ℕ) → tx < columns → ty < rows
+        → tally workers (ty * columns + tx) ≡ length (listed ranges places tx ty))

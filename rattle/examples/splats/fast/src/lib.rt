@@ -56,11 +56,9 @@ where
     logic l
     requires { Tame scene.now camera.now }
 {
-    // The error budget needs every term of the sum at a pixel to be at least 0 (NOTES.md):
-    // colours are, but a background may not be, and then plain draws the picture. Plain's
-    // picture is strict at 1/1000000, so it is strict and standard at 1/1000 too.
-    let back = camera.background;
-    if back.red < 0.0 || back.green < 0.0 || back.blue < 0.0 {
+    // The demo (`demo fast`) goes through the same steps and the same three tests, so as to time
+    // the stages; keep the two in step.
+    if declines(camera) {
         return plain::render(scene, camera);
     }
     // Asking the system how many cores there are is IO, which a contract can't speak of; the
@@ -77,6 +75,16 @@ where
         return plain::render(scene, camera);
     }
     frame.raster()
+}
+
+/// Whether `render` gives the scene to `plain::render` before projecting it. The error budget
+/// needs every term of the sum at a pixel to be at least 0 (NOTES.md): colours are, but a
+/// background may not be, and then plain draws the picture. Plain's picture is strict at
+/// 1/1000000, so it is strict and standard at 1/1000 too. The other two hand-overs are
+/// `Frame::wild` after `project` and `Frame::crowded` after `bin`.
+pub fn declines(camera: &Camera) -> bool {
+    let back = camera.background;
+    back.red < 0.0 || back.green < 0.0 || back.blue < 0.0
 }
 
 /// How many threads `render` uses.

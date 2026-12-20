@@ -1,0 +1,50 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `each` runs `work` on every part: the halves' postconditions join into one for the whole.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Threads ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, get_elem?, length, length-take_of_le, take, take-append-drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_take
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from RattleGenerated.Prelude use ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub threads-each_from-returns-clause-done {𝓁} : needs.threads-each_from-returns-clause-done-goal {𝓁}
+threads-each_from-returns-clause-done generics known i a b ha hb =
+    let split = known.split_at_mut-low.ensures in
+    let posts = known.join.ensures.value in
+    let low = posts.0.lower in
+    let high = posts.1.lower in
+    let cases : (i < known.middle.result) ⊎ (known.middle.result ≤ i) = omega in
+    elim cases [
+      inl lt ↦
+        let lo = known.split_at_mut-low.result.0 in
+        let size : length lo.old ≡ known.middle.result =
+            ap length split.front ∙ length-take_of_le known.middle.result known.args.parts.old omega in
+        let ha2 : get_elem? lo.old i ≡ some a =
+            ap (λ l. get_elem? l i) split.front ∙ at_take known.args.parts.old known.middle.result i lt ∙ ha in
+        let lt2 : i < length lo.new = omega (low.value, size, lt) in
+        let hb2 : get_elem? lo.new i ≡ some b =
+            sym (at_front lo.new known.split_at_mut-low.result.1.new i lt2)
+            ∙ ap (λ l. get_elem? l i) (sym split.writes_back ∙ sym known.end-parts) ∙ hb in
+        low.unnamed-2 i a b ha2 hb2
+    | inr ge ↦
+        let lo = known.split_at_mut-low.result.0 in
+        let hi = known.split_at_mut-low.result.1 in
+        let j = i - known.middle.result in
+        let size : length lo.old ≡ known.middle.result =
+            ap length split.front ∙ length-take_of_le known.middle.result known.args.parts.old omega in
+        let whole : lo.old ++ hi.old ≡ known.args.parts.old =
+            rw (split.front, split.rest) (take-append-drop known.middle.result known.args.parts.old) in
+        let ha3 : get_elem? hi.old j ≡ some a =
+            sym (at_back lo.old hi.old i j (omega (size, ge))) ∙ ap (λ l. get_elem? l i) whole ∙ ha in
+        let hb3 : get_elem? hi.new j ≡ some b =
+            sym (at_back lo.new hi.new i j (omega (low.value, size, ge)))
+            ∙ ap (λ l. get_elem? l i) (sym split.writes_back ∙ sym known.end-parts) ∙ hb in
+        let shift : known.args.first + i ≡ known.args.first + known.middle.result + j = omega ge in
+        rw shift (high.unnamed-2 j a b ha3 hb3) ]

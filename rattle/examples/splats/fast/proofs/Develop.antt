@@ -1,0 +1,24 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `develop`'s offsets into the picture fit in a u32: the picture is at most 32768 by 32768.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Develop ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Nat use mul-le-mul
+
+pub raster-impl-Tile-develop-overflow_mul-at {𝓁} : needs.raster-impl-Tile-develop-overflow_mul-at-goal {𝓁}
+raster-impl-Tile-develop-overflow_mul-at known =
+    let fits = known.requires.fits in
+    let p : (known.args.y0 + known.loop-r.r) * known.args.width ≤ 32768 * 32768 =
+        mul-le-mul {n₂ = 32768} {m₂ = 32768} (omega) (omega) in
+    omega
+
+pub raster-impl-Tile-develop-overflow_add-at-2 {𝓁} : needs.raster-impl-Tile-develop-overflow_add-at-2-goal {𝓁}
+raster-impl-Tile-develop-overflow_add-at-2 known =
+    let fits = known.requires.fits in
+    let p : (known.args.y0 + known.loop-r.r) * known.args.width ≤ 32768 * 32768 =
+        mul-le-mul {n₂ = 32768} {m₂ = 32768} (omega) (omega) in
+    omega

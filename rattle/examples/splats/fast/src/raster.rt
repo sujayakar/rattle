@@ -16,9 +16,14 @@
 //! light left is the background's weight wherever the pixel stopped (FACT stop in NOTES.md).
 
 use crate::project::{Splat, TILE, WIDE};
+use core::num::casts::FloatCast;
 use core::simd::StdFloat;
 use core::simd::prelude::*;
 use model::{Color, Rgb};
+
+ghost { from Rattle.fast.specs.Stages use Finite };
+ghost { from Rattle.fast.types use project-Splat as SplatOf };
+ghost { from native.List use get_elem? };
 
 /// Vectors in a row of the tile (columns of vectors), and in the tile.
 const ACROSS: usize = (WIDE / 8) as usize;
@@ -164,6 +169,7 @@ impl Tile {
     /// of its pixels in the picture.
     pub fn draw_all(&mut self, splats: &[Splat], list: &[u32], x0: u32, y0: u32, columns: u32, rows: u32)
         requires { columns ≤ 16 × 1 ≤ rows × rows ≤ 64 }
+        requires finite { (k : ℕ) (s : SplatOf) → get_elem? splats.now k ≡ Some s → Finite s }
     {
         self.start(columns, rows);
         let lanes = f32x8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
@@ -181,10 +187,9 @@ impl Tile {
         }
         // The rows' numbers of the current splat, by groups of eight rows; only the groups that
         // the splat sets up are read.
-        let zero = f32x8::splat(0.0);
-        let mut lines = [zero; GROUPS];
-        let mut spans = [zero; GROUPS];
-        let mut bases = [zero; GROUPS];
+        let mut lines = [0.0f32; 8 * GROUPS];
+        let mut spans = [0.0f32; 8 * GROUPS];
+        let mut bases = [0.0f32; 8 * GROUPS];
         let mut i = 0;
         let mut chunk = [splats[list[0] as usize]; CHUNK];
         let mut filled = 0;
@@ -220,18 +225,18 @@ impl Tile {
             // the lane nearest the centre line is within the span, by f32 arithmetic; this only
             // chooses the vectors, whose lanes then decide for themselves, so an error here can
             // only drop lanes at the edge of the region (FACT vectors in NOTES.md).
-            let centre = (splat.x - fx0) as f32;
+            let centre = round32(splat.x - fx0);
             let ic = f32x8::splat(splat.ic);
             let reach = f32x8::splat(splat.reach);
             let w = f32x8::splat(splat.w);
-            let s = f32x8::splat(splat.s as f32);
+            let s = f32x8::splat(round32(splat.s));
             let zero = f32x8::splat(0.0);
             let eighth = f32x8::splat(-1.0 / 16.0) * ic;
             let fade = f32x8::splat(splat.fade);
             let mut reached = [0u64; ACROSS];
             let mut j = 0;
             while first + 8 * j <= last {
-                let dy = eight + f32x8::splat(((first + 8 * j) as f64 + fy0 - splat.y) as f32);
+                let dy = eight + f32x8::splat(round32((first + 8 * j) as f64 + fy0 - splat.y));
                 let dy2 = dy * dy;
                 let t = reach - dy2 * ic;
                 let span = w * t;
@@ -246,9 +251,10 @@ impl Tile {
                     reached[v] |= (hit as u64) << (first + 8 * j);
                     v += 1;
                 }
-                lines[j as usize] = line;
-                spans[j as usize] = span;
-                bases[j as usize] = dy2.mul_add(eighth, fade);
+                let at = 8 * j as usize;
+                line.copy_to_slice(&mut lines[at..]);
+                span.copy_to_slice(&mut spans[at..]);
+                dy2.mul_add(eighth, fade).copy_to_slice(&mut bases[at..]);
                 j += 1;
             }
             // Rows past the last are no part of the splat or of the tile (TILE is at most 64).
@@ -278,8 +284,7 @@ impl Tile {
                         let row = m.trailing_zeros() as usize;
                         m &= m - 1;
                         let r = row - first as usize;
-                        let (g, k) = (r / 8, r % 8);
-                        let (line, span, base) = (lines[g].as_array()[k], spans[g].as_array()[k], bases[g].as_array()[k]);
+                        let (line, span, base) = (lines[r], spans[r], bases[r]);
                         self.draw(v * TILE as usize + row, sides[v] - f32x8::splat(line), span, scale, f32x8::splat(base), red, green, blue);
                     }
                     v += 1;
@@ -297,9 +302,9 @@ impl Tile {
                         let dy = (row as f64 + fy0) - splat.y;
                         let base = dy * dy * ic;
                         let span = wide * (reach - base);
-                        let line8 = f32x8::splat((centre + splat.s * dy) as f32);
-                        let base8 = f32x8::splat((base * (-1.0 / 16.0) + splat.fade as f64) as f32);
-                        self.draw(v * TILE as usize + row, sides[v] - line8, span as f32, scale, base8, red, green, blue);
+                        let line8 = f32x8::splat(round32(centre + splat.s * dy));
+                        let base8 = f32x8::splat(round32(base * (-1.0 / 16.0) + splat.fade as f64));
+                        self.draw(v * TILE as usize + row, sides[v] - line8, round32(span), scale, base8, red, green, blue);
                     }
                     v += 1;
                 }
@@ -311,6 +316,10 @@ impl Tile {
     /// pixels each, from its row y0 on.
     pub fn develop(&self, out: &mut [Color], width: u32, x0: u32, y0: u32, columns: u32, rows: u32, background: Rgb)
         requires { rows ≤ 64 }
+        requires fits {
+            x0 + columns ≤ width × y0 + rows ≤ 32768 × width ≤ 32768
+            × (y0 + rows) * width ≤ length out.old
+        }
     {
         let mut r = 0;
         while r < rows {
@@ -328,9 +337,9 @@ impl Tile {
                     let column = v * 8 + lane;
                     if column < columns {
                         line[column as usize] = Color {
-                            red: red[lane as usize] as u8,
-                            green: green[lane as usize] as u8,
-                            blue: blue[lane as usize] as u8,
+                            red: byte(red[lane as usize]),
+                            green: byte(green[lane as usize]),
+                            blue: byte(blue[lane as usize]),
                         };
                     }
                     lane += 1;
@@ -356,3 +365,16 @@ fn levels(v: f32x8) -> [f32; 8] {
     (f32x8::splat(255.0) * clamped + f32x8::splat(0.5)).to_array()
 }
 
+/// The f32 nearest x. The code means to round here (NOTES.md, the error budget); a plain `as`
+/// would ask that x be an f32 already. Compiles to the same conversion.
+#[inline(always)]
+fn round32(x: f64) -> f32 {
+    FloatCast::cast(x)
+}
+
+/// The whole part of v, saturated to 0..255: the byte of 255 v + 1/2 that `develop` means (a plain
+/// `as` would ask that v be whole already).
+#[inline(always)]
+fn byte(v: f32) -> u8 {
+    FloatCast::cast(v)
+}

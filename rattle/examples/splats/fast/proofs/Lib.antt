@@ -7,3 +7,9 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 -- It answers every goal that it can, such as that no integer overflows and no index is out of
 -- bounds. NOTES.md (Proof) lists what it leaves.
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- `threads::each` composes the parts' postconditions.
+pub mod Threads
+
+-- `develop`'s offsets.
+pub mod Develop

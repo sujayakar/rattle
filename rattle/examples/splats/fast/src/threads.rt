@@ -8,10 +8,17 @@
 
 use std::thread;
 
+ghost { from native.List use get_elem? };
+
 /// Calls `work(i, &mut parts[i])` for every i, each on a thread of its own (this one does the
 /// last), and returns once all have returned.
 pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
     requires { (a : _) → F-Fn.pre work.now a }
+    ensures same_length { length parts.new ≡ length parts.old }
+    ensures done {
+        (i : ℕ) (a b : W) → get_elem? parts.old i ≡ Some a → get_elem? parts.new i ≡ Some b
+        → F-Fn.post work.now (i, record { old = a; new = b }) tt
+    }
 {
     each_from(0, parts, work)
 }
@@ -20,6 +27,11 @@ pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
 fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W], work: &F)
     requires { (a : _) → F-Fn.pre work.now a }
     requires { first + length parts.old < 2 ^ 64 }
+    ensures same_length { length parts.new ≡ length parts.old }
+    ensures done {
+        (i : ℕ) (a b : W) → get_elem? parts.old i ≡ Some a → get_elem? parts.new i ≡ Some b
+        → F-Fn.post work.now (first + i, record { old = a; new = b }) tt
+    }
 {
     let n = parts.len();
     if n == 0 {
@@ -35,10 +47,20 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
         move ||
             requires { (a : _) → F-Fn.pre work.now a }
             requires { first + length low.old < 2 ^ 64 }
+            ensures { length low.new ≡ length low.old }
+            ensures {
+                (i : ℕ) (a b : W) → get_elem? low.old i ≡ Some a → get_elem? low.new i ≡ Some b
+                → F-Fn.post work.now (first + i, record { old = a; new = b }) tt
+            }
         { each_from(first, low, work) },
         move ||
             requires { (a : _) → F-Fn.pre work.now a }
             requires { first + middle + length high.old < 2 ^ 64 }
+            ensures { length high.new ≡ length high.old }
+            ensures {
+                (i : ℕ) (a b : W) → get_elem? high.old i ≡ Some a → get_elem? high.new i ≡ Some b
+                → F-Fn.post work.now (first + middle + i, record { old = a; new = b }) tt
+            }
         { each_from(first + middle, high, work) },
     );
 }

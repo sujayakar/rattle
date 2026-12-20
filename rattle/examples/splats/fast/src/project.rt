@@ -27,6 +27,8 @@ use core::simd::prelude::*;
 use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
+ghost { from Rattle.fast.specs.Stages use Projected };
+
 /// A Gaussian as the rasterizer sees it, in 64 bytes.
 #[derive(Clone, Copy)]
 pub struct Splat {
@@ -524,7 +526,9 @@ pub fn project_all(
     ranges: &mut Vec<u32>,
     counts: &mut [u32],
     worker: u32,
-) -> (usize, u32, u32, bool) {
+) -> (usize, u32, u32, bool)
+    ensures stage { Projected first (length gaussians.now) result.0 splats.new places.new keys.new }
+{
     let n = gaussians.len();
     let (mut count, mut low, mut high) = (0, u32::MAX, 0u32);
     let mut bright = 0.0f64;

@@ -11,12 +11,20 @@ use crate::{CHUNK, Worker};
 use crate::project::{Place, TILE};
 use crate::threads::{self, take};
 
+ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, Sorts, Spans, shown };
+
 /// Sorts the visible splats by depth, stably, by the keys' upper halves (the bits of the f32 of
 /// the depth, FACT order in NOTES.md), in passes of up to 12 bits over the bits in which the
 /// keys differ. The keys' lower halves are the splats' slots. At first chunk j's keys are
 /// `keys[j CHUNK ..]`, `counts[j]` of them; at the end all `visible` are in order in `spare` if
 /// this returns true, and in `keys` if false.
-pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mut [u64], visible: usize) -> bool {
+pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mut [u64], visible: usize) -> bool
+    requires parts { 0 < length workers.old }
+    requires visible { length (shown 0 counts.now keys.old) ≡ visible }
+    requires room { visible ≤ length keys.old × visible ≤ length spare.old }
+    requires spans { Spans workers.old (shown 0 counts.now keys.old) }
+    ensures stage { Sorts counts.now keys.old (take visible (cond result spare.new keys.new)) }
+{
     let parts = workers.len();
     let (mut low, mut high) = (u32::MAX, 0u32);
     let mut i = 0;
@@ -192,7 +200,15 @@ pub fn bin(
     rows_count: u32,
     starts: &mut Vec<u32>,
     list: &mut Vec<u32>,
-) -> Option<usize> {
+) -> Option<usize>
+    requires parts { 0 < length workers.old }
+    requires size { columns_count * rows_count < 2 ^ 31 }
+    requires boxed { Boxed ranges.now places.now columns_count rows_count }
+    requires counted { Counted workers.old ranges.now places.now columns_count rows_count }
+    ensures stage {
+        (total : ℕ) → result ≡ Some total → Bins ranges.now places.now columns_count rows_count total starts.new list.new
+    }
+{
     let tiles = (columns_count * rows_count) as usize;
     let parts = workers.len();
     starts.clear();

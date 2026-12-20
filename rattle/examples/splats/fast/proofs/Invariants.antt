@@ -1,0 +1,21 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each loop keeps.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.given
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.List use length
+from std.Path use ◌≡◌
+
+-- `develop` writes rows of the picture inside `out`, and columns inside each row.
+abbrev pub raster-impl-Tile-develop {𝓁} : given.raster-impl-Tile-develop-given {𝓁, _}
+raster-impl-Tile-develop = record {
+  loop-r = λ now. (now.r ≤ now.rows) × (length now.out.old ≡ length now.args.out.old);
+  loop-v = λ now. (now.r < now.rows) × (length now.line.old ≡ now.columns)
+      × (length now.out.old ≡ length now.args.out.old);
+  loop-lane = λ now. (now.r < now.rows) × (length now.line.old ≡ now.columns)
+      × (length now.out.old ≡ length now.args.out.old);
+}

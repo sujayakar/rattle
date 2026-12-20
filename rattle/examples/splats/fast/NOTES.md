@@ -4,8 +4,8 @@
 tolerance of 1/1000 instead of 1/1000000: `result ∈ picture (strict (1 ÷ 1000))`. The capped mode
 has its own entry point, `fast::render_capped`, which states only `picture (standard (1 ÷ 1000))`,
 since a skip at q ≥ 9 is a standard rule and not a strict one. `fast` is built with
-`proved = False`. Nothing in it is proved yet; the Proof section below maps what is left. This
-file holds five things:
+`proved = False`. Of its proof only the threads (`threads.rt`) are done; the Proof section below
+maps what is left. This file holds five things:
 
 - why the default mode keeps to each strict rule, and the capped mode to the standard ones;
 - the error budget that the tolerance has to cover;
@@ -80,7 +80,9 @@ T(1 − α) < 10⁻⁴ + ε, and the pixel may stop there with the background ge
 strict, only because of the skip at q = 9. The capped mode keeps the default mode's order, which
 is also inside strict, but nothing needs that.
 
-Both fall back to `plain::render` (a negative background, or a colour above 16384, below). Its
+Both fall back to `plain::render` (a negative background, or a colour above 16384, below, or
+2³² pairs or more). `demo fast` takes the same three exits (`fast::declines`, `Frame::wild`,
+`Frame::crowded`), so the gate and `cex.py` test the path that carries the contract. Its
 contract is `picture (strict (1 ÷ 1_000_000))`, and a strict picture at 10⁻⁶ is a strict picture
 at 10⁻³, since the ε is any up to the tolerance: so `render`'s fallbacks are inside its contract
 as they stand. For `render_capped`'s standard contract the strict 10⁻⁶ alone is not quite
@@ -388,7 +390,7 @@ By function and kind, on the current tree:
 goals are the threads' bodies' own goals, which `each`'s `requires` hands to the caller; they are
 counted by what they ask.
 
-**(e) false as written, but not bugs:** in plain Rattle `x as f32` on an f64 asks that x be an
+**(e) false as written, but not bugs** (fixed in round five: `round32` and `byte` call `FloatCast::cast`, below): in plain Rattle `x as f32` on an f64 asks that x be an
 f32 exactly, and `v as u8` on a float that v be whole. `draw_all` has 6 such f64 → f32 casts
 (`centre`, `s`, `dy`, `line8`, `base8`, `span`), which round on purpose, and `develop` 3 casts to u8 of
 255 v + 1/2, which truncate on purpose. These goals are false for most inputs. The code does what
@@ -419,11 +421,11 @@ Gaussians, below 2³² under Tame) all hold given invariants that the code keeps
 - **(d).** `render`'s two `returns`, which need everything: the stage contracts below and the
   error budget of this file.
 
-### The contracts to state (not yet written)
+### The contracts to state
 
-None is stated yet: a contract written now would only add goals that nothing closes, and each
-needs predicates in `specs/` tied to `model/specs` and to plain's `Refines.antt`. In the order a
-proof needs them, each true for every tame input as far as this round can see:
+Round five stated the structural halves of 1, 2 and 4 (below, "Round five"); the rest are not
+written yet. In the order a proof needs them, each true for every tame input as far as this
+round can see:
 
 1. `project::project_all` (per chunk): for each Gaussian g of the chunk, either it is culled
    (`Culled`, or o ≤ 1/255, or its box holds no pixel centre) and has no splat, or its `Splat`
@@ -444,8 +446,7 @@ proof needs them, each true for every tame input as far as this round can see:
 6. `render`: from 1–5, `picture (strict (1 ÷ 1000))`, and from the fallbacks' contracts.
 
 The ray tracer's `fast/specs/Bands.antt` and `Threads.antt` show the shape for the threads: a
-per-part `ensures` that `each` composes. `each` would need an `ensures` over all parts
-(`F-Fn.post work (i, w)` for each i), which it does not state yet.
+per-part `ensures` that `each` composes. `each` now states it (round five) and proves it.
 
 ### Estimate of what is left
 
@@ -454,6 +455,131 @@ twenty runs a function), most of it in `draw_all`, `sort` and `bin`. The stage c
 their proofs: a few weeks, reusing plain's `Refines` and `facts`. Contract 5 and the float error
 budget (rows in f32, `exp16`, the f32 sums, the lazy stop) are the bulk: weeks to months, and the
 part most likely to need code changes (margins, or f64 where f32 can't be bounded cleanly).
+
+### Round five: render's path, the lane reads, the first stage contracts
+
+**The demo goes through `render`'s decisions.** `demo fast` drove `Frame` stage by stage and
+skipped `render`'s three exits to `plain::render`, so the gate and `cex.py` tested a path with no
+contract (on `loud`, background −672, it gave 128 where `render` hands the scene to plain, which
+gives 0). Now `render`'s private `draw` and the demo's `fast_mode` make the same calls in the
+same order with the same three tests: `fast::declines(camera)` (new, `pub`: a negative
+background), `Frame::wild()` after `project`, `Frame::crowded` after `bin`; a frame handed over
+is timed as "plain" and says why. The two copies of the sequence (five lines each) have to be
+kept in step; a comment in each says so. New modes: `fast-capped` (`render_capped`'s path, the
+same as `fast` with `SPLAT_CAP=1`), and `fast-render` / `fast-render-capped`, which call
+`fast::render` / `render_capped` themselves (8 threads, timed as a whole). Every camera 0–3 of the
+six scenes is the same bytes from `fast` (2 threads) as from `fast-render`, and from
+`fast-capped` as from `fast-render-capped` (cameras 0–1).
+
+*Thread count.* `render` uses `THREADS` = 8; the demo uses `SPLAT_THREADS` (default: every
+processor). The pictures are the same bytes at any count (`same.sh`, and the gate compares 1 and
+2), but nothing proves that. A proof of `render` needs nothing about it, since `render` fixes the
+count. For the demo's pictures to be covered by `render`'s theorem, either the stage contracts
+are stated for any count from 1 to 16 (as they are written: none mentions the count) and
+`render`'s proof is made generic in it (a private `draw_with(threads)` that `render` calls with
+8 and the demo with its own), or the demo calls `fast-render`. The stage contracts below are
+written so that the first works.
+
+`cex.py check … fast` on this build: 0 misses on all five scenes (`loud` goes to plain and gives
+0; `dim` 160 in 159..161). The demo of 0f91b3e9f missed `loud` (128) and `dim` (162); that of
+cde8f9e19 (exact m, demo still stage by stage) misses neither, since `loud`'s error came from m.
+
+**The raster's lane reads, won back safely.** The groups' `lines`, `spans` and `bases` are now
+flat `[f32; 64]` arrays, each group's vector stored with `copy_to_slice(&mut lines[8 j..])` (one
+store; its contract is `slice.new ≡ self ++ drop 8 slice.old`), and read back as `lines[r]`.
+No transmute, no `as_array`; the bound goal `8 j ≤ 64` replaces `j < 8`, so the goal count is
+unchanged. Same bytes. Time, 1 thread on CPU 0, lower median of 3 alternated runs, mean of
+cameras 0 and 1, ms (`abn.py` in the scratch directory):
+
+| scene | stage | 67c23a720 (transmute, pool) | 0f91b3e9f (`as_array`) | cde8f9e19 (+ exact m) | this round |
+|---|---|---|---|---|---|
+| bicycle | raster | 122.8 | 130.2 | 130.2 | 124.7 |
+| bicycle | total | 220.0 | 233.3 | 228.2 | 220.3 |
+| saint-germain-villas | raster | 83.8 | 89.5 | 89.8 | 85.0 |
+| saint-germain-villas | total | 128.4 | 133.8 | 135.8 | 127.9 |
+
+Writing the flat arrays lane by lane (round four's try, 93–102 ms on saint-germain) was slow; a
+whole-vector store is not. On all six scenes against cde8f9e19 (2 runs each, alternated), the
+raster is 1–6% faster at 1 thread and 2–6% at 2, except synth_small (3.41 → 3.48 and 2.05 → 2.17
+ms, within its noise); totals −6% to +1.6%.
+
+**Rounding casts.** The 6 f64 → f32 casts of `draw_all` and the 3 float → u8 casts of `develop`
+(class (e) below) now call `round32` and `byte` (in `raster.rt`), which call the library's
+`FloatCast::cast` (`core::num::casts`, no precondition; f64 → f32 rounds to nearest,
+`IsRounded binary32`; float → u8 truncates and saturates, as the compiled `as` did). Same bytes,
+same speed (the A/B above includes them); 9 goals fewer.
+
+**Contracts stated** (`specs/Stages.antt`; all elaborate with `dev.sh`; none is proved):
+
+- `threads::each` (and `each_from`): `ensures same_length` and `ensures done`: for every i, with
+  a = `parts.old[i]` and b = `parts.new[i]`, `F-Fn.post work (i, {old = a; new = b})`. **Proved**
+  (`proofs/Threads.antt`: the halves from `split_at_mut` and `join`, with `at_take`, `at_front`,
+  `at_back`, `take-append-drop`); `--only threads` leaves no goal.
+- `project::project_all`: `ensures stage { Projected first (length gaussians) result.0 splats
+  places keys }`: count ≤ n; each of the first `count` splats `Finite` (all twelve fields); the
+  k-th place's id and key's low 32 bits are `first + k`. Open: 1 goal (the dialect gives
+  `project_all` no loop invariants yet). Not yet stated: the meaning of the numbers (plain's
+  `Shadows` with fast's bounds), the box, `ranges`, the per-tile counts (`Boxed` and `Counted`
+  below are what `bin` asks of them).
+- `bins::sort`: requires `0 < length workers`, `length (shown 0 counts keys) ≡ visible` (the
+  visible keys, chunk by chunk), room in `keys` and `spare`, and `Spans` (some found worker's
+  `low` ≤ each key's top half, some found worker's `high` ≥ it); ensures `Sorts`: the first
+  `visible` of the buffer that the result names (`spare` if true) are a permutation of the
+  visible keys, in rising order. As the slot in the low half rises through the input (by
+  `Projected`), rising u64 order is the stable order by the depth's bits (FACT order). Open: 2
+  goals for it (the two returns).
+- `bins::bin`: requires `0 < length workers`, `columns · rows < 2³¹`, `Boxed` (every box inside
+  the tiles, x0 ≤ x1, y0 ≤ y1, and for a wide box a `ranges` entry for each row whose last column
+  ≤ x1), `Counted` (each worker's `counts` has every tile, and their sum at tile t is the length
+  of `listed ranges places tx ty`); ensures `Bins` when it returns `Some total`: `starts[tiles]`
+  is total and tile t's run of `list` is exactly `listed …`, the ids of the places that `meets`
+  it, in the order of `places`. Open: 1 goal; its callers (`Frame::bin`) get the 4 requires.
+- `raster::Tile::draw_all`: `requires finite` (every splat of `splats` is `Finite`). The 24 NaN
+  goals are not closed by it yet: each needs the copy `chunk` to keep the splats' finiteness
+  (a loop invariant over the copy loop) and a lemma that a sum or difference of finite floats is
+  not NaN (then a product of finite numbers with a bounded one, for the f32 group setup).
+
+Not stated: the gather in `Frame::sort` (3), `draw_all` + `develop`'s pixels (5), and a `Frame`
+invariant that carries 1 → 2 → 4 → 5 between the stages (the callers' new requires goals, below,
+need it: `Frame::sort` 7 → 11, `Frame::bin` 1 → 5, `Frame::raster` 37 → 38).
+
+**Goals** (`dev.sh`, whole crate):
+
+| tree | open goals | functions |
+|---|---|---|
+| 0f91b3e9f (end of round four) | 234 | 14 |
+| cde8f9e19 (exact m; the new functions are in the dialect) | 234 | 14 |
+| `each`'s ensures, proved | 234 | 14 |
+| + the contracts of `project_all`, `sort`, `bin` | 241 | 15 |
+| + rounding casts in `draw_all`, `develop` | 232 | 15 |
+| + `draw_all`'s `requires finite` | 233 | 15 |
+| + `develop`: `requires fits`, loop invariants (`proofs/Invariants.antt`), two overflow answers (`proofs/Develop.antt`) | 227 | 14 |
+
+`develop` is now proved (`--only raster-impl-Tile-develop` leaves no goal). Its `requires fits`
+(x0 + columns ≤ width, y0 + rows ≤ 32768, width ≤ 32768, (y0 + rows)·width ≤ the length of
+`out`) holds at its one call, where y0 is 0 and `out` is the row of tiles' rows·width pixels;
+the 32768 is Tame's bound on the camera, which `Frame::raster` has to be given (an open goal
+there).
+
+By function now: `draw_all` 41, `bins::sort` 40, `Frame::raster` 39, `bins::bin` 34,
+`Frame::project` 23, `Frame::probe` 15, `Frame::sort` 11, `scatter_runs` 6, `Frame::bin` 5,
+`scatter` 5, `part` 5, and 1 each in `render`, `render_capped`, `project_all`. By kind
+(classify.py): 47 overflow, 49 bounds, 24 NaN, 14 f32 → f64 (each asks that the f32 be defined, not NaN, which `Finite` gives; `probe` has 9), 3
+int casts, 2 float → int (`draw_all`'s `top as u32`, `bottom as u32`, which hold as they are
+whole and in 0..63), 6 picture or stage returns (`render`, `render_capped`, `project_all`,
+`sort` ×2, `bin`), 82 other (lengths, the `take`s, the callers' requires). The f64 → f32 class is
+gone.
+
+**What each open part needs next**, cheapest first:
+
+- `bins::part` (5 overflow): `n·(i+1) ≤ n·parts` needs i < parts, which a closure run by `each`
+  can't know, since `each` requires `F-Fn.pre` for every index. Either `each` requires the pre
+  only for i < length parts (and passes that on), or `part` takes i < parts as a clamp.
+- The NaN goals of `draw_all`: as above.
+- The callers' new requires: a `Frame` invariant, or `Frame` split so that each stage returns
+  what the next reads.
+- `sort`'s and `bin`'s returns: loop invariants of the histograms and the scatters (FACT shares),
+  then the permutation (as `plain`'s `arrange`) and the order.
 
 ## The spec, from a fast renderer's side
 
@@ -475,6 +601,10 @@ kept the full f32 key, and its lazy stop already tested the light carried, not T
 
 Round four (threads without raw pointers): every picture the same bytes as before at 1, 2, 3 and 4
 threads, and `gate.sh` with THREADS="1 2" pinned to CPUs 0–1 passed 52 of 52 (exit 0).
+
+Round five (`demo fast` through `render`'s exits, flat lane arrays, rounding casts): `gate.sh`
+with THREADS="1 2" pinned to CPUs 0–1 passed 52 of 52 (exit 0); every picture of cameras 0–3 is
+the same bytes as cde8f9e19's; `cex.py check … fast`: 0 misses on the five scenes.
 
 `bench/tools/gate.sh [--cap] [scene ...]` renders every camera of every scene, at 1, 3 and 4
 threads, in the default mode (or with `--cap` the capped mode). It passes a picture when no
