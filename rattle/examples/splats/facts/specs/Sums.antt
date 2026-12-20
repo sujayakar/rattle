@@ -31,7 +31,7 @@ from RattleFloats.Proofs.Sizes use rat-abs
 from RattleFloats.Rounds use real
 from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
 from RattleFloats.Value use IsFinite, fl, val
-from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Fits use down_pos, fits_widens
 from reals.Rational.Dec use T
 from reals.Rational.Rat use abs, nat, neg, ℚ, ◌+◌, ◌-◌, ◌≤◌
 from reals.Rational.RatLaws use ℚ_algebra
@@ -410,3 +410,22 @@ pub inverse_of : (a b : Float) → Good a → Good b → R.𝟘 ≺ real b → (
 inverse_of a b A B pos =
     let (k, inverse, _) = div_rounds binary64 a b A.0 B.0 λ zero. pos (≤_of_≡ _ _ zero) in
     (k, inverse)
+
+-- The same for two f32 values already held in f64s, as fast's `project` multiplies them.
+pub f32_product_direct : (a b c : Float)
+    → T (fits binary32 a) → IsFinite a → T (fits binary32 b) → IsFinite b
+    → IsProduct binary64 a b c
+    → R.abs (real a) R.≤ R.whole 4096 → R.abs (real b) R.≤ R.whole 4096
+    → Good c × (real c ≡ real a R.* real b)
+f32_product_direct a b c fa A fb B ip p q =
+    let GA : Good a = (A, fits_widens a fa) in
+    let GB : Good b = (B, fits_widens b fb) in
+    let pa = val_bound a 4096 p in
+    let pb = val_bound b 4096 q in
+    let B0 = abs_nonneg ℚ_algebra (val b) in
+    let size : abs (val a Q.* val b) ≤ nat (2 ^ 1020) =
+      lin (abs-mul ℚ_algebra (val a) (val b) & pa ✕ B0 & pb) (reify atom) unfold follows in tt in
+    let (G, v) = mul_good a b GA GB size in
+    let c_is : c ≡ F.mul binary64 a b = one_step c a b a b (F.mul binary64) refl refl GA GB ip G.0 in
+    (subst Good (sym c_is) G,
+      ap real c_is ∙ ap R.rat (v ∙ f32_product_fl a b fa A fb B) ∙ rat-mul (val a) (val b))

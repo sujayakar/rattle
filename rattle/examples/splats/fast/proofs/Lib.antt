@@ -44,3 +44,6 @@ pub mod Raster
 -- `draw_all`'s rows of `reached` start at `first`.
 pub mod Reached
 
+-- `project`'s helpers: TwoSum and the compensated rows.
+pub mod Projecting
+

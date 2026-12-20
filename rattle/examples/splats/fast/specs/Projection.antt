@@ -1,0 +1,30 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `project`'s helpers find, as the proof of `Stands` uses it (NOTES.md, Projection proof).
+
+from Prim.Native.Nat use ℕ
+from Rattle.model.specs.Space use abs, near, real, whole, ℝ, ℝ_field, 𝟙, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.model.specs.Tame use Within
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use Float, binary32
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+
+-- An f64 that holds an f32 of size at most n, as `vector` and `view` widen them.
+abbrev pub Narrow : ℕ → Float → Type 0
+Narrow n a = T (fits binary32 a) × Within n a
+
+-- r · p + t for f32s r (up to 2), p and t (up to 4096) held in f64s, as `exact_row` finds it:
+-- within half an ulp of itself, and 2⁻⁷⁸.
+abbrev pub Shifted : (rx ry rz px py pz t a : Float) → Type 0
+Shifted rx ry rz px py pz t a =
+    let x = real rx * real px + real ry * real py + real rz * real pz + real t in
+    IsFinite a × (abs x ≤ whole 28672)
+    × near (abs x / 9007199254740992 + 𝟙 / 302231454903657293676544) x (real a)
+
+-- TwoSum, for terms up to 2²⁰: s + e is a + b exactly, and e is at most 2⁻³⁰.
+abbrev pub Split2 : (a b s e : Float) → Type 0
+Split2 a b s e =
+    IsFinite s × IsFinite e × (real s + real e ≤ real a + real b) × (real a + real b ≤ real s + real e)
+    × (abs (real e) ≤ 𝟙 / 1073741824)

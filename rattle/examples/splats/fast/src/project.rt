@@ -28,6 +28,8 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
+ghost { from Rattle.fast.specs.Projection use Narrow, Shifted, Split2 };
+ghost { from Rattle.model.specs.Tame use Within };
 
 /// A Gaussian as the rasterizer sees it, in 64 bytes.
 #[derive(Clone, Copy)]
@@ -123,7 +125,10 @@ fn vector(v: Vector) -> V3 {
 /// a + b, and what its rounding lost: the pair (s, e) with s + e = a + b exactly, barring
 /// overflow (Knuth's TwoSum; FACT centre in NOTES.md).
 #[inline(always)]
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
+fn two_sum(a: f64, b: f64) -> (f64, f64)
+    requires { Within 1048576 a × Within 1048576 b }
+    ensures { Split2 a b result.0 result.1 }
+{
     let s = a + b;
     let b_part = s - a;
     (s, (a - (s - b_part)) + (b - b_part))
@@ -134,7 +139,10 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
 /// to within half an ulp of itself and (3 · 2⁻⁵³)² of the sum of their magnitudes. The end-on
 /// needle's cancellation (FACT centre) loses nothing.
 #[inline(always)]
-fn exact_row(r: V3, p: V3, t: f64) -> f64 {
+fn exact_row(r: V3, p: V3, t: f64) -> f64
+    requires { Narrow 2 r.x × Narrow 2 r.y × Narrow 2 r.z × Narrow 4096 p.x × Narrow 4096 p.y × Narrow 4096 p.z × Narrow 4096 t }
+    ensures { Shifted r.x r.y r.z p.x p.y p.z t result }
+{
     let (s, e1) = two_sum(r.x * p.x, r.y * p.y);
     let (s, e2) = two_sum(s, r.z * p.z);
     let (s, e3) = two_sum(s, t);
