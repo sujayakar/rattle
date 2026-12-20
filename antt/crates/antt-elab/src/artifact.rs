@@ -452,6 +452,7 @@ fn build_stamp() -> &'static (String, Option<String>) {
 /// a note inside the file ([`build_id_of`]). Read from the file the process was started from:
 /// `/proc/self/exe` opens that file even after a rebuild has put another at its path. `Err`: why
 /// there is none to read, and what to do about it.
+#[cfg(target_os = "linux")]
 fn linker_build_id() -> Result<String, String> {
     let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
         format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
@@ -461,10 +462,23 @@ fn linker_build_id() -> Result<String, String> {
     })
 }
 
+/// Off Linux there is no /proc and no ELF note, so the build is the hash of the executable's bytes:
+/// equal files share a cache, and no other does.
+#[cfg(not(target_os = "linux"))]
+fn linker_build_id() -> Result<String, String> {
+    let path = std::env::current_exe()
+        .map_err(|e| format!("it cannot find its own executable to hash it as the build id: {e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| {
+        format!("it cannot read its own executable ({}) to hash it as the build id: {e}", path.display())
+    })?;
+    Ok(sha256(&bytes).trim_start_matches("sha256:").to_string())
+}
+
 /// The GNU build id of a 64-bit little-endian ELF file, in hex; `None` for any other file, for one
 /// linked without a build id, and for one whose headers do not hold together. It is the note
 /// named `GNU` of type 3 in a `PT_NOTE` segment. Three reads where the first such segment holds it:
 /// the file header, the table of program headers, the segment.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String> {
     use std::io::SeekFrom;
     let u16_at =
@@ -519,6 +533,7 @@ fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String
 
 /// The build id among `notes`. Each note has the lengths of its name and its contents and its type, four bytes each,
 /// then the name and the contents, each followed by padding up to an offset that is a multiple of `to`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn build_id_among(notes: &[u8], to: usize) -> Option<String> {
     const NT_GNU_BUILD_ID: usize = 3;
     let u32_at =
@@ -6491,7 +6506,6 @@ mod header_tests {
     /// The build's stamp joins a hash of the sources with the executable's build id, and
     /// the hash covers this crate and the workspace crates it depends on, as `build.rs` reads
     /// them off the manifests: a new one changes this list, to be renewed knowingly.
-    #[cfg(target_os = "linux")]
     #[test]
     fn the_build_stamp_names_sources_and_executable() {
         let (stamp, unidentified) = build_stamp();

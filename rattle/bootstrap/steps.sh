@@ -16,6 +16,16 @@ musl=x86_64-unknown-linux-musl
 workspace=build/cargo/image
 image=build/cargo/$musl/release/image
 
+# Memory that a new process could use, in KiB. Linux says so; on macOS the free and reclaimable pages are the nearest thing.
+available_kib() {
+  if [ -r /proc/meminfo ]; then
+    awk '/^MemAvailable/ { print $2 }' /proc/meminfo
+  else
+    vm_stat | awk -F'[^0-9]+' '/page size of/ { size = $2 } /^Pages (free|inactive|speculative|purgeable)/ { pages += $2 }
+      END { print int(pages * size / 1024) }'
+  fi
+}
+
 name() {
   echo "${1##*[/:]}"
 }
@@ -136,7 +146,7 @@ compile_with_antt() {
     echo "$(name "$crate") $PWD/$(root "$crate")" $(for dependency in $(dependencies "$crate"); do name "$dependency"; done)
   done > "$1.crates"
 
-  fit=$(awk '/^MemAvailable/ { print ($2 < 4.3e6 ? 1 : int($2 / 4.3e6)) }' /proc/meminfo)
+  fit=$(available_kib | awk '{ print ($1 < 4.3e6 ? 1 : int($1 / 4.3e6)) }')
   JOBS=${JOBS:-$((fit < $(nproc) ? fit : $(nproc)))} WORK=$PWD/$1.work SKIPPED=$PWD/bootstrap/skipped UNCOMPILED=$PWD/bootstrap/uncompiled \
     reference/stage0/stage0.sh --unproved "$1.crates" "$1"
 }
