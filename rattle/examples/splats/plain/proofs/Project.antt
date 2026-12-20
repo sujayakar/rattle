@@ -12,7 +12,7 @@ from Rattle.lemmas.specs.Estimate use Estimate, cast, check, given
 from std.Path use subst
 from Rattle.lemmas.specs.Prelude use abs-≤, ap, atom, binary64, follows, linear, of_≡, rat, refl, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌-◌, ◌+◌
 from Rattle.lemmas.specs.Floats use le_false, le_true
-from Rattle.lemmas.specs.Reals use by_margin
+from Rattle.lemmas.specs.Reals use by_margin, bit
 from RattleFloats.Value use IsFinite, val
 from RattleIeee.Bits use of_bits
 from reals.Rational.Rat use ◌//◌
@@ -44,6 +44,7 @@ from reals.Field.Size use ≤±_of_abs-≤
 from Rattle.model.types use Vector
 from Rattle.facts.specs.Exists use projects
 from Rattle.facts.specs.Box use turn_moves, turn_size
+from Rattle.lemmas.specs.Prelude use ◌✕◌
 from Rattle.model.specs.Space use vec
 from Rattle.model.specs.Splat use unseen, unturn
 from Rattle.lemmas.specs.Prelude use ≤±-mul
@@ -80,6 +81,20 @@ wide_exact {n} {a} {c} is fit h =
     step c is (rule {size = whole n} {error = 𝟘} λ (_ : Unit).
       subst (λ b. Near (whole n) 𝟘 b (real a)) (sym (widened a fit))
         (Near-canonical a (Near-self (whole n) a h.0 (≤±_of_abs-≤ _ _ h.1))))
+
+-- A widened f32 as its own estimate, of size its own magnitude (plus 2⁻⁶⁰): for errors relative to
+-- a scale that may be 0.
+pub own_size : (x : ℝ) → x ≤± abs x + bit 60
+unfolding follows
+own_size x = linear (≤±-abs x) (reify atom)
+
+abbrev pub self_exact : {a c : Float} → IsRounded binary64 a c → T (fits binary32 a) → IsFinite a
+    → Estimate c (real a)
+self_exact {a} {c} is fit h =
+    let sz = abs (real a) + bit 60 in
+    step c is (rule {size = sz} {error = 𝟘} λ (_ : Unit).
+      subst (λ b. Near sz 𝟘 b (real a)) (sym (widened a fit))
+        (Near-canonical a (Near-self sz a h (own_size (real a)))))
 
 -- Sums and products of f64s, without the casts' roundings.
 abbrev pub sum64 : {a b c : Float} {x y : ℝ} → IsSum binary64 a b c → T (fits binary64 a)
@@ -632,6 +647,52 @@ mod _ where
       let sx = ≤±_of_abs-≤ _ _ sc.0.1 in
       let sy = ≤±_of_abs-≤ _ _ sc.1.1 in
       let sz = ≤±_of_abs-≤ _ _ sc.2.1 in
-      ( (cx.0, abs-≤ _ _ (linear (cx.1.1 & ≤±-mul _ _ _ _ sx moves.0 & vx & vy & vz & ajx & ajy & ajz) (reify atom)))
-      , (cy.0, abs-≤ _ _ (linear (cy.1.1 & ≤±-mul _ _ _ _ sy moves.1 & vx & vy & vz & ajx & ajy & ajz) (reify atom)))
-      , (cz.0, abs-≤ _ _ (linear (cz.1.1 & ≤±-mul _ _ _ _ sz moves.2 & vx & vy & vz & ajx & ajy & ajz) (reify atom))) )
+      let σ = known.args.scale in
+      let b = bit 60 in
+      let S = abs (real j.x) + abs (real j.y) + abs (real j.z) + 𝟙 in
+      let S1 : 𝟙 ≤ S = linear (ajx & ajy & ajz) (reify atom) in
+      -- S₂ ≤ 6.01 S
+      let s2 : S₂ ≤ whole 601 / 100 * S = linear (vx & vy & vz & ajx & ajy & ajz) (reify atom) in
+      let s21 : 𝟙 ≤ S₂ = linear (ux & uy & uz) (reify atom) in
+      let s2b : S₂ ≤ whole 8589934592 = linear (s2 & small) (reify atom) in
+      let tight = λ (a c t' : Float) (x : ℝ) (σf : Float)
+          (is : IsRounded binary64 σf c) (fit : T (fits binary32 σf)) (hs : Within 4096 σf)
+          (fc : T (fits binary64 c)) (ft : T (fits binary64 t'))
+          (pr : IsProduct binary64 t' c a) (fin : IsFinite t') (close : abs (real t' - x) ≤ S₂ / 17592186044416)
+          (big : x ≤± whole 17 * (abs (real v.x) + abs (real v.y) + abs (real v.z))).
+        let σs = abs (real σf) + b in
+        let σ0 : 𝟘 ≤ σs = linear (≤±-abs (real σf)) (reify atom) in
+        let σb : σs ≤ whole 4097 = linear hs.1 (reify atom) in
+        let p1 : σs ≤ σs * S₂ = linear (σ0 ✕ s21) (reify atom) in
+        let p2 : σs * S₂ ≤ whole 4097 * S₂ = linear (σb ✕ s21 & σb) (reify atom) in
+        let p3 : b ≤ σs = linear (≤±-abs (real σf)) (reify atom) in
+        check {size = whole 17 * S₂ * σs} {error = σs * S₂ * (𝟙 / 17592186044416 + whole 20 / 9007199254740992)}
+          (product64 pr ft fc (et _ _ fin close big) (self_exact is fit hs.0))
+          (linear (p1 & p2 & p3 & s2b & s21 & σ0 & ux & uy & uz) (reify atom)) in
+      let tx = tight _ _ _ _ _ known.cast.ensures.value r.scale-x.0 sc.0 known.cast.range.0
+        known.unturn-t.range-x.0 known.mul.ensures.value tu.0.0 tu.0.1 sizes.0 in
+      let ty = tight _ _ _ _ _ known.cast-2.ensures.value r.scale-y.0 sc.1 known.cast-2.range.0
+        known.unturn-t.range-y.0 known.mul-2.ensures.value tu.1.0 tu.1.1 sizes.1 in
+      let tz = tight _ _ _ _ _ known.cast-3.ensures.value r.scale-z.0 sc.2 known.cast-3.range.0
+        known.unturn-t.range-z.0 known.mul-3.ensures.value tu.2.0 tu.2.1 sizes.2 in
+      let σxs = abs (real σ.x) + b in
+      let σys = abs (real σ.y) + b in
+      let σzs = abs (real σ.z) + b in
+      let σx0 : 𝟘 ≤ σxs = linear (≤±-abs (real σ.x)) (reify atom) in
+      let σy0 : 𝟘 ≤ σys = linear (≤±-abs (real σ.y)) (reify atom) in
+      let σz0 : 𝟘 ≤ σzs = linear (≤±-abs (real σ.z)) (reify atom) in
+      let bx : real σ.x ≤± σxs = linear (≤±-abs (real σ.x)) (reify atom) in
+      let by : real σ.y ≤± σys = linear (≤±-abs (real σ.y)) (reify atom) in
+      let bz : real σ.z ≤± σzs = linear (≤±-abs (real σ.z)) (reify atom) in
+      let mvx = ≤±-mul _ _ _ _ bx moves.0 in
+      let mvy = ≤±-mul _ _ _ _ by moves.1 in
+      let mvz = ≤±-mul _ _ _ _ bz moves.2 in
+      let qx : σxs * S₂ ≤ σxs * (whole 601 / 100 * S) = linear (σx0 ✕ s2) (reify atom) in
+      let qy : σys * S₂ ≤ σys * (whole 601 / 100 * S) = linear (σy0 ✕ s2) (reify atom) in
+      let qz : σzs * S₂ ≤ σzs * (whole 601 / 100 * S) = linear (σz0 ✕ s2) (reify atom) in
+      ( ( (cx.0, abs-≤ _ _ (linear (cx.1.1 & ≤±-mul _ _ _ _ sx moves.0 & vx & vy & vz & ajx & ajy & ajz) (reify atom)))
+        , (cy.0, abs-≤ _ _ (linear (cy.1.1 & ≤±-mul _ _ _ _ sy moves.1 & vx & vy & vz & ajx & ajy & ajz) (reify atom)))
+        , (cz.0, abs-≤ _ _ (linear (cz.1.1 & ≤±-mul _ _ _ _ sz moves.2 & vx & vy & vz & ajx & ajy & ajz) (reify atom))) )
+      , ( abs-≤ _ _ (linear (tx.1.1 & mvx & qx & σx0 ✕ S1) (reify atom))
+        , abs-≤ _ _ (linear (ty.1.1 & mvy & qy & σy0 ✕ S1) (reify atom))
+        , abs-≤ _ _ (linear (tz.1.1 & mvz & qz & σz0 ✕ S1) (reify atom)) ) )

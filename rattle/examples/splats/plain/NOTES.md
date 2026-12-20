@@ -3,6 +3,109 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## Round 13 (20:42–22:03): `form_of_magnitudes` proved; goal still open (**goals 1**)
+
+**`form_of_magnitudes`** (`proofs/Weights.antt`, end of `mod _`): `QNear splat s px py` for the
+code's own floats. Its hypotheses are only inequalities on magnitudes, plus the form clause's own
+structure. Nothing answers the `form` goal with it, and no contract gained a bound. `Tame`,
+`Shadows`, `QNear`, `qslack` and the public contracts are unchanged.
+
+The hypotheses:
+- **Magnitudes**:
+  - fx, fy ≤ F;
+  - |cx|, |cy| ≤ K';
+  - pos and shift coordinates within P (P ≥ 0);
+  - depth ≥ N > 0, with (11/4) P ≤ K N;
+  - 13 w ≤ 20 G fx and 13 h ≤ 20 G fy (G ≥ 0);
+  - |scale.i| ≤ S;
+  - K₀ ≥ 0 with 1 ≤ K₀ N.
+- **Derived numbers**:
+  - Y = F (1 + G) K₀ + F + 1;
+  - M = 4 (S + 1) Y;
+  - δ_r = 3 (S + 1) Y 2⁻³⁹;
+  - ρ = 2 δ_r + 4 δ_r² + 2⁻⁵⁰;
+  - κ = 2⁻³⁶ (M + 1);
+  - τ = 2⁻³³ + 2⁻⁷⁰ (M + 1)²;
+  - ℓ = 2⁻⁴⁰ + 2⁻⁴⁹ (M + 1);
+  - η_a = 2⁻⁵⁰ + 2 κ + τ;
+  - η_e = η_a + ℓ (1 + η_a);
+  - η = 2 ρ + η_e (1 + 2 ρ);
+  - δ = (6 · 2⁻⁵³ + 2⁻⁶⁰)(F K + K') + 2⁻⁴⁹.
+- **Conditions on them**: M ≤ 2³⁹, ρ ≤ 1/4, and η + 4 δ (1 + η) + 16 δ² ≤ qslack.
+- **Structure from the form clause**: `sub-x`/`sub-y` are the splat's x and y, as in
+  `form_of_tilt`. The splat's ax, ay, along and across are the code's `if-norm-gt` value fields,
+  `div-7` and `div-8`. The form clause has these by `cc`, as the weights clause has
+  `al_is`/`ac_is`.
+
+To close `form`, the user picks numbers (a `Tame` decision) and applies this lemma once.
+
+**Steps**:
+1. **`Axis` at real size**: proved. The new conjunct says 2⁻⁴⁰ (|σ.i| + 2⁻⁶⁰)(|j|₁ + 1),
+   and about 9.4 · 2⁻⁴⁴ is counted. The old 2⁻²⁸ conjunct is kept, so every old user is
+   unchanged. `j_tight` gives the code's Jacobian row relative to fx k. `Unseen` and `Unturned`
+   did not need restating: `Axis`' new conjunct is proved from their present 2⁻⁴⁸ and 2⁻⁴⁴.
+   `j_close` was not restated; `j_tight` is the tight version beside it.
+2. **δ_r**: proved by `row_tight` and `rows_of_magnitudes`, giving
+   δ_r = 3 (S + 1) Y 2⁻³⁹ by the absolute route. The relative route is invalid: an
+   anisotropic-scale witness from earlier in the round moves a short row by the long row's error.
+3. **θ, ν₀, ℓ for the code's floats**: proved.
+   - **Axis.** The θ/r route of round 12 multiplies by √(λ₁ / 0.3), which is too much near
+     round. In its place:
+     - `axis_gap`, `axis_share_gap`, `axis_tilt` and `axis_share_tilt` give the axis' share
+       ν₀ + 2 κ + τ, from the cross product of the float axis with an exact eigenvector, which
+       stays small when λ₁ ≈ λ₂.
+     - `code_axis` gives that eigenvector, (H + r, B) or (B, r − H) by the code's branch.
+     - `root_close` puts each coordinate of that eigenvector within 2⁻⁴⁴ (A + C + 1).
+     - `unit_cross` gives ν₀ = 2⁻⁵⁰ past the norm test, and `fallback_small` covers the fallback
+       (1, 0).
+     - `kappa_ok` and `tau_ok` give κ and τ from M alone. `tau_ok` splits on g ≤ λ₂.
+   - **Weights.** `cross_tight`, `gram_det`, `det_close`, `weights_close` and `code_weights`
+     give ℓ = 2⁻⁴⁰ + 2⁻⁴⁹ (M + 1).
+   - **Size of the rows.** `row_mag` and `gram_of_magnitudes` give A + C ≤ M².
+   - **Eigenvector.** `unit_eigen` gives the exact unit eigenvector. Which branch applies can't
+     be decided, so `QNear`'s stability picks: ¬(0 < r) gives r ≤ 0 by `≤_of_not-lt`.
+   - Round 8's `root_moves`, `unit_moves`, `long_moves` and `ratio_moves_relative` were not
+     needed. Their route goes through θ, and θ is what fails near round.
+4. **`distance = i · adj(G)`**: proved (`distance_of`, `gram_facts`, `real_inverse`).
+5. **`form_of_magnitudes`**: proved. Negative-tested: τ's 2⁻³³ read as 2⁻³⁴ fails.
+
+**Widest box proved.** The box is computed by `box.py` (`/home/user/splat-work/proof-scratch/round13/`), with exact rationals
+on the lemma's own budget line. P = 4096 unless stated, and K' = 4F or the bench's 960.
+
+| F | N | G (= 13 w / 20 F) | P | largest S proved |
+|---|---|---|---|---|
+| 256 | 1 | 1.3 (w = 2F) | 4096 | 7.1 |
+| 256 | 1 | 5.2 (w = 8F) | 4096 | 2.7 |
+| 256 | 10 | 1.3 | 4096 | 20.8 |
+| 512 | 1 | 1.3 | 64 | 3.1 |
+| 1024 | 1 | 1.3 | 256 | 1.0 |
+| 2048 | 10 | 5.2 | 4096 | 1.06 |
+| 2048 | ≤ 1 | any | 4096 | none |
+| bicycle bench (1158, 0.54, 1.08) | | | 1.66 | 0.23 (the bench's S is 0.07: fits) |
+| saint-germain, hornedlizard bench (1158, 0.2) | | | 47.8, 201 | none (S 5.6, 3.1 needed) |
+
+So the proved box is small. It holds roughly while 4 (S + 1)(F (2 + G) / N) ≲ 1.6 · 10⁴. At
+saint-germain's bench numbers the shares, as multiples of qslack, are:
+
+| share | × qslack |
+|---|---|
+| 2κ | 10.6 |
+| 2ρ | 2.0 |
+| 4δ | 0.002 |
+| τ | 0.0002 |
+| ℓ | 0.0006 |
+
+**What limits it, for whoever widens it:**
+- **κ: the most.** κ ≈ 23 E / √(λ₁ λ₂) with E = 2⁻⁴³ (A + C + 1) the eigenvector's coordinate
+  error, so κ ∝ √(A + C), the needle amplification. Two crudenesses add to it:
+  - E comes from `ha`/`hc` at 2⁻⁴⁹ in the weights prefix. `row_trace_tight` gives 2⁻⁵⁰, and the
+    real error is about 2⁻⁵¹·⁴. Tightening it gives E ≈ 2⁻⁴⁶, about 4–8× in κ.
+  - M = 4 (S + 1) Y bounds √(A + C) about 10× over at the bench, because Y is the worst-case
+    |j|₁.
+- **ρ: next.** δ_r carries the same crude (S + 1) Y.
+- Neither is a contract limit any more. Both are constants in proofs, so tightening them needs
+  no `Tame` decision.
+
 ## Round 12 (19:14–20:40): `form` from magnitudes; goal still open (**goals 1**)
 
 Nothing here answers the `form` goal or enters a contract; `Tame` is unchanged. All lemmas are in
@@ -770,7 +873,7 @@ are closed and are not counted below.
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
 | `blend-pixel` | 1 | 0 | b, c | proved (round 9, 17:23), re-proved at round 11 (18:10) with q by TwoSum and `dot2` against `Weights`' true 2⁻⁶⁷; before that open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file); false from `Shadows` until round 9 added `axis` and `weights` (top), and from its `requires` until `Tame` was added (15:48); lemmas in `proofs/Pixel.antt` |
-| `project-project` | 1 | 1 → 4 → 3 → 2 → 1 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal; **round 11: `axis` proved (3 → 2)**, `weights` restated (2⁻⁶⁷ ≤ along) and **proved (2 → 1)**, 19:09; round 12: `form` reduced to its conic share η (`form_of_magnitudes_given_conic`), whose rows' part is blocked by `Axis`' 2⁻²⁸ (top of this file); still 1 |
+| `project-project` | 1 | 1 → 4 → 3 → 2 → 1 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal; **round 11: `axis` proved (3 → 2)**, `weights` restated (2⁻⁶⁷ ≤ along) and **proved (2 → 1)**, 19:09; round 12: `form` reduced to its conic share η (`form_of_magnitudes_given_conic`), whose rows' part is blocked by `Axis`' 2⁻²⁸; round 13: `Axis` states its real size (2⁻⁴⁰), `form_of_magnitudes` proved (magnitudes only, answers no goal; top of this file); still 1 |
 
 **Now (round 2, 13:00): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`,
 `skips`. Of these, `blend-pixel` cannot be proved (`render` is false) and `form` is false; `colour`
@@ -1710,3 +1813,4 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - Round 11, weights: 18:41 `facts`' `turn_norm`, `frame_norm` (committed); 18:46 `long_ceiling`, `clamp_size`, `near_square`, `row_norm`, `root_tight` (committed); 18:55 `dot_wide`, `cross_coord`; 19:00 `det_bounds`; 19:04 `weights_tail`; 19:08 the weights answer: **1 goal** (`form`).
 - Round 11, form: 19:11 `form_given`, `centre_share`; 19:12 `form_of_bounds` (all proved, used by no answer). Goals 1 (`form`).
 - Round 12, form from magnitudes (from 19:14 UTC, on merged-12): 19:21 `centre_of_magnitudes`; 19:30 `gram_perturb`, `pd2`, `inverse_perturb`, `form_of_magnitudes_given_conic`; 19:32 `axis_turn`; 19:34 `conic_compose`; 19:39 `rows_share`, `eigen_compose`; 19:41 the blocker (`Axis`' 2⁻²⁸) and the table of choices written up; 19:44 `eigen_split` dropped (round 8's `eigen_distance` is it); 19:46 `axis_share`; 19:47 `conic_of_parts`; 19:50 `form_of_parts` (negative-tested); 20:28 saint-germain renders done, old = new; 20:36 128 × 128 saint-germain and bicycle: old = new = oracle. Goals 1 (`form`).
+- Round 13, form_of_magnitudes (from 20:42 UTC, on merged-13): 20:49 `Axis` at real size (2⁻⁴⁰ conjunct, proved); 20:50 `j_tight`; 20:53 `row_tight`; 20:56 `rows_of_magnitudes`; 21:00 `form_of_magnitudes_given_eigen`, `gram_facts`, `distance_of`, `real_inverse`; 21:11 `axis_gap`, `axis_share_gap`, `axis_tilt`; 21:14 `axis_share_tilt`; 21:17 `root_close`, `sqrt_near`; 21:21 `unit_cross`; 21:23 `conic_of_tilt`; 21:26 `cross_tight`, `gram_det`; 21:30 `det_close`; 21:34 `weights_close`; 21:36 `form_of_tilt`; 21:40 `fallback_small`; 21:43 `code_axis`; 21:48 `kappa_ok`, `tau_ok`; 21:50 `code_weights`; 21:52 `row_mag`, `gram_of_magnitudes`; 21:56 `unit_eigen`; 22:00 **`form_of_magnitudes`** (negative-tested); 22:01 box computed (`box.py`), 22:02 these notes. Goals 1 (`form`).
