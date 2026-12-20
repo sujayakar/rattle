@@ -1,0 +1,97 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The error checker's steps for f64 code whose inputs are f32s widened to f64: a widened f32
+-- stands for itself exactly, and f64 sums, differences and products of f64s cost one rounding
+-- each, not a cast's too. Plain's proofs had them first; fast's `project` needs them as well.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsRounded, IsSum
+from Rattle.lemmas.specs.Estimate use Estimate, cast, given, rule
+from Rattle.lemmas.specs.Estimate use add as add_estimate, mul as mul_estimate, sub as sub_estimate
+from Rattle.lemmas.specs.Near use Near, Near-self
+from Rattle.lemmas.specs.Scalars use Near-canonical, step
+from Rattle.lemmas.specs.Prelude use atom, binary64, follows, linear, rat, refl, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌-◌, ◌+◌, ≤±-abs
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.model.specs.Space use abs, whole
+from Rattle.model.specs.Tame use Within
+from RattleFloats.Proofs.Narrowing use widened
+from RattleFloats.Proofs.Shapes use round_snaps
+from RattleFloats.Rounds use real
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Bits use of_bits
+from RattleIeee.Convert use rounded
+from RattleIeee.Float use Float, binary32, fin, inf, nan
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from reals.Field.Size use ≤±_of_abs-≤
+from reals.Rational.Dec use T
+from reals.Rational.Rat use ◌//◌
+from std.Path use subst, sym
+
+-- A float up to n stands for itself.
+abbrev pub own : {n : ℕ} (a : Float) → Within n a → Estimate a (real a)
+own {n} a (finite, bound) = given (Near-self (whole n) a finite (≤±_of_abs-≤ _ _ bound))
+
+-- An f32 widened to an f64 stands for itself.
+abbrev pub wide : {n : ℕ} {a c : Float} → IsRounded binary64 a c → Within n a → Estimate c (real a)
+wide {c = c} is h = step c is (cast binary64 (own _ h))
+
+-- The literal 0.2 of the near plane, a little above 0.2.
+pub fifth_value : real (of_bits binary64 4596373779694328218) ≡ rat (3602879701896397 // 18014398509481984)
+unfolding val
+fifth_value = refl
+
+-- An f64 rounded to f64 is itself, so the checker need not add a rounding for it.
+pub same64 : (a : Float) → T (fits binary64 a) → IsFinite a → rounded binary64 a ≡ a
+same64 (fin s m e) held _ = round_snaps binary64 s m e _ _ held (down_pos e) omega
+same64 (inf _) _ never = absurd never
+same64 (nan _ _ _) _ never = absurd never
+
+abbrev pub exact : {a : Float} {x : ℝ} → T (fits binary64 a) → Estimate a x → Estimate (rounded binary64 a) x
+exact {a} {x} fit h =
+    rule {size = h.size} {error = h.error} λ (met : h.Needs).
+      let n = h.near met in subst (λ b. Near h.size h.error b x) (sym (same64 a fit n.0)) n
+
+-- An f32 widened to an f64 stands for itself, exactly.
+abbrev pub wide_exact : {n : ℕ} {a c : Float} → IsRounded binary64 a c → T (fits binary32 a) → Within n a
+    → Estimate c (real a)
+wide_exact {n} {a} {c} is fit h =
+    step c is (rule {size = whole n} {error = 𝟘} λ (_ : Unit).
+      subst (λ b. Near (whole n) 𝟘 b (real a)) (sym (widened a fit))
+        (Near-canonical a (Near-self (whole n) a h.0 (≤±_of_abs-≤ _ _ h.1))))
+
+-- A widened f32 as its own estimate, of size its own magnitude (plus 2⁻⁶⁰): for errors relative to
+-- a scale that may be 0.
+pub own_size : (x : ℝ) → x ≤± abs x + bit 60
+unfolding follows
+own_size x = linear (≤±-abs x) (reify atom)
+
+abbrev pub self_exact : {a c : Float} → IsRounded binary64 a c → T (fits binary32 a) → IsFinite a
+    → Estimate c (real a)
+self_exact {a} {c} is fit h =
+    let sz = abs (real a) + bit 60 in
+    step c is (rule {size = sz} {error = 𝟘} λ (_ : Unit).
+      subst (λ b. Near sz 𝟘 b (real a)) (sym (widened a fit))
+        (Near-canonical a (Near-self sz a h (own_size (real a)))))
+
+-- A widened f32 as its own estimate, of a size it is known to be within.
+abbrev pub wide_sized : {a c : Float} → IsRounded binary64 a c → T (fits binary32 a) → IsFinite a
+    → (sz : ℝ) → real a ≤± sz → Estimate c (real a)
+wide_sized {a} {c} is fit h sz hs =
+    step c is (rule {size = sz} {error = 𝟘} λ (_ : Unit).
+      subst (λ b. Near sz 𝟘 b (real a)) (sym (widened a fit))
+        (Near-canonical a (Near-self sz a h hs)))
+
+-- Sums and products of f64s, without the casts' roundings.
+abbrev pub sum64 : {a b c : Float} {x y : ℝ} → IsSum binary64 a b c → T (fits binary64 a)
+    → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x + y)
+sum64 {c = c} is fa fb h k = step c is (add_estimate binary64 (exact fa h) (exact fb k))
+
+abbrev pub product64 : {a b c : Float} {x y : ℝ} → IsProduct binary64 a b c → T (fits binary64 a)
+    → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x * y)
+product64 {c = c} is fa fb h k = step c is (mul_estimate binary64 (exact fa h) (exact fb k))
+
+abbrev pub difference64 : {a b c : Float} {x y : ℝ} → IsDifference binary64 a b c
+    → T (fits binary64 a) → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x - y)
+difference64 {c = c} is fa fb h k = step c is (sub_estimate binary64 (exact fa h) (exact fb k))

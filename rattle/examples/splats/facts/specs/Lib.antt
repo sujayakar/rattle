@@ -26,3 +26,6 @@ pub mod Nans
 
 -- The footprint in fast's sheared form.
 pub mod Sheared
+
+-- The error checker's steps for f64 code on widened f32s.
+pub mod Estimates

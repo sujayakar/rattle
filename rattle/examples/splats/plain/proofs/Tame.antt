@@ -43,6 +43,7 @@ from Prim.Native.Nat use ℕ
 from reals.Field.CompleteField use ◌≤◌
 from std.Bool use false≢true
 from std.Path use subst
+pub from Rattle.facts.specs.Estimates use own
 
 pub four096 : real (of_bits binary32 1166016512) ≡ whole 4096
 unfolding val
@@ -131,9 +132,6 @@ finite_no_nan (fin _ _ _) _ = tt
 finite_no_nan (nan _ _ _) never = absurd never
 finite_no_nan (inf _) never = absurd never
 
--- A float of `check`'s, up to 2 or 16, stands for itself.
-abbrev pub own : {n : ℕ} (a : Float) → Within n a → Estimate a (real a)
-own {n} a (finite, bound) = given (Near-self (whole n) a finite (≤±_of_abs-≤ _ _ bound))
 
 abbrev pub dot_estimate : (u v : Vector) → Small 2 u → Small 2 v
     → Estimate (Ieee.add binary64

@@ -6,7 +6,7 @@ load("//bazel:rules.bzl", "rattle_library")
 # The contracts are stated in full, but not yet proved.
 rattle_library(
     name = "plain",
-    proved = True,  # SCRATCH
+    proved = False,
     visibility = ["//visibility:public"],
     deps = [
         "//examples/ray_tracer/lemmas",
