@@ -363,3 +363,16 @@ AllShadow scene camera splats = (splat : project-Splat) → Mem splat splats →
 abbrev pub indices : List project-Splat → List ℕ
 indices [] = []
 indices (splat ∷ rest) = splat.index ∷ indices rest
+
+-- PROPOSED, and used by no contract yet: a Gaussian and a camera whose sizes in pixels are
+-- modest. Each bound is on a product of two f32s, which `check` could test in an f64 with a
+-- margin of 2⁻³⁰. `form` holds for any splat of a `Modest` pair (`form_of_modest`).
+abbrev pub InPixels : ℕ → ℝ → Vector → Type 0
+InPixels bound f v = (abs (real v.x * f) ≤ whole bound) × (abs (real v.y * f) ≤ whole bound) × (abs (real v.z * f) ≤ whole bound)
+
+-- Scales up to 2¹⁵ pixels, and positions and shifts up to 2²³ pixels (at a unit distance).
+abbrev pub Modest : Camera → Gaussian → Type 0
+Modest camera g =
+    InPixels 32768 (real camera.fx) g.scale × InPixels 32768 (real camera.fy) g.scale
+    × InPixels 8388608 (real camera.fx) g.pos × InPixels 8388608 (real camera.fy) g.pos
+    × InPixels 8388608 (real camera.fx) camera.shift × InPixels 8388608 (real camera.fy) camera.shift

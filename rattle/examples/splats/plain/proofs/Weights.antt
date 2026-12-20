@@ -102,7 +102,7 @@ from Rattle.plain.crate.proofs.Skips use point_three, row_trace, limit_close, li
 from Rattle.plain.crate.proofs.Axes use long_ceiling, root_tight, row_norm, near_square, clamp_size
 from Rattle.plain.specs.Refines use Weights
 from Rattle.model.specs.Space use Vec
-from Rattle.plain.specs.Refines use Crossed, QNear, qslack, form, UnitAxis
+from Rattle.plain.specs.Refines use Crossed, QNear, qslack, form, UnitAxis, Modest, InPixels
 from std.Logic use inl, inr
 from Rattle.plain.types use project-Splat
 from Rattle.model.specs.Splat use distance
@@ -6377,3 +6377,118 @@ mod _ where
               δ0 hc hp ρs hkk kk0 hk' k0' hinv hi' gf.1 i0' n e1 e2 tr det hL hC L0 C0 l0 l12 v1 v2 Epos ε0 μ0 n0 hX gμ hN hn
               (rw (ax_is, ay_is) cross) (rw (ax_is, ay_is) hν) ν2 κ0 hκ τ0 hτ ℓ0 (rw al_is WT.0) (rw ac_is WT.1)
               px py dist budget)
+
+  -- PROPOSED (`Modest` is in no contract yet): `form` when the sizes in pixels are modest. F is
+  -- the larger of fx and fy, and the box's constants are the reciprocal of F times `Modest`'s
+  -- bounds, so that everything form_of_magnitudes5 needs is a product that `Modest` bounds.
+  pub modest_rho : (x : ℝ) → 𝟘 ≤ x → x ≤ whole 13 / 200000000
+      → whole 2 * x + whole 4 * (x * x) + bit 50 ≤ whole 131 / 1000000000
+  modest_rho x x0 xD =
+      let a : 𝟘 ≤ whole 13 / 200000000 - x = linear xD (reify atom) in
+      let b : 𝟘 ≤ whole 13 / 200000000 + x = linear x0 (reify atom) in
+      linear (xD & a ✕ b) (reify atom)
+
+  pub modest_budget : (η δ : ℝ) → η ≤ whole 54 / 100000000 → 𝟘 ≤ δ → δ ≤ whole 78 / 1000000000
+      → η + whole 4 * δ * (𝟙 + η) + whole 16 * (δ * δ) ≤ qslack
+  modest_budget η δ ηE δ0 δ1 =
+      let a : 𝟘 ≤ whole 54 / 100000000 - η = linear ηE (reify atom) in
+      let b : 𝟘 ≤ whole 78 / 1000000000 - δ = linear δ1 (reify atom) in
+      linear (ηE & δ1 & a ✕ δ0 & b ✕ δ0) (reify atom)
+
+  pub form_of_modest_at {𝓁} : (F : ℝ)
+      (known : needs.project-project-at-returns-clause-form {𝓁}) (s : Splat)
+      → project known.args.camera.now known.args.degree known.args.g s
+      → real known.args.camera.now.fx ≤ F → real known.args.camera.now.fy ≤ F
+      → whole 1 / 8 ≤ F → F ≤ whole 65536
+      → InPixels 32768 F known.args.g.scale → InPixels 8388608 F known.args.g.pos
+      → InPixels 8388608 F known.args.camera.now.shift
+      → whole 1999 / 10000 ≤ (seen known.args.camera.now (vector known.args.g.pos)).z
+      → (splat : project-Splat) → known.sub-x.result ≡ splat.x → known.sub-y.result ≡ splat.y
+      → UnitAxis splat → Weights splat
+      → splat.ax ≡ known.if-norm-gt.value-field-0 → splat.ay ≡ known.if-norm-gt.value-field-1
+      → splat.along ≡ known.div-7.result → splat.across ≡ known.div-8.result
+      → (px py : ℝ)
+      → QNear splat s px py
+  form_of_modest_at F known s proj fxF fyF F8 F64 bs bp bt deep splat sx sy U W ax_is ay_is al_is ac_is px py =
+      let c = known.args.camera.now in
+      let tc = known.requires.0 in
+      let (k, hk, k0) = real_inverse (whole 2 * F) (linear F8 (reify atom)) in
+      let F0 : 𝟘 ≤ F = linear F8 (reify atom) in
+      let Fpos : 𝟘 ≺ F = linear F8 (reify atom) in
+      let F8' : 𝟘 ≤ F - whole 1 / 8 = linear F8 (reify atom) in
+      let k4 : k ≤ whole 4 = linear (of_≡ hk & F8' ✕ k0) (reify atom) in
+      let cut : (x B : ℝ) → abs (x * F) ≤ B → x ≤± whole 2 * B * k =
+        λ x B h. ≤±_cancel F x (whole 2 * B * k) Fpos (linear (≤±_of_abs-≤ _ _ h & multiple B (of_≡ hk)) (reify atom)) in
+      let S = whole 2 * whole 32768 * k in
+      let P = whole 2 * whole 8388608 * k in
+      let K₀ = whole 10000 / 1999 in
+      let N = whole 1999 / 10000 in
+      let K = whole 11 / 4 * P * K₀ in
+      let G = whole 26 / 5 in
+      let Z = F * K₀ in
+      let δr = whole 5 / 2 * ((S + bit 60) * bit 48 * (whole 61 / 10 * (Z * (𝟙 + G)) + F + whole 4)) in
+      let M = whole 1250000 in
+      let ρ = whole 2 * δr + whole 4 * (δr * δr) + bit 50 in
+      let κ = whole 15 / 16 * bit 43 * (M + 𝟙) in
+      let τ = bit 37 + bit 70 * ((M + 𝟙) * (M + 𝟙)) in
+      let ℓ = bit 40 + whole 2 * (bit 50 * (M + 𝟙)) in
+      let ηa = bit 50 + whole 2 * κ + τ in
+      let ηe = ηa + ℓ * (𝟙 + ηa) in
+      let η = whole 2 * ρ + ηe * (𝟙 + whole 2 * ρ) in
+      let δ = (whole 6 * bit 53 + bit 60) * (F * K + whole 65536) + bit 49 in
+      let δ0 : 𝟘 ≤ δr = linear (of_≡ hk & k0 & F0) (reify atom) in
+      let δD : δr ≤ whole 13 / 200000000 = linear (of_≡ hk & k0 & k4 & F0 & F64) (reify atom) in
+      let ρR : ρ ≤ whole 131 / 1000000000 = modest_rho δr δ0 δD in
+      let ηE : η ≤ whole 54 / 100000000 = linear ρR (reify atom) in
+      let d0 : 𝟘 ≤ δ = linear (of_≡ hk & k0 & F0) (reify atom) in
+      let d1 : δ ≤ whole 78 / 1000000000 = linear (of_≡ hk & k0 & F0) (reify atom) in
+      let budget = modest_budget η δ ηE d0 d1 in
+      let small : ρ ≤ 𝟙 / 4 = linear ρR (reify atom) in
+      let dsm : whole 5 / 2 * ((S + bit 60) * bit 43 * (Z * (𝟙 + G) + whole 21 / 10 * Z + F + whole 2)) ≤ 𝟙 / 8 =
+        linear (of_≡ hk & k0 & k4 & F0 & F64) (reify atom) in
+      let hM : whole 205 / 100 * ((S * Z) * (S * Z)) * (𝟙 + G * G) + whole 2 ≤ M * M =
+        linear (of_≡ hk & multiple (k * F) (of_≡ hk)) (reify atom) in
+      form_of_magnitudes5 {𝓁} F P N K (whole 65536) S G K₀ M known s proj fxF fyF tc.8.1 tc.9.1
+        (cut _ _ bp.0) (cut _ _ bp.1) (cut _ _ bp.2) (cut _ _ bt.0) (cut _ _ bt.1)
+        (linear k0 (reify atom)) (by_margin 10 (linear tt (reify atom))) (linear k0 (reify atom)) deep
+        (linear k0 (reify atom)) (linear tc.5 (reify atom)) (linear tc.7 (reify atom))
+        (cut _ _ bs.0) (cut _ _ bs.1) (cut _ _ bs.2)
+        (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom))
+        splat sx sy U W ax_is ay_is al_is ac_is px py (linear tt (reify atom)) small dsm hM (linear tt (reify atom)) budget
+
+  pub form_of_modest {𝓁} : (known : needs.project-project-at-returns-clause-form {𝓁}) (s : Splat)
+      → project known.args.camera.now known.args.degree known.args.g s
+      → Modest known.args.camera.now known.args.g
+      → (splat : project-Splat) → known.sub-x.result ≡ splat.x → known.sub-y.result ≡ splat.y
+      → UnitAxis splat → Weights splat
+      → splat.ax ≡ known.if-norm-gt.value-field-0 → splat.ay ≡ known.if-norm-gt.value-field-1
+      → splat.along ≡ known.div-7.result → splat.across ≡ known.div-8.result
+      → (px py : ℝ)
+      → QNear splat s px py
+  unfolding project
+  form_of_modest known s proj md splat sx sy U W ax_is ay_is al_is ac_is px py =
+      let c = known.args.camera.now in
+      let g = known.args.g in
+      let tc = known.requires.0 in
+      let M = known.seen-m.result in
+      let fa = known.seen-m.ensures.faithful in
+      let co = known.seen-m.ensures.coords in
+      let m = seen c (vector g.pos) in
+      let above = le_false _ (of_bits binary64 4596373779694328218) co.2.0 tt known.if-z-le.is in
+      let low' : whole 1 / 5 ≤ real M.z = linear (above & of_≡ fifth_value) (reify atom) in
+      let zc = ≤±_of_abs-≤ _ _ co.2.2 in
+      let low : whole 1 / 8 ≤ m.z = linear (zc & low') (reify atom) in
+      let az : abs m.z ≤ m.z = abs-≤ _ _ (linear low (reify atom)) in
+      let hz : real M.z - m.z ≤± bit 53 * m.z + bit 78 = linear (≤±_of_abs-≤ _ _ fa.2.1 & az) (reify atom) in
+      let deep : whole 1999 / 10000 ≤ m.z = linear (hz & low' & low) (reify atom) in
+      let w1 = whole_mono ℝ _ _ tc.0 in
+      let h1 = whole_mono ℝ _ _ tc.2 in
+      let fx8 : whole 1 / 8 ≤ real c.fx = linear (tc.5 & w1) (reify atom) in
+      let fy8 : whole 1 / 8 ≤ real c.fy = linear (tc.7 & h1) (reify atom) in
+      let fxB : real c.fx ≤ whole 65536 = linear (≤±_of_abs-≤ _ _ tc.4.1) (reify atom) in
+      let fyB : real c.fy ≤ whole 65536 = linear (≤±_of_abs-≤ _ _ tc.6.1) (reify atom) in
+      ≤_cases (real c.fx) (real c.fy) (≤_stable _ _)
+        (λ h. form_of_modest_at {𝓁} (real c.fy) known s proj h (linear tt (reify atom)) fy8 fyB md.1 md.3 md.5 deep
+          splat sx sy U W ax_is ay_is al_is ac_is px py)
+        (λ h. form_of_modest_at {𝓁} (real c.fx) known s proj (linear tt (reify atom)) h fx8 fxB md.0 md.2 md.4 deep
+          splat sx sy U W ax_is ay_is al_is ac_is px py)

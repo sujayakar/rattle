@@ -3,6 +3,82 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## Round 15 (23:13–): `Modest`, a proposed clause, and the patch that would use it (**goals 1**; 0 with the patch)
+
+Nothing in a contract changed: `Modest` is defined in `specs/Refines.antt` and used by no
+contract, and `form_of_modest` (end of `proofs/Weights.antt`) proves `form` from it, so that
+"tighten" is one patch (below).
+
+### The clause
+
+    InPixels bound f v = (abs (real v.x * f) ≤ whole bound) × (… v.y …) × (… v.z …)
+    Modest camera g = InPixels 2¹⁵ fx g.scale × InPixels 2¹⁵ fy g.scale
+                    × InPixels 2²³ fx g.pos × InPixels 2²³ fy g.pos
+                    × InPixels 2²³ fx camera.shift × InPixels 2²³ fy camera.shift
+
+- **B_s = 2¹⁵ = 32768** (a scale of 32768 pixels at unit depth), **B_p = 2²³ = 8388608**
+  (positions and shifts), **g = 8**: no new ratio bound, `Tame`'s w ≤ 8 fx, h ≤ 8 fy is used as
+  it is (G = 26/5 in the lemma).
+- Bounds are on products only, as the budget depends on products. The lemma takes F = the
+  larger of fx, fy (`≤_cases`, so no 2× is lost), and S = B_s/F, P = B_p/F, K = 11/4 · P · K₀,
+  N = 1999/10000 (the cull, as in round 14's Part 1), K₀ = 10000/1999, K' = 65536 (`Tame`'s cx,
+  cy), M = 1250000. Then S·Z, S·F and F·K are constants; S itself is ≤ 8 B_s because F ≥ 1/8
+  (w ≥ 1 and w ≤ 8 fx), and F ≤ 65536.
+- The budget at these constants is 0.889 of qslack (`modest_rho`: ρ ≤ 1.31·10⁻⁷;
+  η ≤ 5.4·10⁻⁷; δ ≤ 7.8·10⁻⁸, `modest_budget`). The exact worst case (`round15/modest.py`,
+  over F from 1/8 to 65536) is 0.876.
+- Negative tests: B_s = 2¹⁶ fails at δr ≤ 6.5·10⁻⁸; B_p = 2²⁴ fails at δ ≤ 7.8·10⁻⁸.
+- g = 2 against g = 8: at B_p = 2²³ the largest B_s the budget allows is 104079 at g = 2 and
+  40112 at g = 8 (2.6×; 182281 at g = 1, 68776 at g = 4), so with powers of two, 2¹⁶ against
+  2¹⁵. Every gate camera has w/fx = 1.66 or 2.49, so g = 4 would admit them all too, but g = 8
+  needs no new condition and 2¹⁵ admits every gate scene with room (below); I kept g = 8.
+
+How `check` tests it (done in the scratch patch, below): per Gaussian, after `tame_gaussian`,
+`modest(camera, g)` computes `x as f64 * f as f64` for x in scale, pos and the camera's shift and
+f in fx, fy, and compares with ±(2¹⁵ − 2⁻¹⁵) and ±(2²³ − 2⁻⁷), that is **2⁻³⁰ short of each
+bound**. The product of two f32s is in fact exact in an f64, but the proofs here have no lemma
+for that, so the proof uses `Estimate`'s `mul` (error ≤ 2⁻²⁴ for |x f| ≤ 2²⁸) and the margin
+covers it: a true is never wrong, and a pair is refused needlessly only within 2⁻³⁰ (relative)
+of a bound. The tests are plain float comparisons, as `within` and `is_near` make.
+
+### Which gate scenes are `Modest` (`round15/scenes.py`, `round15/scenes.txt`)
+
+Over every Gaussian (culled or not, as `Tame` is per Gaussian) and every camera. Room is the
+bound over the largest product; the w column is 8 over the larger of w/fx, h/fy.
+
+| scene | cameras | max \|scale\| · F | room | max \|pos\| · F | room | max \|shift\| · F | room | w room |
+|---|---|---|---|---|---|---|---|---|
+| bicycle | 4, F 1158 | 79 | 414× | 1383 | 6064× | 1990 | 4230× | 4.8× |
+| hornedlizard | 4, F 1158 | 3567 | 9.2× | 233200 | 36× | 5400 | 1550× | 4.8× |
+| knock-community-hall | 4, F 1158 | 7023 | **4.7×** | 16590 | 506× | 14300 | 587× | 4.8× |
+| saint-germain-villas | 4, F 1158 | 6454 | 5.1× | 55310 | 152× | 42200 | 199× | 4.8× |
+| synth_big | 5, F 1158 / 771 | 2455 | 13× | 23140 | 362× | 12900 | 649× | 3.2× |
+| synth_small | 5, F 386 / 257 | 1582 | 21× | 7669 | 1094× | 4230 | 1980× | 3.2× |
+
+All gate scenes pass, the tightest by 4.7× (knock-community-hall's largest Gaussian, a scale
+of 6.06 at fx 1158).
+
+### The patch "tighten" (scratch: `round15/tighten-tame.patch`, not committed)
+
+`round15/tighten-tame.changes.txt` lists every line it changes; in short:
+
+- `model/specs/Tame.antt`: `InPixels` and `Modest` move there, and `Tame` gains a fifth conjunct,
+  `(g : Gaussian) → Mem g scene.gaussians → Modest camera g` (appended, so `.0`–`.3` keep
+  their meaning).
+- `plain/src/project.rt`: `project` requires `… × Modest camera.now g`; `Arrange` passes it
+  from `Tame`'s fifth conjunct.
+- `plain/src/tame.rt`: `check` also calls `modest(camera, g)` per Gaussian (new private
+  `product_within`, `in_pixels`, `modest`); its contract is unchanged in form
+  (`result ≡ true → Tame`), with the stronger `Tame`. The loop invariant is a pair of `Pending`s.
+- `form` is answered by `form_of_modest known s proj known.requires.3 …`.
+- With the patch: **plain `.dev`: 0 goals** ("plain passes its trial", `round15/tighten-tame.dev.txt`),
+  and the flip-on build succeeds; flip off, model, plain, facts, fast and demo build.
+- fast is not touched. It has no `check`; it takes `Tame` only as a hypothesis (`render`,
+  `render_capped`, `draw`, and `Bytes.antt`'s order lemma, also in the main checkout), so an
+  appended conjunct breaks nothing there. Only a proof that builds a `Tame` or matches it as a
+  4-tuple would need the fifth component; there is none today. demo calls `plain::check`,
+  whose signature is unchanged.
+
 ## Round 14 (22:09–23:20): the box widened 60×; one application confirmed; goal still open (**goals 1**)
 
 Nothing answers `form`, and `Tame`, `Shadows`, `QNear`, `qslack` and the public contracts are
@@ -1954,3 +2030,5 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - Round 12, form from magnitudes (from 19:14 UTC, on merged-12): 19:21 `centre_of_magnitudes`; 19:30 `gram_perturb`, `pd2`, `inverse_perturb`, `form_of_magnitudes_given_conic`; 19:32 `axis_turn`; 19:34 `conic_compose`; 19:39 `rows_share`, `eigen_compose`; 19:41 the blocker (`Axis`' 2⁻²⁸) and the table of choices written up; 19:44 `eigen_split` dropped (round 8's `eigen_distance` is it); 19:46 `axis_share`; 19:47 `conic_of_parts`; 19:50 `form_of_parts` (negative-tested); 20:28 saint-germain renders done, old = new; 20:36 128 × 128 saint-germain and bicycle: old = new = oracle. Goals 1 (`form`).
 - Round 13, form_of_magnitudes (from 20:42 UTC, on merged-13): 20:49 `Axis` at real size (2⁻⁴⁰ conjunct, proved); 20:50 `j_tight`; 20:53 `row_tight`; 20:56 `rows_of_magnitudes`; 21:00 `form_of_magnitudes_given_eigen`, `gram_facts`, `distance_of`, `real_inverse`; 21:11 `axis_gap`, `axis_share_gap`, `axis_tilt`; 21:14 `axis_share_tilt`; 21:17 `root_close`, `sqrt_near`; 21:21 `unit_cross`; 21:23 `conic_of_tilt`; 21:26 `cross_tight`, `gram_det`; 21:30 `det_close`; 21:34 `weights_close`; 21:36 `form_of_tilt`; 21:40 `fallback_small`; 21:43 `code_axis`; 21:48 `kappa_ok`, `tau_ok`; 21:50 `code_weights`; 21:52 `row_mag`, `gram_of_magnitudes`; 21:56 `unit_eigen`; 22:00 **`form_of_magnitudes`** (negative-tested); 22:01 box computed (`box.py`), 22:02 these notes. Goals 1 (`form`).
 - Round 14, widening the box (from 22:09 UTC, on merged-14): 22:09–22:13 Part 1 (one application of `form_of_magnitudes` closes `form` under a scratch `requires`; reverted); 22:17 `Axis` 2⁻⁴³ conjunct for a unit q; 22:22 `row_tight3`, `rows_of_magnitudes2`; 22:24 `row_norm_S`, `gram_of_magnitudes2`; 22:35 `root_close2`, `code_axis2`, `kappa_ok2`, `tau_ok2`, `form_of_magnitudes2` (saint-germain 4.5×); 22:41 `limit_close2`, `j_tight2`, `rows_of_magnitudes3`, `form_of_magnitudes3` (6.8×); 22:49 `Unseen` 2⁻⁵¹ and `Unturned` 3 · 2⁻⁴⁹ conjuncts; 22:51 `Axis` 3 · 2⁻⁴⁸ conjunct; 22:53 `row_tight4`, `rows_of_magnitudes4`, `form_of_magnitudes4` (15×); 22:59 `axis_tilt2`, `axis_share_tilt2`, `conic_of_tilt2`, `form_of_tilt2`, `kappa_ok3`, `tau_ok3`, `form_of_magnitudes5` (30×); 23:02 Part 1 redone at saint-germain's numbers with `form_of_magnitudes5` (closes; S = 200 fails; reverted); 23:10 table, ceiling, these notes. Goals 1 (`form`).
+- Round 15, `Modest` (from 23:13 UTC, on merged-15): 23:19 `Modest`, `InPixels`, `modest_rho`, `modest_budget`, `form_of_modest_at`, `form_of_modest` (B_s 2¹⁵, B_p 2²³, g 8; negative-tested); 23:21 `scenes.py`: every gate scene `Modest`, tightest 4.7×. Goals 1 (`form`).
+- Round 15, the patch: 23:24–23:27 `Modest` in `Tame`, `check`'s `modest`, the loop invariant, `Arrange`, the `form` answer: full `.dev` 0 goals; 23:28 patch, changes and `.dev` output saved, reverted (clean, flip off); 23:30 `InPixels` restated with `abs` (as the patch has it). Goals 1 (`form`).
