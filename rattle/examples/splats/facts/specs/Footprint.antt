@@ -1,0 +1,125 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The real algebra of a splat's footprint, for any renderer's proof of `project` and of the box
+-- of pixels that it draws a splat in. None of it is about floats.
+
+from Rattle.lemmas.specs.Prelude use atom, follows, linear, of_≡, square, to_≡, ◌&◌, ◌✕◌
+from Rattle.model.specs.Space use
+    Vec, exp, min, neg, vec, whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
+from Rattle.model.specs.Splat use Splat, alpha, distance
+from reals.Analysis.Exp use exp-neg-≤, exp_mono, exp_nonneg
+from reals.Field.FieldLaws use <_irrefl, <_of_<_of_≤, le-min, mul-lt-mul, ≤_iff, ≤_refl, ≤_trans
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The cross product.
+abbrev pub cross : Vec → Vec → Vec
+cross u v = vec (u.y * v.z - u.z * v.y) (u.z * v.x - u.x * v.z) (u.x * v.y - u.y * v.x)
+
+-- Lagrange's identity, with the 0.3 that the spec adds to the diagonal: the determinant of the
+-- 2D covariance subtracts nothing large when it is found this way.
+pub lagrange : (u v : Vec)
+    → (u · u + whole 3 / 10) * (v · v + whole 3 / 10) - (u · v) * (u · v)
+      ≡ cross u v · cross u v + whole 3 / 10 * (u · u + v · v) + whole 9 / 100
+unfolding follows
+lagrange u v = to_≡ (linear tt (reify atom))
+
+-- The determinant is at least 0.09.
+pub determinant_floor : (u v : Vec)
+    → whole 9 / 100 ≤ (u · u + whole 3 / 10) * (v · v + whole 3 / 10) - (u · v) * (u · v)
+unfolding follows
+determinant_floor u v =
+    let w = cross u v in
+    linear (of_≡ (lagrange u v) & square w.x & square w.y & square w.z & square u.x & square u.y
+      & square u.z & square v.x & square v.y & square v.z) (reify atom)
+
+-- For a conic [[a, b], [b, c]] (the inverse of a covariance), the trace times q bounds the
+-- determinant times the squared distance: (a + c) q - (a c - b²)(dx² + dy²) is a sum of squares.
+-- In terms of the covariance Σ, whose inverse it is, q ≥ |d|² / trace Σ.
+pub conic_trace : (a b c dx dy : ℝ)
+    → (a + c) * (a * dx * dx + whole 2 * b * dx * dy + c * dy * dy)
+        - (a * c - b * b) * (dx * dx + dy * dy)
+      ≡ (a * dx + b * dy) * (a * dx + b * dy) + (b * dx + c * dy) * (b * dx + c * dy)
+unfolding follows
+conic_trace a b c dx dy = to_≡ (linear tt (reify atom))
+
+pub conic_bound : (a b c dx dy : ℝ)
+    → (a * c - b * b) * (dx * dx + dy * dy)
+      ≤ (a + c) * (a * dx * dx + whole 2 * b * dx * dy + c * dy * dy)
+unfolding follows
+conic_bound a b c dx dy =
+    linear (of_≡ (conic_trace a b c dx dy) & square (a * dx + b * dy) & square (b * dx + c * dy))
+      (reify atom)
+
+-- So the spec's q of a splat at a point is at least `bound` once the squared distance from the
+-- centre is at least `bound` times the covariance's trace, (a + c) / (a c - b²).
+pub far_q : (s : Splat) (px py bound : ℝ)
+    → 𝟘 < s.a + s.c
+    → bound * (s.a + s.c) ≤ (s.a * s.c - s.b * s.b) * ((px - s.x) * (px - s.x) + (py - s.y) * (py - s.y))
+    → bound ≤ distance s px py
+unfolding follows
+far_q s px py bound trace far =
+    let times : bound * (s.a + s.c) ≤ (s.a + s.c) * distance s px py =
+      ≤_trans _ _ _ far (conic_bound s.a s.b s.c (px - s.x) (py - s.y)) in
+    (≤_iff _ _).1 (λ less.
+      let up : distance s px py * (s.a + s.c) < bound * (s.a + s.c) = mul-lt-mul _ _ _ trace less in
+      let back : bound * (s.a + s.c) ≤ distance s px py * (s.a + s.c) = linear times (reify atom) in
+      <_irrefl _ (<_of_<_of_≤ _ _ _ up back))
+
+-- Where q ≥ 16, α ≤ e⁻⁸ < 1/256 for an opacity of at most 1: a renderer may skip the splat there.
+pub faint : (ceiling : ℝ) (s : Splat) (q : ℝ)
+    → whole 16 ≤ q → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s q ≤ 𝟙 / 256
+unfolding follows
+faint ceiling s q far low high =
+    let e = exp (neg (q / 2)) in
+    let down : e ≤ exp (neg (whole 8)) = exp_mono _ _ (linear far (reify atom)) in
+    let tail : exp (neg (whole 8)) * whole 256 ≤ 𝟙 = exp-neg-≤ ℝ 8 in
+    let small : e ≤ 𝟙 / 256 = linear (down & tail) (reify atom) in
+    let weight : s.opacity * e ≤ 𝟙 / 256 =
+      linear (small & (high ✕ exp_nonneg (neg (q / 2)))) (reify atom) in
+    ≤_trans _ _ _ (((le-min ceiling _ _).0 (≤_refl _)).1) weight
+
+-- The two together: a pixel that far from a splat may skip it.
+pub far_faint : (ceiling : ℝ) (s : Splat) (px py : ℝ)
+    → 𝟘 < s.a + s.c
+    → whole 16 * (s.a + s.c) ≤ (s.a * s.c - s.b * s.b) * ((px - s.x) * (px - s.x) + (py - s.y) * (py - s.y))
+    → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s (distance s px py) ≤ 𝟙 / 256
+far_faint ceiling s px py trace far low high =
+    faint ceiling s (distance s px py) (far_q s px py (whole 16) trace far) low high
+
+-- A box around the centre: a pixel at least r from the centre along either axis, where
+-- r² ≥ 16 times the covariance's trace, may skip the splat. A renderer takes r to be its box's
+-- half-width less the error in its centre.
+pub outside_box : (ceiling : ℝ) (s : Splat) (px py r : ℝ)
+    → 𝟘 < s.a + s.c → 𝟘 ≤ s.a * s.c - s.b * s.b
+    → whole 16 * (s.a + s.c) ≤ (s.a * s.c - s.b * s.b) * (r * r)
+    → 𝟘 ≤ r
+    → (r ≤ px - s.x) ⊎ (r ≤ s.x - px) ⊎ (r ≤ py - s.y) ⊎ (r ≤ s.y - py)
+    → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s (distance s px py) ≤ 𝟙 / 256
+unfolding follows
+outside_box ceiling s px py r trace det box radius side low high =
+    let dx = px - s.x in
+    let dy = py - s.y in
+    let away : r * r ≤ dx * dx + dy * dy = elim side [
+      | inl h ↦
+          let p : 𝟘 ≤ dx + r = linear (h & radius) (reify atom) in
+          linear ((h ✕ p) & square dy) (reify atom)
+      | inr more ↦ elim more [
+          | inl h ↦
+              let p : 𝟘 ≤ r - dx = linear (h & radius) (reify atom) in
+              linear ((h ✕ p) & square dy) (reify atom)
+          | inr last ↦ elim last [
+              | inl h ↦
+                  let p : 𝟘 ≤ dy + r = linear (h & radius) (reify atom) in
+                  linear ((h ✕ p) & square dx) (reify atom)
+              | inr h ↦
+                  let p : 𝟘 ≤ r - dy = linear (h & radius) (reify atom) in
+                  linear ((h ✕ p) & square dx) (reify atom)
+            ]
+        ]
+    ] in
+    far_faint ceiling s px py trace (linear (box & (det ✕ away)) (reify atom)) low high

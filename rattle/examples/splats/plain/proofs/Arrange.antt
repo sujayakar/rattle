@@ -30,8 +30,8 @@ from Rattle.plain.crate.proofs.Loops use
 from Rattle.plain.crate.proofs.Splats use
     Fact, KeyAt, before_of, before_prop, fact_of, index_mem, index_source, indices_every,
     indices_snoc, key_at_prop, key_le
-from Rattle.plain.specs.Refines use Shadow, indices, ε
-from Rattle.model.specs.Picture use Before, Order
+from Rattle.plain.specs.Refines use Shadow, Shadows, indices, ε
+from Rattle.model.specs.Picture use Before, Order, strict
 from Rattle.lemmas.specs.Prelude use ◌≤◌
 from Rattle.plain.types use project-Splat
 from RattleFloats.Proofs.Rounds use Float-discrete
@@ -68,8 +68,24 @@ arrange-loop-i-preserved known =
       | inl way ↦
           let s = way.in-Some.field-0 in
           let grown : length (found ++ [ s ]) ≡ length found Nat.+ 1 = length-append _ _ in
-          let kept = known.project.ensures.kept s way.in-Some.is in
-          let fact = fact_of s known.element-value.value (rw kept.0 is) kept.1 kept.2 kept.3 kept.4
+          let projected = known.project.ensures.exists s way.in-Some.is in
+          let is_some = way.in-Some.is in
+          let centre = known.project.ensures.centre s is_some projected.0 projected.1 in
+          let colour = known.project.ensures.colour s is_some projected.0 projected.1 in
+          let shadows : Shadows s projected.0 = record {
+            depth = known.project.ensures.depth s is_some projected.0 projected.1;
+            x = centre.0;
+            y = centre.1;
+            opacity = known.project.ensures.opacity s is_some projected.0 projected.1;
+            red = colour.0;
+            green = colour.1;
+            blue = colour.2;
+            form = known.project.ensures.form s is_some projected.0 projected.1;
+            skips = known.project.ensures.skips s is_some projected.0 projected.1;
+          } in
+          let same_index : s.index ≡ known.loop-i.i = known.project.ensures.index s way.in-Some.is in
+          let fact = fact_of s known.element-value.value (rw same_index is)
+            (known.project.ensures.front s way.in-Some.is) projected.0 projected.1 shadows
             way.ranges-splat.splat-depth.0 in
           let at : way.len-in-Some.result ≡ length found = way.len-in-Some.ensures.value in
           let bits = way.to_bits.ensures.value in
@@ -91,13 +107,13 @@ arrange-loop-i-preserved known =
                 (λ a m same. let old = invariant.2 a m in
                   let k : a.1 ≡ way.len-in-Some.result = ap (λ c. c.1) same in omega),
               pairwise_snoc (λ a b. le_prop) invariant.5
-                (λ a m. rw kept.0 (invariant.6 a m)),
+                (λ a m. rw same_index (invariant.6 a m)),
               every_snoc {Q = λ t. t.index Nat.< known.i.result} (λ t. le_prop)
-                (λ t m. let old = invariant.6 t m in omega) (rw kept.0 omega),
+                (λ t m. let old = invariant.6 t m in omega) (rw same_index omega),
               λ j g less at_g big.
                 let le_j : j Nat.≤ known.loop-i.i = omega in
                 rw (indices_snoc found s) (elim (eq-or-lt_of_le le_j) [
-                  | inl same ↦ mem-append_right _ ∣ Memᴰ.head (same ∙ sym kept.0) ∣₁
+                  | inl same ↦ mem-append_right _ ∣ Memᴰ.head (same ∙ sym same_index) ∣₁
                   | inr earlier ↦ mem-append_left _ (invariant.7 j g earlier at_g big) ]),
               λ k t at_t. elim (at_snoc found s k at_t) [
                 | inl old ↦ mem-append_left _ (invariant.8 k t old)
@@ -169,7 +185,7 @@ arrange-loop-at-preserved known =
     let kc = invariant.0 c here in
     let fx = everyᴰ_at _ c.1 invariant.1 is in
     let first : (c' : _) → Mem c' rest → (t : project-Splat) → get_elem? found c'.1 ≡ some t
-        → Before ε known.args.scene.now known.args.camera.now x.index t.index =
+        → Before (strict ε) ε known.args.scene.now known.args.camera.now x.index t.index =
       λ c' m t at_t.
         let kc' = invariant.0 c' (later c' m) in
         let ft = everyᴰ_at _ c'.1 invariant.1 at_t in
@@ -203,7 +219,7 @@ arrange-loop-at-preserved known =
         λ s ms c' m t at_t. ∥∥₁_elim ms (before_prop {scene = known.args.scene.now} {camera = known.args.camera.now} _ _) λ d. elim (Memᴰ.append_cases splats d) [
           | inl old ↦ invariant.6 s ∣ old ∣₁ c' (later c' m) t at_t
           | inr new ↦
-              subst (λ (z : project-Splat). Before ε known.args.scene.now known.args.camera.now z.index t.index)
+              subst (λ (z : project-Splat). Before (strict ε) ε known.args.scene.now known.args.camera.now z.index t.index)
                 (sym (Memᴰ.eq_of_singleton new)) (first c' m t at_t) ],
         λ c'' m. ∥∥₁_elim (invariant.7 c'' m) ∥∥₁_prop (elim [
           | inl in_it ↦ ∥∥₁_elim (eq-or-mem_of_mem-cons (subst (Mem c'') step in_it)) ∥∥₁_prop (elim [

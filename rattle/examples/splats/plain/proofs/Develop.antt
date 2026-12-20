@@ -24,7 +24,8 @@ use Rattle.plain.crate.needs
 from Rattle.plain.crate.proofs.Tame use one64_value, zero64_value
 from Rattle.plain.specs.Refines use ε
 from RattleIeee.Bits use of_bits
-from reals.Field.Size use ≡_stable, ≤_cases, ≤±_of_abs-≤
+from reals.Field.Size use ≡_stable, ≤_cases, ≤±-sub_comm, ≤±-sub_self, ≤±_of_abs-≤
+from reals.Field.Strict use clamp as strict_clamp, clamp_lipschitz
 
 -- ---- Steps that don't round, copied from the ray tracer's `plain/proofs/Steps.antt`
 
@@ -58,6 +59,11 @@ mod _ {a b c : Float} {x y : ℝ} where
           λ test. min-eq_right ℝ _ _ (lt_false a b h.0 k.0 test))
 
 -- ---- The clamp
+
+-- Clamping moves two values no further apart.
+clamp_near : (x y d : ℝ) → x - y ≤± d → clamp 𝟘 𝟙 x - clamp 𝟘 𝟙 y ≤± d
+unfolding strict_clamp
+clamp_near x y d h = clamp_lipschitz 𝟘 𝟙 x y d h
 
 -- The code clamps from below first, the spec from above first.
 pub clamp_swap : (x : ℝ) → min (max x 𝟘) 𝟙 ≡ clamp 𝟘 𝟙 x
@@ -106,9 +112,14 @@ mod _ where
         check it (linear tt (reify atom)) in
       let byte =
         as_byte known.add.result h.0 (linear (h.1 & range & of_≡ is_clamp) (reify atom)) in
-      let close : whole (float_as_unsigned 8 known.add.result) - whole 255 * clamp 𝟘 𝟙 v ≤± 𝟙 - bit 16 =
+      let close : whole (float_as_unsigned 8 known.add.result) - whole 255 * clamp 𝟘 𝟙 v ≤± 𝟙 / 2 + bit 16 =
         linear (byte & h.1 & of_≡ is_clamp) (reify atom) in
-      (v, abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ approx.1) (reify atom)),
+      -- The spec's light itself, which the float is within 1/1024 of: clamping keeps that.
+      let moved : clamp 𝟘 𝟙 v - clamp 𝟘 𝟙 exact ≤± 𝟙 / 1024 =
+        clamp_near v exact _ (≤±_of_abs-≤ _ _ approx.1) in
+      let far : whole (float_as_unsigned 8 known.add.result) - whole 255 * clamp 𝟘 𝟙 exact ≤± 𝟙 - bit 16 =
+        linear (close & moved) (reify atom) in
+      (exact, abs-≤ _ _ (≤±-sub_self exact ε (linear tt (reify atom))),
         rw known.cast.ensures.value
           (by_margin 16
-            (linear (abs-≤ _ _ close) (reify atom))))
+            (linear (abs-≤ _ _ far) (reify atom))))

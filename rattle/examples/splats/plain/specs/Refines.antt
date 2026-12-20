@@ -8,7 +8,7 @@ use Prim.Native.Nat as Nat
 from Prim.Native.Nat use ℕ
 from Rattle.model.specs.Space use
     abs, near, real, vector, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
-from Rattle.model.specs.Splat use Splat, depth, distance, project, seen
+from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project, seen
 from Rattle.model.specs.Tame use IsOne
 from Rattle.model.types use Camera, Gaussian, Scene, Vector
 from Rattle.plain.types use project-Splat
@@ -71,9 +71,24 @@ Ahead camera p z = IsFinite z × near (𝟙 / 1073741824) (seen camera (vector p
 abbrev pub Close : Float → ℝ → Type 0
 Close a x = IsFinite a × near δ x (real a)
 
--- A pixel's value, after rounding, is near enough to the spec's to be developed in its stead.
+-- A pixel's value, after rounding, is near enough to the spec's to be developed in its stead:
+-- the byte is within a half of 255 times the clamped float, and 255 / 1024 more is still below 1.
+-- So the float error of a whole pixel is spent here, not on the spec's ε.
 abbrev pub Approx : Float → ℝ → Type 0
-Approx a x = IsFinite a × near (ε / 2) x (real a)
+Approx a x = IsFinite a × near (𝟙 / 1024) x (real a)
+
+-- A colour channel of a splat is found to within 2⁻¹⁶: its error moves a pixel by at most that,
+-- as the shares of a pixel's splats add up to at most 1, and `Approx` absorbs it.
+abbrev pub Hue : Float → ℝ → Type 0
+Hue a x = IsFinite a × near (𝟙 / 65536) x (real a)
+
+-- The centre is found to within a relative δ: far off the picture, f64 cannot do better.
+abbrev pub Centre : Float → ℝ → Type 0
+Centre a x = IsFinite a × near (δ * (𝟙 + abs x)) x (real a)
+
+-- The distance as found moves α by at most about α Δq / 2 ≤ 1.22 · 2⁻²¹ < ε.
+abbrev pub qslack : ℝ
+qslack = 𝟙 / 1048576
 
 -- The distance as the plain renderer finds it: along the splat's long axis (ax, ay), and across.
 abbrev pub form : project-Splat → (px py : ℝ) → ℝ
@@ -84,23 +99,37 @@ form splat px py =
     let across = dy * real splat.ax - dx * real splat.ay in
     along * along * real splat.along + across * across * real splat.across
 
--- The tiles of 16 by 16 pixels that the splat skips: those its 3σ circle doesn't reach.
+-- The tiles of 16 by 16 pixels that the splat skips: those where its α can't reach 1/255.
 abbrev pub Skips : project-Splat → (px py : ℕ) → Type 0
 Skips splat px py =
     (px Nat./ 16 Nat.< splat.x0) ⊎ (splat.x1 Nat.≤ px Nat./ 16)
     ⊎ (py Nat./ 16 Nat.< splat.y0) ⊎ (splat.y1 Nat.≤ py Nat./ 16)
 
+-- The distance as found is within qslack (1 + q) of the spec's,
+abbrev pub QNear : project-Splat → Splat → (px py : ℝ) → Type 0
+QNear splat s px py = near (qslack * (𝟙 + distance s px py)) (distance s px py) (form splat px py)
+
+-- and a pixel outside the splat's tiles may skip it by the strict rules.
+abbrev pub Faint : Splat → (px py : ℕ) → Type 0
+Faint s px py = alpha ceiling s (distance s (whole px) (whole py)) < 𝟙 / 255 + ε
+
+-- What `project` promises of a splat against the spec's. The bounds are those that f64 meets for
+-- every tame input (plain/NOTES.md, §3): absolute for the depth and opacity, relative for the
+-- centre, which may be 10⁹ pixels off the picture, and loose for colours, whose gradient in the
+-- direction reaches 10⁵.
 pub record Shadows (splat : project-Splat) (s : Splat) : Type 1 where
   pub depth : Close splat.depth s.depth
-  pub x : Close splat.x s.x
-  pub y : Close splat.y s.y
+  pub x : Centre splat.x s.x
+  pub y : Centre splat.y s.y
   pub opacity : Close splat.opacity s.opacity
-  pub red : Close splat.red s.color.x
-  pub green : Close splat.green s.color.y
-  pub blue : Close splat.blue s.color.z
+  pub red : Hue splat.red s.color.x
+  pub green : Hue splat.green s.color.y
+  pub blue : Hue splat.blue s.color.z
   -- The error in the distance grows with it, and never with how thin the splat is.
-  pub form : (px py : ℝ) → near (δ * (𝟙 + distance s px py)) (distance s px py) (form splat px py)
-  pub skips : (px py : ℕ) → Skips splat px py → whole 9 - ε ≤ distance s (whole px) (whole py)
+  pub form : (px py : ℝ) → QNear splat s px py
+  -- Outside its tiles, its α is below 1/255 (q ≥ 2 ln 255 there), which the strict rules let a
+  -- pixel skip.
+  pub skips : (px py : ℕ) → Skips splat px py → Faint s px py
 
 -- The Gaussian that a splat is made of, and what the spec makes of it.
 abbrev pub Shadow : Scene → Camera → project-Splat → Type 1

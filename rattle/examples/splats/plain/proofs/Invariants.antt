@@ -12,7 +12,7 @@ from Rattle.plain.crate.proofs.Loops use Everyᴰ, Pending
 from Rattle.plain.specs.Refines use ceiling, indices, ε
 from Rattle.plain.crate.proofs.Splats use Fact, KeyAt
 from Rattle.plain.types use project-Splat
-from Rattle.model.specs.Picture use Before, pixel
+from Rattle.model.specs.Picture use Before, pixel, strict
 from Rattle.model.specs.May use each, ◌∈◌
 from Rattle.model.specs.Splat use depth
 from Rattle.model.specs.Space use whole, ℝ_field, ◌+◌, ◌/◌, ◌<◌
@@ -62,10 +62,10 @@ arrange = record {
     × Everyᴰ (Fact now.scene.now now.camera.now) now.splats
     × Pairwise (λ c c'. c.0 Nat.≤ c'.0) now.at-iterator
     × Nodup now.at-iterator
-    × Pairwise (Before ε now.scene.now now.camera.now) (indices now.splats)
+    × Pairwise (Before (strict ε) ε now.scene.now now.camera.now) (indices now.splats)
     × ((s : project-Splat) → Mem s now.splats → (c : _) → Mem c now.at-iterator
         → (t : project-Splat) → get_elem? now.found c.1 ≡ some t
-        → Before ε now.scene.now now.camera.now s.index t.index)
+        → Before (strict ε) ε now.scene.now now.camera.now s.index t.index)
     × ((c : _) → Mem c now.keys → Mem c now.at-iterator
         ∨₁ ((t : project-Splat) → get_elem? now.found c.1 ≡ some t → Mem t.index (indices now.splats)))
     × Pairwise (λ (a b : project-Splat). a.index Nat.< b.index) now.found
@@ -80,5 +80,5 @@ abbrev pub render {𝓁} : given.render-given {𝓁, _}
 render = record {
   loop-at = λ now.
     (now.at Nat.≤ now.at-end)
-    × (now.pixels ∈ each now.at (pixel ε ceiling now.scene.now now.camera.now (indices now.splats)));
+    × (now.pixels ∈ each now.at (pixel (strict ε) ε ceiling now.scene.now now.camera.now (indices now.splats)));
 }

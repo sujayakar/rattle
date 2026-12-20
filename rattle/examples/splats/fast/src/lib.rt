@@ -22,7 +22,7 @@ use raster::Tile;
 use threads::{Pool, Shared};
 
 ghost { from Rattle.model.specs.May use ◌∈◌ };
-ghost { from Rattle.model.specs.Picture use picture, ◌÷◌ };
+ghost { from Rattle.model.specs.Picture use picture, standard, ◌÷◌ };
 ghost { from Rattle.model.specs.Tame use Tame };
 
 /// For every tame scene and camera this gives a picture that the spec allows, with a tolerance
@@ -32,7 +32,7 @@ where
     l >= 1,
     logic l
     requires { Tame scene.now camera.now }
-    ensures { result ∈ picture (1 ÷ 1000) scene.now camera.now }
+    ensures { result ∈ picture (standard (1 ÷ 1000)) scene.now camera.now }
 {
     // The error budget needs every term of the sum at a pixel to be at least 0 (NOTES.md):
     // colours are, but a background may not be, and then plain draws the picture.

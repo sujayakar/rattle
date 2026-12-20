@@ -9,7 +9,7 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian };
-ghost { from Rattle.plain.specs.Refines use Ahead, Culled, IsRow, Kept, Shadows };
+ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Close, Culled, Faint, Hue, IsRow, Kept, QNear, Skips };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -31,7 +31,9 @@ pub struct Splat {
     pub green: f64,
     pub blue: f64,
     /// It is drawn only in the tiles of 16 by 16 pixels from column x0 to x1 and row y0 to y1,
-    /// not including x1 and y1. These are the reference's, and hold its 3σ circle.
+    /// not including x1 and y1. These hold the region where its α can reach 1/255: x0 is the
+    /// tile of x - radius and x1 is one past the tile of x + radius. (The reference's x1, the
+    /// tile of x + radius + 15, is one past it only where x + radius is whole.)
     pub x0: u32,
     pub x1: u32,
     pub y0: u32,
@@ -199,10 +201,32 @@ where
     logic l
     requires { TameCamera camera.now × TameGaussian g × degree ≤ 3 }
     ensures culled { result ≡ None → Culled camera.now g }
-    ensures kept {
-        (splat : _) → result ≡ Some splat
-        → (splat.index ≡ index) × Kept camera.now g
-          × (s : _) × spec.project camera.now degree g s × Shadows splat s
+    ensures index { (splat : _) → result ≡ Some splat → splat.index ≡ index }
+    ensures front { (splat : _) → result ≡ Some splat → Kept camera.now g }
+    ensures exists { (splat : _) → result ≡ Some splat → (s : _) × spec.project camera.now degree g s }
+    ensures depth {
+        (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
+        → Close splat.depth s.depth
+    }
+    ensures opacity {
+        (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
+        → Close splat.opacity s.opacity
+    }
+    ensures centre {
+        (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
+        → Centre splat.x s.x × Centre splat.y s.y
+    }
+    ensures colour {
+        (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
+        → Hue splat.red s.color.x × Hue splat.green s.color.y × Hue splat.blue s.color.z
+    }
+    ensures form {
+        (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
+        → (px py : _) → QNear splat s px py
+    }
+    ensures skips {
+        (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
+        → (px py : _) → Skips splat px py → Faint s px py
     }
 {
     let m = seen(camera, g.pos);
@@ -234,13 +258,15 @@ where
 
     let x = fx * u + camera.cx as f64 - 0.5;
     let y = fy * v + camera.cy as f64 - 0.5;
-    // The reference's radius, ceil(3 sqrt(mid + sqrt(max(0.1, mid² - det)))).
-    let radius = (3.0 * (0.5 * (a + c) + root.max(0.1f64.sqrt())).sqrt()).ceil();
+    // A radius that holds every pixel where α can reach 1/256. As q ≥ |d|² / (a + c), the trace
+    // of the covariance (facts' `far_q`), and α ≤ e^(-q/2) ≤ e^-8 < 1/256 where q ≥ 16
+    // (`faint`), it is enough that radius² ≥ 16 (a + c); the pixel more is for rounding.
+    let radius = 4.0 * (a + c).sqrt() + 1.0;
     let (columns, rows) = ((camera.width + TILE - 1) / TILE, (camera.height + TILE - 1) / TILE);
     let tiles = TILE as f64;
 
-    let eye = unseen(camera, vector(camera.shift)).times(-1.0);
-    let toward = vector(g.pos).plus(eye.times(-1.0));
+    // The direction as the spec takes it, Rᵀ m, which never comes near 0 as m.z > 0.2.
+    let toward = unseen(camera, m);
     let color = shade(degree, toward.times(1.0 / toward.dot(toward).sqrt()), &g.sh);
     Some(Splat {
         index,
@@ -256,8 +282,8 @@ where
         green: color.y,
         blue: color.z,
         x0: tile((x - radius) / tiles, columns),
-        x1: tile((x + radius + tiles - 1.0) / tiles, columns),
+        x1: tile((x + radius) / tiles + 1.0, columns),
         y0: tile((y - radius) / tiles, rows),
-        y1: tile((y + radius + tiles - 1.0) / tiles, rows),
+        y1: tile((y + radius) / tiles + 1.0, rows),
     })
 }

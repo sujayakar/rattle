@@ -10,6 +10,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//examples/ray_tracer/lemmas",
+        "//examples/splats/facts",
         "//examples/splats/model",
         "//library/std",
     ],

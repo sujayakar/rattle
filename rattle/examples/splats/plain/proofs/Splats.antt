@@ -13,7 +13,7 @@ from Rattle.lemmas.specs.Prelude use
 from Rattle.model.specs.Splat use depth, project
 from Rattle.model.types use Camera, Gaussian, Scene
 from Rattle.plain.specs.Refines use Kept, Shadow, Shadows, indices, δ, ε
-from Rattle.model.specs.Picture use Before
+from Rattle.model.specs.Picture use Before, strict, tie
 from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-Ord-for-u8-cmp
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, and_then
 from Prim.Native.Nat use Ordering
@@ -67,9 +67,11 @@ positive_gap : (x d : ℝ) → x - d ≤± δ → whole 2 / 10 - ε ≤ d → �
 unfolding follows
 positive_gap x d close kept = linear (close & kept) (reify atom)
 
-order_gap : (x y d e : ℝ) → x - d ≤± δ → y - e ≤± δ → x ≤ y → d ≤ e + ε
+-- Two depths in float order are in the strict order: their error, 2δ, is far below the relative
+-- slack of a depth past the near plane, (0.2 - ε) · 2⁻²².
+order_gap : (x y d e : ℝ) → x - d ≤± δ → y - e ≤± δ → x ≤ y → whole 2 / 10 - ε ≤ e → d ≤ e * (𝟙 + tie)
 unfolding follows
-order_gap x y d e p q order = linear (p & q & order) (reify atom)
+order_gap x y d e p q order kept = linear (p & q & order & kept) (reify atom)
 
 -- What `arrange` keeps of each splat: its Gaussian, which is not culled, and a positive depth.
 abbrev pub Fact : Scene → Camera → project-Splat → Type 1
@@ -109,10 +111,10 @@ pub before_of : {scene : Scene} {camera : Camera} {a b : project-Splat}
     → Fact scene camera a → Fact scene camera b
     → real a.depth ≤ real b.depth
     → (a.index ≡ b.index → ⊥)
-    → Before ε scene camera a.index b.index
+    → Before (strict ε) ε scene camera a.index b.index
 before_of fa fb order differ =
     (differ, λ g h ga hb.
-      order_gap _ _ _ _ (close_depth fa g ga) (close_depth fb h hb) order)
+      order_gap _ _ _ _ (close_depth fa g ga) (close_depth fb h hb) order (≤_of_< _ _ (fb.1 h hb)))
 
 -- ---- `indices`
 
@@ -168,7 +170,7 @@ KeyAt found bits k =
 pub key_at_prop : (found : List project-Splat) (bits k : ℕ) → IsProp (KeyAt found bits k)
 key_at_prop found bits k = hlevel (le_prop, ℕ_set)
 
-pub before_prop : {scene : Scene} {camera : Camera} (i j : ℕ) → IsProp (Before ε scene camera i j)
+pub before_prop : {scene : Scene} {camera : Camera} (i j : ℕ) → IsProp (Before (strict ε) ε scene camera i j)
 before_prop i j = hlevel (≤_prop, ¬_prop)
 
 -- Where a member of `indices` comes from.

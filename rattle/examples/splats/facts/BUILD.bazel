@@ -1,0 +1,16 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# Lemmas about the spec that the renderers' proofs share, and that a reader may want: what
+# holds between the spec's rules. They are checked whenever this crate is built.
+rattle_library(
+    name = "facts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//examples/ray_tracer/lemmas",
+        "//examples/splats/model",
+        "//library/std",
+    ],
+)

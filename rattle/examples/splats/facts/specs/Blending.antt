@@ -1,0 +1,89 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A pixel's light, built front to back, as a renderer's loop builds it. `Shown T L rest` says that
+-- the pixel has light L so far and T still to come, and `rest` of the order left to show: any
+-- light that the spec allows for `rest` from T, added to L, is a light that it allows for the
+-- whole order. A loop keeps it as its invariant; each splat it skips or draws is one step below,
+-- whatever the rules.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.lemmas.specs.Prelude use atom, follows, linear, to_≡
+from Rattle.model.specs.May use ◌>>=◌, ◌∈◌
+from Rattle.model.specs.Picture use Rules, blend, develop, gaussian, pixel
+from Rattle.model.specs.Space use
+    Vec, black, near, rgb, vec, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌⊕◌, ◌⊛◌
+from Rattle.model.specs.Splat use Splat, alpha, distance, project
+from Rattle.model.types use Camera, Color, Scene
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, ◌≡◌
+
+-- Two vectors are equal where their coordinates are.
+pub same_vec : {u v : Vec} → u.x ≡ v.x → u.y ≡ v.y → u.z ≡ v.z → u ≡ v
+same_vec x y z = λ i. vec (x i) (y i) (z i)
+
+mod _ (rules : Rules) (ε ceiling : ℝ) (scene : Scene) (camera : Camera) (px py : ℝ) (order : List ℕ) where
+  abbrev pub Shown : (T : ℝ) (L : Vec) (rest : List ℕ) → Type 1
+  Shown T L rest =
+      (w : Vec) → w ∈ blend rules ε ceiling scene camera px py T rest
+      → (L ⊕ w) ∈ blend rules ε ceiling scene camera px py 𝟙 order
+
+  -- Nothing is shown yet.
+  pub shown_start : Shown 𝟙 black order
+  unfolding follows
+  shown_start w m =
+      subst (λ u. u ∈ blend rules ε ceiling scene camera px py 𝟙 order)
+        (same_vec {u = w} {v = black ⊕ w}
+          (to_≡ (linear tt (reify atom))) (to_≡ (linear tt (reify atom))) (to_≡ (linear tt (reify atom))))
+        m
+
+  -- A splat that the rules let the pixel skip.
+  pub shown_skip : {T : ℝ} {L : Vec} {i : ℕ} {rest : List ℕ}
+      → Shown T L (i ∷ rest)
+      → (s : Splat) → s ∈ (gaussian scene i >>= project camera scene.sh_degree)
+      → (alpha ceiling s (distance s px py) < 𝟙 / 255 + ε) ⊎ rules.far ε (distance s px py)
+      → Shown T L rest
+  unfolding blend
+  shown_skip shown s found faint w m = shown w (inr (s, found, inl (faint, m)))
+
+  -- A splat that it draws, with a share a and a colour c that the spec allows.
+  pub shown_draw : {T : ℝ} {L : Vec} {i : ℕ} {rest : List ℕ}
+      → Shown T L (i ∷ rest)
+      → (s : Splat) → s ∈ (gaussian scene i >>= project camera scene.sh_degree)
+      → 𝟙 / 255 - ε ≤ alpha ceiling s (distance s px py)
+      → (a : ℝ) → near ε (alpha ceiling s (distance s px py)) a
+      → (c : Vec) → near ε s.color.x c.x × near ε s.color.y c.y × near ε s.color.z c.z
+      → Shown (T * (𝟙 - a)) (L ⊕ c ⊛ (a * T)) rest
+  unfolding blend follows
+  shown_draw {T} {L} {i} {rest} shown s found visible a share c colour w m =
+      subst (λ u. u ∈ blend rules ε ceiling scene camera px py 𝟙 order)
+        (same_vec {u = L ⊕ (c ⊛ (a * T) ⊕ w)} {v = L ⊕ c ⊛ (a * T) ⊕ w}
+          (to_≡ (linear tt (reify atom))) (to_≡ (linear tt (reify atom))) (to_≡ (linear tt (reify atom))))
+        (shown (c ⊛ (a * T) ⊕ w) (inr (s, found, inr (visible, (a, share, (c, tt, (colour, inr (w, m, refl))))))))
+
+  -- Where the rules let it stop, the background gets what is still to come,
+  pub shown_halt : {T : ℝ} {L : Vec} {i : ℕ} {rest : List ℕ}
+      → Shown T L (i ∷ rest) → rules.halt ε T
+      → (L ⊕ rgb camera.background ⊛ T) ∈ blend rules ε ceiling scene camera px py 𝟙 order
+  unfolding blend
+  shown_halt shown halt = shown _ (inl (halt, refl))
+
+  -- as it does at the end.
+  pub shown_end : {T : ℝ} {L : Vec}
+      → Shown T L []
+      → (L ⊕ rgb camera.background ⊛ T) ∈ blend rules ε ceiling scene camera px py 𝟙 order
+  unfolding blend
+  shown_end shown = shown _ refl
+
+-- A pixel is the development of a light that the spec allows for it.
+pub pixel_of : (rules : Rules) (ε ceiling : ℝ) (scene : Scene) (camera : Camera) (order : List ℕ)
+    (at : ℕ) (light : Vec)
+    → light ∈ blend rules ε ceiling scene camera
+        (whole (at Nat.% camera.width)) (whole (at Nat./ camera.width)) 𝟙 order
+    → (r g b : ℕ) → r ∈ develop ε light.x → g ∈ develop ε light.y → b ∈ develop ε light.z
+    → record { red = r; green = g; blue = b } ∈ pixel rules ε ceiling scene camera order at
+unfolding pixel
+pixel_of rules ε ceiling scene camera order at light m r g b dr dg db =
+    (light, m, (r, dr, (g, dg, (b, db, refl))))

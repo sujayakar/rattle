@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The real algebra of a footprint: Lagrange's identity, q against the trace, faint splats.
+pub mod Footprint
+
+-- A pixel's light built front to back, one splat at a time, as a loop invariant.
+pub mod Blending
+
+-- Every tame Gaussian in front of a tame camera has a projection.
+pub mod Exists
+
+-- Every strict picture is a standard one, at a tolerance wide enough.
+pub mod Inclusion

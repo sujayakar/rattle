@@ -9,9 +9,11 @@ use Prim.Native.Nat as Nat
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.F64.Operators use IsRounded
 from Rattle.lemmas.specs.Estimate use Estimate, cast, check, given
-from Rattle.lemmas.specs.Prelude use abs-≤, atom, binary64, follows, linear, of_≡, rat, refl, ℝ_field, ◌&◌, ◌≡◌
-from Rattle.lemmas.specs.Floats use le_true
-from RattleFloats.Value use val
+from std.Path use subst
+from Rattle.lemmas.specs.Prelude use abs-≤, ap, atom, binary64, follows, linear, of_≡, rat, refl, ℝ_field, ◌&◌, ◌≡◌
+from Rattle.lemmas.specs.Floats use le_false, le_true
+from Rattle.lemmas.specs.Reals use by_margin
+from RattleFloats.Value use IsFinite, val
 from RattleIeee.Bits use of_bits
 from reals.Rational.Rat use ◌//◌
 from Rattle.lemmas.specs.Scalars use plus, step, times
@@ -26,6 +28,8 @@ from Rattle.plain.crate.proofs.Tame use own
 from Rattle.plain.specs.Refines use IsRow
 from reals.Field.Size use ≤±_of_abs-≤
 from Rattle.model.types use Vector
+from Rattle.facts.specs.Exists use projects
+from Rattle.model.specs.Splat use Splat as Projected, project
 
 -- An f32 widened to an f64 stands for itself.
 abbrev pub wide : {n : ℕ} {a c : Float} → IsRounded binary64 a c → Within n a → Estimate c (real a)
@@ -75,3 +79,42 @@ mod _ where
       let ahead = known.seen-m.ensures.value in
       let below = le_true _ (of_bits binary64 4596373779694328218) ahead.0 tt known.if-z-le.is in
       linear (≤±_of_abs-≤ _ _ ahead.1 & below & of_≡ fifth_value) (reify atom)
+
+  pub project-project-returns-clause-front {𝓁} : needs.project-project-returns-clause-front-goal {𝓁}
+  project-project-returns-clause-front known _ _ =
+      let ahead = known.seen-m.ensures.value in
+      let above = le_false _ (of_bits binary64 4596373779694328218) ahead.0 tt known.if-z-le.is in
+      by_margin 21 (linear (≤±_of_abs-≤ _ _ ahead.1 & above & of_≡ fifth_value) (reify atom))
+
+  -- The spec projects every Gaussian in front of the camera, and `project` keeps only those.
+  pub project-project-returns-clause-exists {𝓁} : needs.project-project-returns-clause-exists-goal {𝓁}
+  project-project-returns-clause-exists known _ _ =
+      let ahead = known.seen-m.ensures.value in
+      let above = le_false _ (of_bits binary64 4596373779694328218) ahead.0 tt known.if-z-le.is in
+      let tame = known.requires in
+      projects _ _ _ tame.0 tame.1
+        (by_margin 3 (linear (≤±_of_abs-≤ _ _ ahead.1 & above & of_≡ fifth_value) (reify atom)))
+
+  -- The depth is m.z as `seen` finds it, within 2⁻³⁰ of the spec's.
+  pub project-project-returns-clause-depth {𝓁} : needs.project-project-returns-clause-depth-goal {𝓁}
+  unfolding project
+  project-project-returns-clause-depth known splat is s proj =
+      let ahead = known.seen-m.ensures.value in
+      let same : known.seen-m.result.z ≡ splat.depth = cc in
+      let (_, _, (_, _, (_, _, (_, _, (_, _, (_, _, (_, _, (_, made)))))))) = proj in
+      let deep = ap (λ (t : Projected). t.depth) made in
+      (subst (λ x. IsFinite x) same ahead.0,
+       abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ ahead.1 & of_≡ deep & of_≡ (ap real same)) (reify atom)))
+
+  -- The opacity is the f32 widened, which is exact.
+  pub project-project-returns-clause-opacity {𝓁} : needs.project-project-returns-clause-opacity-goal {𝓁}
+  unfolding project
+  project-project-returns-clause-opacity known splat is s proj =
+      let tame = known.requires.1 in
+      let h : Near (whole 1) (whole 1 / 1073741824) _ _ =
+        check (wide known.cast-5.ensures.value tame.10) (linear tt (reify atom)) in
+      let same : known.cast-5.result ≡ splat.opacity = cc in
+      let (_, _, (_, _, (_, _, (_, _, (_, _, (_, _, (_, _, (_, made)))))))) = proj in
+      let solid = ap (λ (t : Projected). t.opacity) made in
+      (subst (λ x. IsFinite x) same h.0,
+       abs-≤ _ _ (linear (h.1.1 & of_≡ solid & of_≡ (ap real same)) (reify atom)))

@@ -40,11 +40,31 @@ are closed and are not counted below.
 | `arrange` | 16 | 0 | a, b | two loop invariants, the sort, `Order` from the bit order of f64s |
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
-| `blend-pixel` | 1 | 1 | b, c, **d** | false through `Shadows.skips` (tile counterexample) |
-| `project-project` | 2 | 1 | b, c, **d** | `culled` proved (contracts on `row`, `seen`); `kept` false as stated (three ways, below) |
+| `blend-pixel` | 1 | 1 | b, c | was false through `Shadows.skips` (tile counterexample); true as now stated, unproved |
+| `project-project` | 2 | 1 → 4 | b, c, **d** | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` **false** (§3), `colour`, `form`, `skips` open |
 
-41 of the 43 are closed; 2 are open (`blend-pixel` 1, `project-project`'s `kept` 1), and both
-are false as stated. A full `.dev` of the crate now reports exactly these two.
+41 of the 43 are closed; 2 are open (`blend-pixel` 1, `project-project`'s `kept` 1). A full
+`.dev` of the crate reports exactly these two.
+
+**After stage 5.** `project`'s single `kept` clause is now nine (one per field of `Shadows`,
+plus `exists` and `front`), so the open goals are counted again: `.dev` (with the scratch flip)
+reports 5 open goals, `blend-pixel` and `project-project`'s `centre`, `colour`, `form`,
+`skips`. Closed in stage 5: `index` (by the generated tactic), `front` (`Kept`, from the near
+plane test and `seen`'s 2⁻³⁰), `exists` (`facts`' `projects`, from Tame and depth ≥ 1/8),
+`depth` (`seen`'s 2⁻³⁰ ≤ δ, and `s.depth ≡ m.z` read off the spec's `do` block), `opacity`
+(the f32 widened exactly). `arrange` uses all nine and is still proved.
+
+**Against the strict contracts (stage 4).** `render ∈ picture (strict (1 ÷ 1_000_000))`,
+`arrange`'s `Order (strict ε) ε`, and `pixel`'s `requires`/`ensures` on `strict ε`. The table
+above is unchanged: the same 41 goals close and the same 2 are open. What had to be repaired:
+only `order_gap` in `Splats.antt` (two depths in float order are in the strict order, since
+their error 2δ ≈ 2·10⁻⁹ is far below `(0.2 − ε)·2⁻²² ≈ 4.8·10⁻⁸`; `before_of` now passes the
+later splat's `Kept`), and the names `Before`/`Order`/`pixel` now take the rules. `render`,
+`develop`, `arrange`'s loop invariants and the rest carried over as they were. `pixel`'s goal
+is no longer known false: `Shadows.skips` now says that outside its tiles a splat's
+`alpha ceiling s q < 1/255 + ε` (which the strict rules let a pixel skip), and the box is built
+to make that true (below). `project`'s `kept` is still false through the absolute δ of
+`Shadows` (§3); stage 5 is to restate it.
 
 **Caveat.** Closed goals are proved modularly: `render` uses the contracts of `arrange` and
 `blend::pixel`, and `arrange` uses `project`'s `culled` (proved) and `kept` clauses. `pixel`'s and
@@ -57,6 +77,108 @@ and `pixel ∈ spec.pixel …`), only those two functions need new proofs.
 
 Classes: (a) closes with existing or small lemmas; (b) needs real-number mathematics; (c) needs
 float error analysis; (d) false as stated.
+
+## The spec owner's decisions, and how they were realised
+
+1. **Tile range** (stage 1): `plain`'s end tile is one past the tile of `x + radius`. README
+   corrected: the reference is not in the set.
+2. **Direction** (stage 2): the spec's view direction is `Rᵀm/|Rᵀm|` with `m = R·pos + t`
+   (`Splat.antt`, `let w = unseen m`); `eye` is removed; `plain` computes `unseen(camera, m)`.
+3. **Rules** (stage 3): `Picture.antt` has `record Rules` (`tolerance`, `cap`, `far`, `before`,
+   `halt`, `cut`) and one parameterised `Before`, `Order`, `blend`, `pixel`, `picture`.
+   `strict t`: no `far` (⊥), `before = first ≤ second · (1 + tie)` with `tie = 2⁻²²`,
+   `halt = T < 1/10000 + ε` (stop *before* a splat; the background gets `T`), no `cut` (⊥),
+   cap exactly 0.99 (as `In 0.99 0.99`, since `cap : ℝ → Type 0` and `≡` on ℝ is in `Type 1`).
+   `standard t`: `far = 9 − ε ≤ q`, `before = first ≤ second + ε`, no `halt`,
+   `cut = left < 1/10000 + ε`, cap in [0.99, 0.999]: exactly the old spec. The cap: the
+   README's only reason for the range was gsplat's 0.999; neither renderer here uses it, so
+   strict takes 0.99.
+   `fast`'s contract line now reads `picture (standard (1 ÷ 1000))` (and its `ghost` import
+   names `standard`), the same set as before; nothing else in `fast/` changed.
+   **The inclusion is conditional.** `strict t ⊆ standard t` is false in general: strict's
+   relative order slack `depth · 2⁻²²` exceeds an absolute `ε = t` wherever `depth > t · 2²²`
+   (4.2 at `t = 10⁻⁶`, 4194 at `t = 10⁻³`), so two splats at depths 100 and 100 + 10⁻⁵, drawn
+   far-first, are strict at 10⁻⁶ and not standard at 10⁻⁶. `StrictWithinStandard` (in
+   `Picture.antt`) states the inclusion that holds: strict at `t` ⊆ standard at `t'` when
+   `t ≤ t'`, `0 < t' ≤ 1/100`, every Gaussian's `depth · tie ≤ t'`, and every Gaussian with a positive
+   depth has a projection (true whenever fx, fy ≠ 0; needed because strict may halt before a splat while
+   standard must still walk the rest of the order), and `0 < t'` (standard must decide, for
+   each splat after strict's halt, between skipping (`α < 1/255 + t'`) and drawing
+   (`α > 1/255`), which over the reals needs a gap: `<_cotrans`). For tame scenes,
+   `t' = 1/128`. **Proved**, with no holes or axioms, in the new crate `facts`
+   (`facts/specs/Inclusion.antt`, `strict_within_standard`, about 170 lines; it is checked
+   whenever `plain` is built, since `plain` now depends on it). `tame_depth` proves that tame
+   depths are below 28672 (`|r·p| ≤ 3·2·4096`, `|t_z| ≤ 4096`), and
+   `tame_strict_within_standard` the instance: for a tame scene, strict at `t ≤ 1/128` is
+   standard at `1/128`, with no hypothesis but `Tame` (the projections come from `Exists`,
+   stage 5). Argument: take the standard ε to be `t'`. Every ε-condition of strict (α tests, `near`,
+   near plane, `develop`) is monotone in ε. Order: `dg ≤ dh(1 + tie) = dh + dh·tie ≤ dh + t'`.
+   Blend, by induction on the order, with `0 ≤ T`: skip and draw steps map to the same steps
+   (the share `a ≤ α + ε ≤ 0.99 + 0.01 = 1` keeps `left ≥ 0`). Strict's halt at `i ∷ rest`
+   with `T < 1/10000 + ε` becomes: walk `rest` in standard, skipping each splat with
+   `α < 1/255 + t'` (same `T`), and at the first other one draw it with `a = α`, `c = colour`,
+   whose `left = T(1 − α) ≤ T < 1/10000 + t'`, and `cut`: the background gets `T`. If none is
+   drawn, the end of the list also gives `bg · T`. The cap: 0.99 is in [0.99, 0.999].
+   Also checked: `fast` sorts on the `f32` of the depth, so two splats out of f64 order have
+   depths less than one f32 ulp apart, at most `depth · 2⁻²³` (inside strict's `2⁻²²`) and,
+   as tame depths are below about 11200, at most `2⁻¹⁰ < 10⁻³` (inside `fast`'s present
+   `standard (1 ÷ 1000)`). So the f32 keys break neither contract.
+
+4. **`plain` on strict** (stage 4): `plain`'s box of tiles has radius `√(11.1 · long) + 1`,
+   with `long = λ_max` of the 2D covariance, in place of the reference's `⌈3 √λ_max⌉`.
+   Outside it `|d| > radius`, so `q ≥ |d|²/λ_max > 11.1 > 2 ln 255 = 11.0825`, and
+   `α ≤ o·e^{−q/2} < 1/255` since `o ≤ 1`: a conservative box that ignores the opacity, chosen
+   as the simplest to prove. `pixel` never stops early (the `next < 10⁻⁴` break is gone).
+   Contracts: `render` ensures `picture (strict (1 ÷ 1_000_000))`; `arrange`, `pixel` use
+   `strict ε`; `Shadows.skips` is restated as above. `check` is unchanged.
+   Against the oracle without box or stop (`refsplat … 1 --double --ideal`), `demo plain` on
+   synth_small cameras 0–4: max difference 1 level; 3, 2, 2, 3 and 1 pixels differ (of 230400).
+   Render time 8.4–10.5 s per camera (pinned to one CPU). The two counterexamples give 27 at
+   (48, 32) of `tile` and 90 at (31, 31) of `eye`.
+
+5. **Stage 5, so far.**
+   - Shared lemmas, in the new crate `facts` (`facts/specs/Footprint.antt`, no goal cited, all
+     proved, checked when `plain` builds; `fast` can depend on it too): `cross`, `lagrange`
+     (`(u·u + 0.3)(v·v + 0.3) − (u·v)² = |u×v|² + 0.3(|u|² + |v|²) + 0.09`),
+     `determinant_floor` (it is ≥ 0.09), `conic_trace` / `conic_bound` (for a conic
+     `[a, b; b, c]`, `(a + c)·q − (ac − b²)|d|²` is a sum of two squares), `far_q` (a pixel
+     with `16 (a' + c') ≤ (a'c' − b'²)|d|²` in the spec's conic, i.e. `|d|² ≥ 16 · trace Σ`,
+     has `q ≥ 16`), `faint` (`q ≥ 16` and `0 ≤ o ≤ 1` give `α ≤ e⁻⁸ ≤ 1/256`, from the
+     library's `exp-neg-≤`), `far_faint`, the two together, and `outside_box` (a pixel at
+     least `r` from the spec's centre along either axis, with `r² ≥ 16 · trace Σ` in conic
+     terms, has `α ≤ 1/256`): what `Shadows.skips` needs, once `project` bounds its centre and
+     trace errors (`r` = the box's half-width less the centre's error).
+   - `plain`'s box changed to match them: radius `4 √(a + c) + 1` (trace of the covariance,
+     instead of `√(11.1 λ_max) + 1`, whose `2 ln 255` bound would need `exp(5.55) ≥ 255`, a
+     tight series bound). Pictures of synth_small cameras 0–4 are byte-identical to stage 4's;
+     render time 9.6–11.2 s (was 8.4–10.5 s).
+   - `Refines.antt` restated (decision 5, after §3): `Shadows.x`/`.y` are `Centre`, within
+     `δ (1 + |x|)` (relative); colours are `Hue`, within `2⁻¹⁶`; `form` within
+     `qslack (1 + q)` with `qslack = 2⁻²⁰` (α then moves by at most `1.22 · 2⁻²¹ < ε`); `depth`
+     and `opacity` stay `Close` (absolute δ, which f64 meets: the depth is proved within 2⁻³⁰).
+     `Approx` (develop's input) is now within `1/1024` instead of `ε/2`: the float error of a
+     whole pixel, colours included, is spent on develop's rounding slack (`|byte − 255 v| ≤
+     1/2 + 2⁻⁴⁰`, and `255/1024` more is still below 1), not on the spec's ε. `develop`'s
+     proof was redone for it (it now picks `v = exact`, and uses the library's
+     `clamp_lipschitz`); proved. `skips` stays `alpha … < 1/255 + ε`, which `far_faint`
+     gives with room (1/256).
+   - `facts/specs/Blending.antt` (proved, generic over the rules): `Shown T L rest`, the
+     invariant of a front-to-back loop (any light the spec allows for `rest` from `T`, added
+     to `L`, is one it allows for the whole order), with `shown_start`, `shown_skip`,
+     `shown_draw`, `shown_halt`, `shown_end`, and `pixel_of` (a light and three developed
+     bytes make a pixel of the spec). `same_vec` builds a path of `Vec`s from its coordinates.
+   - `facts/specs/Exists.antt` (proved): `projects` — every tame Gaussian with a positive depth
+     before a tame camera has a projection (`(s : Splat) × project camera degree g s`), which is
+     the spec half of `project`'s `kept` clause. On the way: `divide` (a ratio by a positive
+     number), `unit_along` (a unit vector along any `w` with `w · w > 0`, through `sqrt` and
+     `inv`), `gram_floor` / `turned_positive` (for rows orthonormal to within 1/1024,
+     `|Rᵀ m|² ≥ (1021/1024) m.z² > 0`, by Gershgorin with `2|xy| ≤ x² + y²`), and
+     `det_positive` (from `determinant_floor`). This is what makes the new direction (decision 2)
+     well defined for every tame input, as the spec owner intended.
+   - `project`'s `kept` split into `index`, `front`, `exists`, `depth`, `opacity`, `centre`,
+     `colour`, `form`, `skips` (`arrange` builds `Shadows` from them); the first five are
+     proved (`Project.antt`). `centre` is false as restated (§3, counterexample).
+   - Still open: `blend::pixel` and `project`'s `centre` (false), `colour`, `form`, `skips`.
 
 ## The spec and the contracts: what is false
 
@@ -80,7 +202,12 @@ opacity 1, degree 0 with `sh[0] = (1.7724539, …)` (colour 1). Its centre is `x
 there; `plain` (the real binary, `demo plain tile.splt tile.cams 0`) gives 0, as does the
 reference. `check` accepts the scene.
 
-Fix (not made, since it changes pictures): `x1 = tile(floor((x + radius) / 16) + 1)`, i.e. the
+**Fixed (stage 1):** `plain` now takes `x1 = tile((x + radius) / 16 + 1)` (`tile` truncates, so
+this is one past the tile of `x + radius`), and the same for `y1`. The real `demo plain` gives 27
+at (48, 32) of the counterexample (was 0), which the spec allows. The rest of this paragraph is
+the analysis as first written.
+
+Fix (as first proposed): `x1 = tile(floor((x + radius) / 16) + 1)`, i.e. the
 tile of `x + radius` plus one, and the same for `y1`; or derive the box from the region
 `q < 9` as `fast` does. Either way the proof of `skips` is then
 `|px - x| > radius ≥ 3 √λ_max ⇒ q ≥ 9` up to rounding.
@@ -95,6 +222,12 @@ the colour is exactly ½. `plain` normalises the zero vector (`1/0 = inf`, `0·i
 `NaN.max(0.0)` gives colour 0. Scene: one Gaussian at `(0, 0, 2048.5)`, scale `0.01`, opacity 1,
 64×64 camera with `fx = 64`, `cx = cy = 32`. At pixel (31, 31) the spec allows 89 or 90 (light
 `0.5 · 0.703`); `plain` gives 0. `check` accepts the scene.
+
+**Fixed (stage 2), by the spec owner's decision:** the spec's direction is now `Rᵀm / |Rᵀm|`
+with `m = R·pos + t` (`unseen m` in `Splat.antt`; `eye` is gone), and `plain` computes
+`unseen(camera, m)` from the `m` it already has. The real `demo plain` gives 90 at (31, 31) of
+the counterexample (was 0), which the spec allows. `Tame` is unchanged. The rest is the analysis
+as first written.
 
 More generally, a Gaussian near the eye but not at it has `pos - eye` computed with
 cancellation, so the direction, and through the harmonics the colour, can be far off. With
@@ -134,6 +267,21 @@ be restated before `project` and `pixel` can be proved:
 - `form`: `near (δ · (1 + distance) · (1 + |d|))` or similar;
 - `Approx` (develop's input): up to about `1/1024` instead of `ε/2`, which is still inside
   develop's slack of `1/510`.
+
+**Stage 5: `Centre` within `δ (1 + |x|)` is still false.** The relative form does not help
+where `x` is near 0 and `fx` is large: then `x = fx·m.x/m.z` with `m.x` the difference of two
+numbers near 2000, so `m.x`'s absolute rounding error (about `ulp(2048)/2 ≈ 2⁻⁴²`) is
+multiplied by `fx/m.z`. Concrete input (`/home/user/splat-work/proof-scratch/centre.py`,
+exact arithmetic with `fractions`): camera right `(0.6, 0.8, 0)`, down `(0.8, −0.6, 0)`, ahead
+`(0, 0, 1)` (all f32; orthonormal within 1/1024), shift `(2106.541259765625, 0, 0)` (f32 bits
+`0x4503a8a9`), `fx = 60000`, `cx = 0.5`; Gaussian at `(−3573.3701171875, 46.85110092163086,
+0.25)` (bits `0xc55f55ec`, `0x423b6787`, `0x3e800000`). The spec's `x` is `−3.4672…`, `plain`'s
+f64 `x` is off by `5.46·10⁻⁸`, which is 12.5 times `δ (1 + |x|) ≈ 4.4·10⁻⁹`. A true clause needs
+an absolute part scaled by `fx/depth`, e.g. `near (δ (1 + |x|) + 2⁻⁴⁰ · fx / depth)`. `Centre`
+is used only through `Shadows.x`/`.y`, and `pixel`'s proof needs the centre only through `form`
+and `skips`, so a looser `Centre` costs nothing downstream; but which bound to state is a spec
+choice, left for the spec owner. The goal stays open; `seen`'s contract (2⁻³⁰) would also have
+to be tightened to about 2⁻⁴⁰ to prove any such bound.
 
 ### 4. `within` was false
 
@@ -205,11 +353,21 @@ answer file (`Tame`, `Develop`, `Arrange`, `Render`, `Invariants`).
 Both are false as stated (sections 1 and 3); nothing can be proved until the spec owner
 restates `Shadows` and fixes the tile range or the spec. After that:
 
-- `pixel`: a loop invariant for `for s in splats` stating that the spec's `blend` from the
-  current `T = left` over the rest, put after the light so far, is within the develop slack of
-  what the loop will produce; the share `a := 1 − next/left` makes `T` exact, and the code's `α`
-  is within `2u` of it. Lemmas: `exp` on f64 is `Near64` of the real exponential (library
-  contract `near`); `α = o·e^{−q/2}` moves by at most `Δq/2`.
+- `pixel`: the loop invariant for `for s in splats` is
+  `Shown (strict ε) ε ceiling scene camera px py (indices splats) T L (indices s-iterator)`
+  (`facts`' `Blending`) for a real `T` and `L`, with `0 ≤ T ≤ 1`, and the float `left`,
+  `light` near `T`, `L`. Each skipped splat is `shown_skip` (by the tile test, from
+  `Shadows.skips`; by `alpha < 1/255`, from the code's α within ε of the spec's); each drawn
+  one is `shown_draw` with `a := real alpha` (the code's α, within ε of the spec's by `form`'s
+  `qslack (1 + q)` and the library contract of `exp`) and `c := s.color` (exact, so `near ε`
+  is trivial); the colour error `2⁻¹⁶` and all rounding go into `L`'s closeness instead. At the
+  end `shown_end` and `pixel_of` give the spec's pixel, and `develop` (proved, `Approx` 1/1024)
+  each byte. What remains is the closeness: bounds on `|left − T|` and `|light − L|` that
+  survive any number of splats. Relative ones do: each draw multiplies `T` by at most
+  `254/255` and rounds `left` by a relative `2u`, so `|left − T| ≤ 2nu·T` with
+  `T ≤ (254/255)ⁿ`, and `n (254/255)ⁿ ≤ 255/e`; an addition to `light` errs by at most the
+  smaller of `u·light` and the term added. Under Tame the total is below `10⁻⁹`, far inside
+  1/1024; the work is stating it so that `linear` can carry it (`n` as a ghost count).
 - `project`: real mathematics (no floats): Lagrange's identity
   `(a₁·a₁ + 0.3)(a₂·a₂ + 0.3) − (a₁·a₂)² = |a₁×a₂|² + 0.3(|a₁|² + |a₂|²) + 0.09`, the
   eigen-form `q = along²/λ₁ + across²/λ₂` with `λ₁ = mid + root`, `λ₁λ₂ = det`, and the conic

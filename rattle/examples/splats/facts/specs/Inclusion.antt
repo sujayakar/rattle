@@ -1,0 +1,221 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Every strict picture is a standard one (`StrictWithinStandard`, stated in the model's
+-- `Picture.antt`). Take the standard ε to be the wider tolerance: each condition on ε grows with
+-- it, and the strict order's relative slack is within it. Each pixel is then followed splat by
+-- splat. Skipping and drawing are the same steps in both. Where strict stops before a splat,
+-- standard goes on through the rest of the order, skipping the faint splats, until it draws one
+-- and stops at it, which leaves even less light than strict stopped at; or it reaches the end,
+-- which also gives the background what is left.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.lemmas.specs.Prelude use atom, follows, linear, ◌&◌, ◌≤±◌, ◌✕◌
+from Rattle.model.specs.May use May, each, ◌>>=◌, ◌∈◌
+from Rattle.model.specs.Picture use
+    Before, Order, StrictWithinStandard, blend, develop, gaussian, picture, pixel, standard, strict, tie
+from Rattle.model.specs.Space use
+    In, Vec, abs, near, rgb, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌⊕◌, ◌⊛◌
+from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project
+from Rattle.model.specs.Tame use Tame, TameCamera, TameGaussian
+from Rattle.lemmas.specs.Reals use by_margin
+from Rattle.facts.specs.Exists use projects as has_projection
+from Rattle.model.specs.Space use real
+from Rattle.model.types use Camera, Color, Gaussian, Scene
+from native.List use get_elem?, length
+from reals.Field.FieldLaws use <_cotrans, <_of_<_of_≤, <_of_gap, <_of_≤_of_<, le-min, ≤_of_<, ≤_refl, ≤_trans
+from reals.Field.Size use abs-≤, ≤±-mul, ≤±-sub_self, ≤±_of_abs-≤
+from std.List use List, Mem, Memᴰ, Pairwise, [], mem-cons_of_mem, mem-cons_self, ◌∷◌
+use std.List.Memᴰ
+use std.List.Pairwise
+from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+mem_at : {A : Type 0} (list : List A) (i : ℕ) {a : A} → get_elem? list i ≡ some a → Mem a list
+mem_at [] i is = absurd cc
+mem_at (x ∷ rest) zero is = ∣ Memᴰ.head (sym cc) ∣₁
+mem_at (x ∷ rest) (suc i) is = mem-cons_of_mem x (mem_at rest i is)
+
+-- y stands for x within ε, so within any wider ε.
+widen : {ε wide x y : ℝ} → ε ≤ wide → near ε x y → near wide x y
+widen {ε} {wide} {x} {y} more close = ≤_trans _ _ _ close more
+
+-- y is x itself.
+exact : (wide x : ℝ) → 𝟘 ≤ wide → near wide x x
+exact wide x nonneg = abs-≤ _ _ (≤±-sub_self x wide nonneg)
+
+develop_widen : {ε wide light : ℝ} {byte : ℕ} → ε ≤ wide → byte ∈ develop ε light → byte ∈ develop wide light
+unfolding develop
+develop_widen more d = (d.0, widen more d.1, d.2)
+
+mod _ (scene : Scene) (camera : Camera) where
+  -- Each index of the order has a Gaussian with a projection.
+  abbrev Valid : List ℕ → Type 1
+  Valid [] = Unit
+  Valid (i ∷ rest) =
+      (s : Splat) × (s ∈ (gaussian scene i >>= project camera scene.sh_degree)) × Valid rest
+
+  valid_of : (order : List ℕ)
+      → ((i : ℕ) → Mem i order → i Nat.< length scene.gaussians)
+      → ((i : ℕ) → Mem i order → (g : Gaussian) → gaussian scene i g → 𝟘 < depth camera g)
+      → ((i : ℕ) (g : Gaussian) → gaussian scene i g → 𝟘 < depth camera g
+          → (s : Splat) × project camera scene.sh_degree g s)
+      → Valid order
+  valid_of [] bound ahead projects = tt
+  valid_of (i ∷ rest) bound ahead projects =
+      let there = has_some scene.gaussians i (bound i mem-cons_self) in
+      let it = projects i there.0 there.1 (ahead i mem-cons_self there.0 there.1) in
+      (it.0, (there.0, there.1, it.1),
+        valid_of rest (λ j m. bound j (mem-cons_of_mem i m)) (λ j m. ahead j (mem-cons_of_mem i m)) projects)
+
+  mod _ (t wide ε ceiling : ℝ)
+      (nonneg : 𝟘 ≤ ε) (more : ε ≤ wide) (positive : 𝟘 < wide) (narrow : wide ≤ 𝟙 / 100)
+      (capped : ceiling ≤ whole 99 / 100) where
+
+    -- Standard, after strict stops with T still to come: it ends with the background behind T.
+    tail : (px py T : ℝ) (order : List ℕ) → Valid order → 𝟘 ≤ T → T < 𝟙 / 10000 + wide
+        → ∥ rgb camera.background ⊛ T ∈ blend (standard wide) wide ceiling scene camera px py T order ∥₁
+    unfolding blend
+    tail px py T [] valid dim little = ∣ refl ∣₁
+    tail px py T (i ∷ rest) valid dim little =
+        let s = valid.0 in
+        let α = alpha ceiling s (distance s px py) in
+        let gap : 𝟙 / 255 < 𝟙 / 255 + wide = <_of_gap _ _ _ positive (≤_refl _) in
+        ∥∥₁_elim (<_cotrans _ _ α gap) ∥∥₁_prop (elim [
+          | inl above ↦
+              let share : 𝟘 ≤ α = unfold follows in linear (≤_of_< _ _ above) (reify atom) in
+              let left : T * (𝟙 - α) ≤ T = unfold follows in linear (dim ✕ share) (reify atom) in
+              ∣ inr (s, valid.1, inr (
+                  unfold follows in linear (≤_of_< _ _ above & ≤_of_< _ _ positive) (reify atom),
+                  (α, exact wide α (≤_of_< _ _ positive),
+                    (s.color, tt,
+                      ((exact wide s.color.x (≤_of_< _ _ positive),
+                        exact wide s.color.y (≤_of_< _ _ positive),
+                        exact wide s.color.z (≤_of_< _ _ positive)),
+                        inl (<_of_≤_of_< _ _ _ left little, refl)))))) ∣₁
+          | inr below ↦
+              ∥∥₁_map (tail px py T rest valid.2 dim little) (λ w. inr (s, valid.1, inl (inl below, w)))
+        ])
+
+    -- A strict light is a standard one.
+    within : (px py T : ℝ) (order : List ℕ) (v : Vec) → Valid order → 𝟘 ≤ T
+        → v ∈ blend (strict t) ε ceiling scene camera px py T order
+        → ∥ v ∈ blend (standard wide) wide ceiling scene camera px py T order ∥₁
+    unfolding blend
+    within px py T [] v valid dim m = ∣ m ∣₁
+    within px py T (i ∷ rest) v valid dim m = elim m [
+      | inl halt ↦
+          let little : T < 𝟙 / 10000 + wide =
+            <_of_<_of_≤ _ _ _ halt.0 (unfold follows in linear more (reify atom)) in
+          ∥∥₁_map (tail px py T (i ∷ rest) valid dim little)
+            (λ w. subst (λ u. u ∈ blend (standard wide) wide ceiling scene camera px py T (i ∷ rest)) halt.1 w)
+      | inr main ↦
+          let s = main.0 in
+          let α = alpha ceiling s (distance s px py) in
+          elim main.2 [
+            | inl skip ↦
+                let faint : α < 𝟙 / 255 + wide =
+                  <_of_<_of_≤ _ _ _ (elim skip.0 [ | inl b ↦ b | inr never ↦ absurd never ])
+                    (unfold follows in linear more (reify atom)) in
+                ∥∥₁_map (within px py T rest v valid.2 dim skip.1) (λ w. inr (s, main.1, inl (inl faint, w)))
+            | inr draw ↦
+                let a = draw.1.0 in
+                let c = draw.1.2.0 in
+                let colours = draw.1.2.2.0 in
+                elim draw.1.2.2.1 [
+                  | inl stop ↦ absurd stop.0
+                  | inr on ↦
+                      let top : α ≤ ceiling = ((le-min ceiling _ α).0 (≤_refl α)).0 in
+                      let close : a - α ≤± ε = ≤±_of_abs-≤ _ _ draw.1.1 in
+                      let share : 𝟘 ≤ 𝟙 - a =
+                        unfold follows in linear (close & top & capped & more & narrow) (reify atom) in
+                      let dim' : 𝟘 ≤ T * (𝟙 - a) = unfold follows in linear (dim ✕ share) (reify atom) in
+                      ∥∥₁_map (within px py (T * (𝟙 - a)) rest on.0 valid.2 dim' on.1) (λ w.
+                        inr (s, main.1, inr (
+                          unfold follows in linear (draw.0 & more) (reify atom),
+                          (a, widen more draw.1.1,
+                            (c, tt,
+                              ((widen more colours.0, widen more colours.1, widen more colours.2),
+                                inr (on.0, w, on.2)))))))
+                ]
+          ]
+    ]
+
+    pixel_within : (order : List ℕ) (at : ℕ) (color : Color) → Valid order
+        → color ∈ pixel (strict t) ε ceiling scene camera order at
+        → ∥ color ∈ pixel (standard wide) wide ceiling scene camera order at ∥₁
+    unfolding pixel
+    pixel_within order at color valid m =
+        let one : 𝟘 ≤ 𝟙 = unfold follows in linear tt (reify atom) in
+        ∥∥₁_map (within _ _ 𝟙 order m.0 valid one m.1) (λ w.
+          (m.0, w,
+            (m.2.0, develop_widen more m.2.1,
+              (m.2.2.0, develop_widen more m.2.2.1,
+                (m.2.2.2.0, develop_widen more m.2.2.2.1, m.2.2.2.2)))))
+
+-- Two depths in the strict order are in the standard one, where the relative slack is within wide.
+order_widen : (wide first second : ℝ) → first ≤ second * (𝟙 + tie) → second * tie ≤ wide → first ≤ second + wide
+unfolding follows
+order_widen wide first second order small = linear (order & small) (reify atom)
+
+pub strict_within_standard : StrictWithinStandard
+unfolding picture Order each
+strict_within_standard tolerance wide scene camera image le positive narrow depths projects m =
+    let ε = m.0 in
+    let more : ε ≤ wide = ≤_trans _ _ _ m.1.1 le in
+    let ceiling = m.2.0 in
+    let order = m.2.2.0 in
+    let ord = m.2.2.2.0 in
+    let pictured = m.2.2.2.1 in
+    let front : (i : ℕ) → Mem i order → (g : Gaussian) → gaussian scene i g → 𝟘 < depth camera g =
+      λ i mi g gi. <_of_≤_of_< _ _ _ (unfold follows in linear (more & narrow) (reify atom)) ((ord.2 i g gi).1 mi) in
+    let valid = valid_of scene camera order ord.1 front projects in
+    (wide, (≤_of_< _ _ positive, ≤_refl wide),
+      (ceiling, (m.2.1.0, unfold follows in linear m.2.1.1 (reify atom)),
+        (order, tt,
+          ((Pairwise.imp {R = Before (strict tolerance) ε scene camera} {S = Before (standard wide) wide scene camera}
+              (λ i j b. (b.0, λ g h gi hj.
+                order_widen wide _ _ (b.1 g h gi hj) (depths h (mem_at scene.gaussians j hj))))
+              ord.0,
+            ord.1,
+            λ i g gi.
+              (λ big. (ord.2 i g gi).0 (<_of_≤_of_< _ _ _ (unfold follows in linear more (reify atom)) big),
+               λ mem. <_of_≤_of_< _ _ _ (unfold follows in linear more (reify atom)) ((ord.2 i g gi).1 mem))),
+           (pictured.0, λ i a found.
+              ∥∥₁_elim (pictured.1 i a found) ∥∥₁_prop (λ pm.
+                pixel_within scene camera tolerance wide ε ceiling m.1.0 more positive narrow m.2.1.1
+                  order i a valid pm))))))
+
+-- Under Tame, depths are below 28672: |r · p| ≤ 3 · 2 · 4096 and |t_z| ≤ 4096.
+pub tame_depth : (camera : Camera) (g : Gaussian) → TameCamera camera → TameGaussian g
+    → depth camera g ≤ whole 28672
+unfolding follows
+tame_depth camera g c h =
+    let a = c.12 in
+    let p = h.0 in
+    let x : real camera.ahead.x * real g.pos.x ≤± whole 2 * whole 4096 =
+      ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ a.0.1) (≤±_of_abs-≤ _ _ p.0.1) in
+    let y : real camera.ahead.y * real g.pos.y ≤± whole 2 * whole 4096 =
+      ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ a.1.1) (≤±_of_abs-≤ _ _ p.1.1) in
+    let z : real camera.ahead.z * real g.pos.z ≤± whole 2 * whole 4096 =
+      ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ a.2.1) (≤±_of_abs-≤ _ _ p.2.1) in
+    let t : real camera.shift.z ≤± whole 4096 = ≤±_of_abs-≤ _ _ c.19.2.1 in
+    linear (x & y & z & t) (reify atom)
+
+-- So for tame scenes, a strict picture at a tolerance up to 1/128 is a standard one at 1/128.
+pub tame_strict_within_standard : (tolerance : ℝ) (scene : Scene) (camera : Camera) (image : List Color)
+    → Tame scene camera → tolerance ≤ 𝟙 / 128
+    → image ∈ picture (strict tolerance) scene camera
+    → image ∈ picture (standard (𝟙 / 128)) scene camera
+unfolding follows
+tame_strict_within_standard tolerance scene camera image tame le m =
+    strict_within_standard tolerance (𝟙 / 128) scene camera image le
+      (by_margin 8 (linear tt (reify atom)))
+      (linear tt (reify atom))
+      (λ g mem. linear (tame_depth camera g tame.3 (tame.2 g mem)) (reify atom))
+      (λ i g gi ahead.
+        has_projection camera scene.sh_degree g tame.3 (tame.2 g (mem_at scene.gaussians i gi)) ahead)
+      m

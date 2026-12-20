@@ -98,12 +98,6 @@ mod _ (camera : Camera) where
   abbrev pub depth : Gaussian → ℝ
   depth g = (seen (vector g.pos)).z
 
-  -- The camera's place, -Rᵀ t.
-  abbrev pub eye : Vec
-  eye =
-      let t = vector camera.shift in
-      (vector camera.right ⊛ t.x ⊕ vector camera.down ⊛ t.y ⊕ vector camera.ahead ⊛ t.z) ⊛ neg 𝟙
-
   -- Rᵀ v
   abbrev pub unseen : Vec → Vec
   unseen v = vector camera.right ⊛ v.x ⊕ vector camera.down ⊛ v.y ⊕ vector camera.ahead ⊛ v.z
@@ -130,9 +124,13 @@ mod _ (camera : Camera) where
     let b = a₁ · a₂
     let c = a₂ · a₂ + whole 3 / 10
     inverse ← ratio 𝟙 (a * c - b * b)
-    -- The direction from the eye to the Gaussian. Any will do where they meet.
+    -- The direction from the camera to the Gaussian, Rᵀ m / |Rᵀ m|. Where R is a rotation this is
+    -- the reference's (μ - eye) / |μ - eye|, with the eye at -Rᵀ t. Where R is a rotation only
+    -- up to rounding, as Tame allows, it is the one that is well conditioned: m.z is past the
+    -- near plane, so Rᵀ m is far from 0, while μ - eye may vanish. Any will do where Rᵀ m is 0.
+    let w = unseen m
     d ← any Vec
-    (length d ≡ 𝟙) × (d ⊛ length (vector g.pos ⊖ eye) ≡ vector g.pos ⊖ eye)
+    (length d ≡ 𝟙) × (d ⊛ length w ≡ w)
     only {A = Splat} (record {
       depth = m.z;
       x = fx * u + real camera.cx - 𝟙 / 2;

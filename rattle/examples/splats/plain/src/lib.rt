@@ -8,8 +8,8 @@
 //! dialect rule out NaNs in their contracts, and not at each operator.
 //!
 //! Like the reference, it projects every Gaussian once, sorts them once by depth, and leaves a
-//! splat out of the 16 by 16 tiles that its 3σ circle doesn't reach. Unlike the reference, each
-//! pixel then looks at every splat in turn.
+//! splat out of the 16 by 16 tiles where its α can't reach 1/255. Unlike the reference, each
+//! pixel then looks at every splat in turn, and never stops early.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -24,7 +24,7 @@ use model::{Camera, Color, Scene};
 use project::{Splat, project};
 
 ghost { from Rattle.model.specs.May use ◌∈◌ };
-ghost { from Rattle.model.specs.Picture use Order, picture, ◌÷◌ };
+ghost { from Rattle.model.specs.Picture use Order, picture, strict, ◌÷◌ };
 ghost { from Rattle.model.specs.Tame use Tame };
 ghost { from Rattle.plain.specs.Refines use AllShadow, indices, ε };
 
@@ -35,7 +35,7 @@ where
     l >= 1,
     logic l
     requires { Tame scene.now camera.now }
-    ensures { result ∈ picture (1 ÷ 1_000_000) scene.now camera.now }
+    ensures { result ∈ picture (strict (1 ÷ 1_000_000)) scene.now camera.now }
 {
     let splats = arrange(scene, camera);
     let mut pixels = Vec::new();
@@ -51,7 +51,7 @@ where
     l >= 1,
     logic l
     requires { Tame scene.now camera.now }
-    ensures order { Order ε scene.now camera.now (indices result) }
+    ensures order { Order (strict ε) ε scene.now camera.now (indices result) }
     ensures shadow { AllShadow scene.now camera.now result }
 {
     let mut found = Vec::new();

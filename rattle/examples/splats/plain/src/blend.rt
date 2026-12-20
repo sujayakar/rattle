@@ -19,10 +19,10 @@ where
     logic l
     requires {
         AllShadow scene.now camera.now splats.now
-        × spec.Order ε scene.now camera.now (indices splats.now)
+        × spec.Order (spec.strict ε) ε scene.now camera.now (indices splats.now)
         × at < camera.now.width * camera.now.height
     }
-    ensures { result ∈ spec.pixel ε ceiling scene.now camera.now (indices splats.now) at }
+    ensures { result ∈ spec.pixel (spec.strict ε) ε ceiling scene.now camera.now (indices splats.now) at }
 {
     let (column, row) = (at % camera.width, at / camera.width);
     let (x, y) = (column as f64, row as f64);
@@ -41,10 +41,8 @@ where
         if alpha < 1.0 / 255.0 {
             continue;
         }
+        // It never stops early, which the strict rules allow.
         let next = left * (1.0 - alpha);
-        if next < 0.0001 {
-            break;
-        }
         light[0] += s.red * alpha * left;
         light[1] += s.green * alpha * left;
         light[2] += s.blue * alpha * left;

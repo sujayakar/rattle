@@ -1,0 +1,129 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Every tame Gaussian in front of a tame camera has a projection: the spec's ratios have
+-- solutions, as m.z, fx, fy and the determinant (Lagrange's identity) are positive, and the view
+-- direction Rᵀ m has a unit vector, as Rᵀ m is no shorter than about m.z for a camera whose rows
+-- are orthonormal to within 1/1024.
+
+from Prim.Native.Nat use ℕ
+use Prim.Native.Nat as Nat
+from Rattle.facts.specs.Blending use same_vec
+from Rattle.facts.specs.Footprint use determinant_floor
+from Rattle.lemmas.specs.Prelude use atom, follows, linear, of_≡, square, to_≡, ◌&◌, ◌≤±◌, ◌✕◌
+from Rattle.lemmas.specs.Reals use by_margin
+from reals.Field.Size use whole_mono
+from Rattle.model.specs.May use ◌∈◌
+from Rattle.model.specs.Space use
+    Vec, abs, clamp, length, neg, real, sqrt, vec, vector, whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙,
+    ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌, ◌⊕◌, ◌⊙◌, ◌⊛◌
+from Rattle.model.specs.Splat use Splat, depth, project, seen, unseen, unturn
+from Rattle.model.specs.Tame use TameCamera, TameGaussian
+from Rattle.model.types use Camera, Gaussian
+from reals.Analysis.Sqrt use sqrt-mul-sqrt_of_nonneg, sqrt-pos, sqrt_unique
+from reals.Field.FieldLaws use
+    <_of_<_of_≤, <_of_≤_of_<, ≤_of_<, mul-inv, mul-lt-mul, mul-one, mul_assoc, mul_comm
+from reals.Field.CompleteField use inv
+from reals.Field.Size use ≤±-mul, ≤±_of_abs-≤
+from std.Logic use inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- b's inverse times a.
+pub divide : (a b : ℝ) → 𝟘 < b → (r : ℝ) × (r * b ≡ a)
+divide a b positive =
+    let i = inv b (inr positive) in
+    (a * i, mul_assoc a i b ∙ ap (λ z. a * z) (mul_comm i b ∙ mul-inv b (inr positive)) ∙ mul-one a)
+
+-- A vector that isn't 0 has a unit vector along it.
+pub unit_along : (w : Vec) → 𝟘 < w · w → (d : Vec) × (length d ≡ 𝟙) × (d ⊛ length w ≡ w)
+unfolding follows
+unit_along w positive =
+    let n = sqrt (w · w) in
+    let n_pos : 𝟘 < n = sqrt-pos _ positive in
+    let i = inv n (inr n_pos) in
+    let one : n * i ≡ 𝟙 = mul-inv n (inr n_pos) in
+    let nn : n * n ≡ w · w = sqrt-mul-sqrt_of_nonneg _ (≤_of_< _ _ positive) in
+    let d = w ⊛ i in
+    let dd : d · d ≡ (n * i) * (n * i) =
+      to_≡ (linear tt (reify atom)) ∙ ap (λ z. z * (i * i)) (sym nn) ∙ to_≡ (linear tt (reify atom)) in
+    let unit : d · d ≡ 𝟙 = dd ∙ ap (λ z. z * z) one ∙ to_≡ (linear tt (reify atom)) in
+    let coordinate : (c : ℝ) → c * i * n ≡ c =
+      λ c. mul_assoc c i n ∙ ap (λ z. c * z) (mul_comm i n ∙ one) ∙ mul-one c in
+    (d,
+      sqrt_unique _ 𝟙 (linear tt (reify atom)) (to_≡ (linear tt (reify atom)) ∙ sym unit),
+      same_vec (coordinate w.x) (coordinate w.y) (coordinate w.z))
+
+-- Rᵀ m for rows that are orthonormal to within 1/1024 is no shorter than about m: here,
+-- |Rᵀ m|² ≥ (1 - 3/1024) m.z².
+pub gram_floor : (x y z rr dd aa rd ra da : ℝ)
+    → rr - 𝟙 ≤± 𝟙 / 1024 → dd - 𝟙 ≤± 𝟙 / 1024 → aa - 𝟙 ≤± 𝟙 / 1024
+    → rd ≤± 𝟙 / 1024 → ra ≤± 𝟙 / 1024 → da ≤± 𝟙 / 1024
+    → whole 1021 / 1024 * (z * z)
+      ≤ x * x * rr + y * y * dd + z * z * aa + whole 2 * x * y * rd + whole 2 * x * z * ra + whole 2 * y * z * da
+unfolding follows
+gram_floor x y z rr dd aa rd ra da r d a p q s =
+    let r1 : whole 1023 / 1024 ≤ rr = linear r (reify atom) in
+    let d1 : whole 1023 / 1024 ≤ dd = linear d (reify atom) in
+    let a1 : whole 1023 / 1024 ≤ aa = linear a (reify atom) in
+    let xy : x * y ≤± (x * x + y * y) / 2 = linear (square (x - y) & square (x + y)) (reify atom) in
+    let xz : x * z ≤± (x * x + z * z) / 2 = linear (square (x - z) & square (x + z)) (reify atom) in
+    let yz : y * z ≤± (y * y + z * z) / 2 = linear (square (y - z) & square (y + z)) (reify atom) in
+    let pxy = ≤±-mul _ _ _ _ p xy in
+    let pxz = ≤±-mul _ _ _ _ q xz in
+    let pyz = ≤±-mul _ _ _ _ s yz in
+    linear (pxy & pxz & pyz & (r1 ✕ square x) & (d1 ✕ square y) & (a1 ✕ square z) & square x & square y)
+      (reify atom)
+
+pub det_positive : (u v : Vec)
+    → 𝟘 < (u · u + whole 3 / 10) * (v · v + whole 3 / 10) - (u · v) * (u · v)
+unfolding follows
+det_positive u v = by_margin 4 (linear (determinant_floor u v) (reify atom))
+
+pub turned_positive : (r d a : Vec) (x y z : ℝ)
+    → r · r - 𝟙 ≤± 𝟙 / 1024 → d · d - 𝟙 ≤± 𝟙 / 1024 → a · a - 𝟙 ≤± 𝟙 / 1024
+    → r · d ≤± 𝟙 / 1024 → r · a ≤± 𝟙 / 1024 → d · a ≤± 𝟙 / 1024
+    → 𝟘 < z
+    → 𝟘 < (r ⊛ x ⊕ d ⊛ y ⊕ a ⊛ z) · (r ⊛ x ⊕ d ⊛ y ⊕ a ⊛ z)
+unfolding follows
+turned_positive r d a x y z rr dd aa rd ra da ahead =
+    let gram : (r ⊛ x ⊕ d ⊛ y ⊕ a ⊛ z) · (r ⊛ x ⊕ d ⊛ y ⊕ a ⊛ z)
+        ≡ x * x * (r · r) + y * y * (d · d) + z * z * (a · a)
+          + whole 2 * x * y * (r · d) + whole 2 * x * z * (r · a) + whole 2 * y * z * (d · a) =
+      to_≡ (linear tt (reify atom)) in
+    let floor = gram_floor x y z (r · r) (d · d) (a · a) (r · d) (r · a) (d · a) rr dd aa rd ra da in
+    let zz : 𝟘 < z * z = <_of_≤_of_< _ _ _ (linear tt (reify atom)) (mul-lt-mul _ _ _ ahead ahead) in
+    let some : 𝟘 < z * z * (whole 1021 / 1024) =
+      <_of_≤_of_< _ _ _ (linear tt (reify atom)) (mul-lt-mul _ _ _ (by_margin 1 (linear tt (reify atom))) zz) in
+    <_of_<_of_≤ _ _ _ some (linear (floor & of_≡ gram) (reify atom))
+
+pub projects : (camera : Camera) (degree : ℕ) (g : Gaussian)
+    → TameCamera camera → TameGaussian g → 𝟘 < depth camera g
+    → (s : Splat) × project camera degree g s
+unfolding project follows
+projects camera degree g c h ahead =
+    let m = seen camera (vector g.pos) in
+    let fx = real camera.fx in
+    let fy = real camera.fy in
+    let wide : whole 1 ≤ whole camera.width = whole_mono ℝ _ _ c.0 in
+    let tall : whole 1 ≤ whole camera.height = whole_mono ℝ _ _ c.2 in
+    let fx_pos : 𝟘 < whole 20 * fx = by_margin 3 (linear (wide & c.5) (reify atom)) in
+    let fy_pos : 𝟘 < whole 20 * fy = by_margin 3 (linear (tall & c.7) (reify atom)) in
+    let u = divide m.x m.z ahead in
+    let v = divide m.y m.z ahead in
+    let k = divide 𝟙 m.z ahead in
+    let lx = divide (whole 13 * whole camera.width) (whole 20 * fx) fx_pos in
+    let ly = divide (whole 13 * whole camera.height) (whole 20 * fy) fy_pos in
+    let j₁ = vec (fx * k.0) 𝟘 (neg (fx * k.0 * clamp (neg lx.0) lx.0 u.0)) in
+    let j₂ = vec 𝟘 (fy * k.0) (neg (fy * k.0 * clamp (neg ly.0) ly.0 v.0)) in
+    let a₁ = vector g.scale ⊙ unturn g.rot (unseen camera j₁) in
+    let a₂ = vector g.scale ⊙ unturn g.rot (unseen camera j₂) in
+    let det_pos = det_positive a₁ a₂ in
+    let inverse = divide 𝟙 _ det_pos in
+    let w = unseen camera m in
+    let length_pos : 𝟘 < w · w =
+      turned_positive (vector camera.right) (vector camera.down) (vector camera.ahead) m.x m.y m.z
+        (≤±_of_abs-≤ _ _ c.13) (≤±_of_abs-≤ _ _ c.14) (≤±_of_abs-≤ _ _ c.15)
+        (≤±_of_abs-≤ _ _ c.16) (≤±_of_abs-≤ _ _ c.17) (≤±_of_abs-≤ _ _ c.18) ahead in
+    let dir = unit_along w length_pos in
+    (_, (u.0, u.1, (v.0, v.1, (k.0, k.1, (lx.0, lx.1, (ly.0, ly.1, (inverse.0, inverse.1,
+      (dir.0, tt, ((dir.1, dir.2), refl)))))))))

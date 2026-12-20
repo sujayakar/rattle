@@ -1,0 +1,5 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lemmas about the splat spec, for the renderers' proofs and for readers of the spec.
+//! They are in `specs/` because a crate can't import another's `proofs/`.
