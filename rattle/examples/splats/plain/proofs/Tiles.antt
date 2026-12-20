@@ -1,0 +1,90 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `tile`: a coordinate in tiles, clamped to the picture and rounded down.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tiles ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.lemmas.specs.Floats use IsFinite, le_false, le_true, lt_false, lt_true, rat-neg, real
+from Rattle.lemmas.specs.Prelude use
+    Float, In, ap, atom, binary64, down, false, fin, follows, inl, inr, linear, of_≡, rat, refl,
+    true, up, whole_mono,
+    whole, whole-suc, ℕ, ℝ, ℝ_field, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌//◌, ◌≡◌, ◌≤◌, ◌≺◌
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Proofs.Real use rat_mono, rat_reflects
+from RattleFloats.Value use val
+from RattleIeee.Bits use of_bits
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from reals.Rational.RatLaws use //_nonneg
+use Rattle.plain.crate.needs
+from Rattle.plain.crate.proofs.Tame use wide_finite, wide_value
+
+-- `a as u32` rounds down, for 0 < a ≤ 2³².
+pub as_word : (a : Float)
+    → IsFinite a
+    → (𝟘 ≺ real a) × (real a ≤ whole 4294967296)
+    → let word = whole (float_as_unsigned 32 a) in In word (word + 𝟙) (real a)
+unfolding val
+as_word (fin false m e) _ (_, small) =
+    let positive = down_pos e in
+    let fits = (//_le_iff _ _ 4294967296 1 positive omega).0 (rat_reflects _ _ small) in
+    (rat_mono _ _ ((//_le_iff _ 1 _ _ omega positive).1 grind),
+      rw (← whole-suc) (rat_mono _ _ ((//_le_iff _ _ _ 1 positive omega).1 grind)))
+as_word (fin true m e) _ (sign, _) =
+    let signs = (rw rat-neg at sign) & rat_mono _ _ (//_nonneg (m Nat.* up e) (down e)) in
+    absurd unfold follows in linear signs (reify atom)
+as_word _ never _ = absurd never
+
+pub zero_value : real (of_bits binary64 0) ≡ 𝟘
+unfolding val
+zero_value = refl
+
+mod _ where
+  unfolding follows
+
+  pub project-tile-returns-clause-low {𝓁} : needs.project-tile-returns-clause-low-goal {𝓁}
+  project-tile-returns-clause-low known finite one =
+      let few : known.args.count Nat.≤ 2 Nat.^ 53 = omega in
+      let whole_le : whole {R = ℝ} known.args.count ≤ whole 4294967296 = whole_mono _ _ _ omega in
+      let zero = of_bits binary64 0 in
+      elim known.if-not-at-gt0.branch [
+        | inl way ↦ absurd (omega (one, way.value-is))
+        | inr way ↦
+            let above = lt_true zero known.args.at tt finite way.if-not-at-gt0.is in
+            elim way.if-at-rounding_cast.branch [
+              | inl w ↦
+                  let most = le_true _ known.args.at (wide_finite _ few) finite w.if-at-rounding_cast.is in
+                  rw (way.value-is, w.value-is)
+                    (linear (most & of_≡ (wide_value _ few)) (reify atom))
+              | inr w ↦
+                  let less = le_false _ known.args.at (wide_finite _ few) finite w.if-at-rounding_cast.is in
+                  let word = as_word known.args.at finite
+                    (linear (above & of_≡ zero_value) (reify atom),
+                     linear (less & of_≡ (wide_value _ few) & whole_le) (reify atom)) in
+                  rw (way.value-is, w.value-is, w.cast.ensures.value) word.0
+            ]
+      ]
+
+  pub project-tile-returns-clause-high {𝓁} : needs.project-tile-returns-clause-high-goal {𝓁}
+  project-tile-returns-clause-high known finite below =
+      let few : known.args.count Nat.≤ 2 Nat.^ 53 = omega in
+      let whole_le : whole {R = ℝ} known.args.count ≤ whole 4294967296 = whole_mono _ _ _ omega in
+      let zero = of_bits binary64 0 in
+      elim known.if-not-at-gt0.branch [
+        | inl way ↦
+            let most = lt_false zero known.args.at tt finite way.if-not-at-gt0.is in
+            rw way.value-is (linear (most & of_≡ zero_value) (reify atom))
+        | inr way ↦
+            let above = lt_true zero known.args.at tt finite way.if-not-at-gt0.is in
+            elim way.if-at-rounding_cast.branch [
+              | inl w ↦ absurd (omega (below, way.value-is, w.value-is))
+              | inr w ↦
+                  let less = le_false _ known.args.at (wide_finite _ few) finite w.if-at-rounding_cast.is in
+                  let word = as_word known.args.at finite
+                    (linear (above & of_≡ zero_value) (reify atom),
+                     linear (less & of_≡ (wide_value _ few) & whole_le) (reify atom)) in
+                  rw (way.value-is, w.value-is, w.cast.ensures.value) word.1
+            ]
+      ]

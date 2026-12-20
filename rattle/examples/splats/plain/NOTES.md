@@ -41,10 +41,49 @@ are closed and are not counted below.
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
 | `blend-pixel` | 1 | 1 | b, c | was false through `Shadows.skips` (tile counterexample); true as now stated, unproved |
-| `project-project` | 2 | 1 → 4 | b, c, **d** | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` **false** (§3), `colour`, `form`, `skips` open |
+| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `form`, `skips` open |
 
-41 of the 43 are closed; 2 are open (`blend-pixel` 1, `project-project`'s `kept` 1). A full
-`.dev` of the crate reports exactly these two.
+**Now (stage 6): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`, `skips`.
+A full `.dev` (scratch flip) reports exactly these, in 8 s.
+
+**Stage 6** (2026-12-20; commits 0ecd70bc7 … on `proof-plain`), 5 open at the start, 1 closed:
+- `centre` **closed**. `Centre` is restated as *within 2 pixels* (absolute), which is true for
+  every tame input and is what the ray tracer's absolute rounding checker can show: `seen` now
+  also ensures `Coordinates` (each of m.x, m.y, m.z within 2⁻³⁵ of the spec's, and at most
+  28674), `IsRow` is tightened from 2⁻³² to 2⁻³⁶ (both proved, the checker's casts no longer
+  counted: `same64`, `exact`, `wide_exact`, `sum64`, `product64` in `Project.antt`), and then
+  `m.x / m.z` is within 2.5·10⁻⁵ (Near-div, with `|u| ≤ 143400` from `bound_ratio`,
+  m.z ≥ 0.19999), `fx · u` within 1.64, the rest adds little. The true error is far smaller (§3:
+  about `2⁻³⁵ |x| + 2⁻³⁶ fx / m.z`), but nothing downstream needs more: `arrange` only packs it
+  into `Shadows.x`/`.y`, and `pixel` reads the centre only through `form` and `skips`.
+- `skips` was **false as stated**, now restated (still open): the tiles are clamped to the
+  picture, so a splat whose box reaches past the last column has `x1 = columns`, and every pixel
+  `px ≥ 16 · columns` satisfies `Skips`, though it may be at the splat's centre (e.g. a 64-wide
+  picture, a splat at x = 70 with radius 3: `x0 = x1 = 4`, pixel (70, y) is `Skips` and has
+  α = 0.99). `Shadows` now takes the camera, and `skips` asks for `px < width`, `py < height`,
+  which is all `pixel` needs (its pixel is `at % width`, `at / width`, with `at < width·height`).
+  `arrange` and `render` are still proved.
+- `tile` has a contract, proved (`Tiles.antt`).
+- The box is `radius = 4.125 √(a + c) + 9` (was `4 √(a + c) + 1`), so that `skips` may lose 2
+  pixels to the centre and some to the trace (next section). Extra tiles hold only pixels where
+  α < 1/256, which `pixel` skips anyway: pictures of synth_small cameras 0–4 are byte-identical
+  to stage 5 (max 1 level against `refsplat --double --ideal`; 3, 2, 2, 3, 1 pixels differ);
+  tile (48,32) = 27, eye (31,31) = 90. Render 9.7–13.3 s per camera on CPU 2 (stage 5:
+  9.6–11.2 s; the other agent was timing on CPUs 0–1, so part of that is noise).
+- `facts` (proved): `exp_six` (e⁶ ≥ 300, from `exp_lower` at 0.1 and doubling), `faint_twelve`
+  (q ≥ 12 gives α ≤ 1/300), `box_q` (the geometric half of `outside_box`, for any bound),
+  `outside_box_twelve` (a box with r² ≥ 12 · trace is enough), `length_floor`/`length_ceiling`
+  (a vector found to within E per coordinate: `t|w|² ≥ t(1−t)|v|² − 3(1−t)E²` and
+  `t|w|² ≤ t(1+t)|v|² + 3(1+t)E²`, for the trace of a footprint found with absolute errors).
+- `facts/specs/Relative.antt` (proved): `relative` (one rounding is within `2⁻ᵖ (|x| + tiny/8)`
+  of the exact value, from `rounding_error` with size `|x|`), `relative_product` (relative
+  errors `e`, `g` give `e + g + e g` for a product), `relative_sum` (a sum of like signs keeps
+  the larger relative error), `relative_sqrt` (a root keeps a relative error),
+  `relative_inverse` (an inverse at most doubles one up to 1/2): the first pieces of the
+  relative checker that `colour`, `form` and `skips` need (`k = 1/m.z`, the normalisation
+  `1/√(t·t)`, the trace). Still missing: a record that carries them like `Estimate` does, and
+  rules for the cancelling sums (absolute error against a scale, as `length_floor` takes).
+- `form` searched for a counterexample: none (worst 0.32 of the bound; see below).
 
 **After stage 5.** `project`'s single `kept` clause is now nine (one per field of `Shadows`,
 plus `exists` and `front`), so the open goals are counted again: `.dev` (with the scratch flip)
@@ -178,7 +217,81 @@ float error analysis; (d) false as stated.
    - `project`'s `kept` split into `index`, `front`, `exists`, `depth`, `opacity`, `centre`,
      `colour`, `form`, `skips` (`arrange` builds `Shadows` from them); the first five are
      proved (`Project.antt`). `centre` is false as restated (§3, counterexample).
-   - Still open: `blend::pixel` and `project`'s `centre` (false), `colour`, `form`, `skips`.
+   - Still open after stage 5: `blend::pixel` and `project`'s `centre` (false), `colour`, `form`,
+     `skips`. Stage 6: `centre` restated and proved; see Goals.
+
+## What the open goals need (stage 6)
+
+All four need relative float error bounds, which the ray tracer's checker (`Estimate`, absolute
+error under one global size) does not give. The building block is already there:
+`Rattle.lemmas.specs.Floats.rounding_error` with `size := abs x` gives
+`|round(x) − x| ≤ 2⁻⁵³ (|x| + 2⁻¹²³)`, i.e. a relative rounding lemma; what is missing is a
+checker that carries `|a − x| ≤ e |x| + f` (or `e · S + f` for a vector of scale `S`) through
+`mul`, same-sign `add`, `div` by a positive, `sqrt`, and the cancelling sums of `unseen`/`unturn`.
+
+- `skips` (restated: pixels of the picture only). Done: `tile`'s contract (`TileLow`,
+  `TileHigh`: for a finite `at`, `1 ≤ result → result ≤ at`, `result < count → at ≤ result + 1`,
+  through `as_word`, `a as u32` rounds down), `Centre` within 2, `outside_box_twelve`,
+  `length_floor`. Still to do, in order:
+  1. From a `Skips` disjunct, `px < 16 (px/16 + 1) ≤ 16 x0 ≤ 16 at₀` with
+     `at₀ = fl(fl(x − radius) / 16)`, and the other three alike (`x1 ≤ px/16` with
+     `px < width` gives `x1 < columns`, so `at₁ ≤ x1 + 1` from `TileHigh`). The checker does the
+     rest once it has sizes: `|x| ≤ 9.4·10⁹` (from the centre's proof), `radius ≤ 10¹²`, so `at₀`
+     is finite and within 2⁻¹⁰ of `(x_f − radius_f)/16`. Needs a crude absolute pass over `a`,
+     `c` (through `unseen`, `unturn`, `each`, `dot`) for their finiteness and size.
+  2. `r = radius_f − 2 − 2⁻⁸` with `r² ≥ 12 · trace_s` (spec's `a + c`, pre-inverse), for
+     `outside_box_twelve`. With `radius_f ≈ 4.125 √T_f + 9` that holds if `T_f ≥ 0.705 T_s`
+     (30% relatively) or, for small traces, if `√T_s − √T_f ≲ 2`. This is the hard part.
+     By hand: the spec's `a = |a₁|² + 0.3`, `a₁ = s ⊙ Rot Rᵀ j₁`, `j₁ = (fx/m.z)(1, 0, −clamp u)`.
+     The float `j₁` is off (a) by a relative 2⁻³⁰ or so through `k = 1/m.z`, uniform, so harmless
+     if carried as a relative error (the absolute checker turns it into `4096 · fx · Δk ≈ 2`,
+     fatal), and (b) by `fx k Δclamp(u)` in its z part. (b) is multiplied by the scale (4096) with
+     no relative protection: an end-on needle (axis along the view ray, so `a₁ ≈ 0` exactly) has
+     `|Δa₁| ≈ 4096 · 327680 · Δu`. Where |u| ≤ 5.3 (the clamp's range), Δu is about
+     `6.3 Δm / 0.2`: with the proved `Δm = 2⁻³⁵`, `|Δa₁| ≈ 1.6`; with f64's true `2⁻³⁷`, 0.4. Where
+     |u| is beyond the limit the clamp gives the float limit on both sides and Δu does not matter
+     (but the branch must be split, with care at the boundary: `clamp` is 1-Lipschitz). Then
+     `length_floor` with `E = |Δa₁|` gives `T_f` against `T_s`; with E = 1.6 the small-trace case
+     needs a margin of about 2 + 3.46 · (√(0.6 + 6·1.6²·2) − √0.6) ≈ 21 pixels, with E = 0.4
+     about 6.5. So: either prove m per row nearer f64's true error (the products of two f32s are
+     exact in f64; the checker still adds an ulp for each), or raise the margin to about 24
+     (measured, not committed: margin 24 renders synth_small cameras 0–4 in 11.9–15.4 s
+     against 11.2–13.1 s for margin 9 in the same run, byte-identical pictures), or both. The proof also needs (a) as a relative error:
+     write `a₁_f ≈ ρ · a₁'` with `ρ = k_f / k_s` and `a₁'` the spec's with the float `k`.
+  3. `outside_box_twelve` with that `r`, then `Faint` (α ≤ 1/300 < 1/255 + ε).
+  It is very likely true as the code now stands, and was with stage 5's box too: `Faint` needs
+  only `q ≥ 2 ln 255 ≈ 11.08`, i.e. a radius of `3.33 √trace`, so the box's `4 √trace` already
+  had `0.67 √trace ≥ 0.5` pixels of slack besides its margin, more than the true errors (centre
+  ≪ 1 pixel near the picture, `Δ√trace ≲ 0.3` for the end-on needle). The proof uses 16, not
+  11.08, because the library bounds `exp` only by `e⁻ᵏ ≤ 2⁻ᵏ` (`exp-neg-≤`); a series bound such
+  as `eˣ ≥ 1 + x + x²/2 + x³/6` would give `e⁶ ≥ 255` (as `(e^1.5)⁴ ≥ 4.19⁴ = 307`) and let a
+  proof use q ≥ 12, radius `3.47 √trace`, with far more room for rounding. (Stage 6 proved this
+  in `facts`: `exp_six`, `faint_twelve`, `outside_box_twelve`.)
+- `form` (`|form − q| ≤ 2⁻²⁰ (1 + q)`): true or very nearly. Its error comes mostly from the
+  centre: for a small splat (σ² = 0.3) with the pixel at `√0.3` from it,
+  `|Δq| / (2⁻²⁰ (1 + q)) ≈ 1.83 |Δcentre| / 2⁻²⁰`. With m found with cancellation (`r·p` and `t`
+  near ±4096, rounding up to 2⁻⁴⁰ per row), `fx/m.z = 327680` and `|fx u|` up to 65536, the worst
+  case of f64 is about 1.6 times the bound if all four roundings are at their worst and aligned;
+  a random and a hill-climbing search (`/home/user/splat-work/proof-scratch/form/`,
+  `search.py`, `search2.py`, `climb.py`) found at most 0.32. So it is not known false, but a
+  proof needs either the m error to be bounded per row by what f64 really does (about
+  `1.5 ulp(4096) = 2⁻³⁹·⁴`; the proof now has 2⁻³⁵) or `qslack` raised. Raising it is cheap
+  downstream: an α off by more than ε can still be drawn as the spec's α ± ε with the difference
+  put into the light's closeness (`Approx`, 1/1024), and at the 1/255 threshold Δα is about
+  `(1/255) · 12 · qslack / 2`, below ε for `qslack ≤ 2⁻¹⁶`. The needle case (λ up to 10¹⁸) also
+  needs `along`/`across` relative to the conic, as §3 says.
+- `colour` (`Hue`, within 2⁻¹⁶): probably true, with little room. The direction is
+  `Rᵀm / |Rᵀm|` with `|m| ≥ m.z > 0.2` and m within about 2⁻³⁷ in f64, so `d` is within about
+  2⁻³⁴·⁷; the colour's gradient in `d` is at most about `4096 · Σ|∇h_k| ≈ 2¹⁶`, so about 2⁻¹⁸·⁷,
+  and the 16 products and sums add about 2⁻³⁸. The absolute checker gives about 2⁻¹⁰ (m within 2⁻³⁵
+  and `1/|Rᵀm|` with |Rᵀm| from 0.19 to 10⁵). Needs: a relative bound for the normalisation
+  (`toward · (1/√(toward·toward))` within a relative 2⁻⁵⁰ of `toward/|toward|`), m per row as
+  above, then the harmonics with an absolute checker (|d| ≤ 1 + 2⁻⁴⁰, coefficients ≤ 4096).
+  If that does not reach 2⁻¹⁶, `Hue` can be loosened to 2⁻¹² (a colour error moves the light by
+  at most that, and `Approx` has 1/1024).
+- `pixel`: unchanged from the plan below (loop invariant `Shown`, `exp`'s contract, relative
+  bounds on `left` and `light`); it uses `form`, `skips` (now with `px < width`, `py < height`)
+  and `Hue`, not `Centre`.
 
 ## The spec and the contracts: what is false
 
@@ -279,9 +392,8 @@ exact arithmetic with `fractions`): camera right `(0.6, 0.8, 0)`, down `(0.8, �
 f64 `x` is off by `5.46·10⁻⁸`, which is 12.5 times `δ (1 + |x|) ≈ 4.4·10⁻⁹`. A true clause needs
 an absolute part scaled by `fx/depth`, e.g. `near (δ (1 + |x|) + 2⁻⁴⁰ · fx / depth)`. `Centre`
 is used only through `Shadows.x`/`.y`, and `pixel`'s proof needs the centre only through `form`
-and `skips`, so a looser `Centre` costs nothing downstream; but which bound to state is a spec
-choice, left for the spec owner. The goal stays open; `seen`'s contract (2⁻³⁰) would also have
-to be tightened to about 2⁻⁴⁰ to prove any such bound.
+and `skips`, so a looser `Centre` costs nothing downstream. **Stage 6:** restated as within 2
+pixels, absolute, and proved (see Goals).
 
 ### 4. `within` was false
 
@@ -298,6 +410,9 @@ invariants are in `proofs/Invariants.antt`, not in the source.
   ensures `IsDot` (finite, at most 16, within `tiny = 2⁻⁴⁰` of the real dot product);
   `is_near` requires `Within 16 value × Within 1 target` and ensures `Nearly` (within
   `1/1024 − tiny`).
+- Stage 6: `seen` also ensures `Coordinates` (all of m within 2⁻³⁵); `IsRow` within 2⁻³⁶;
+  `tile` ensures `TileLow`, `TileHigh`; the box radius is `4.125 √(a + c) + 9` instead of
+  `4 √(a + c) + 1` (pictures byte-identical).
 - `project.rt`: `seen(camera, p: V3)` was `V3 { x: vector(right).dot(p), … }.plus(vector(shift))`
   and was called as `seen(camera, vector(g.pos))`. It is now `seen(camera, p: Vector)`, with
   each coordinate `row(r, p) + shift.c as f64`, where the new `row(r, p)` is
@@ -340,6 +455,12 @@ answer file (`Tame`, `Develop`, `Arrange`, `Render`, `Invariants`).
   `before_of` (two kept splats in bit order are `Before`); `indices_snoc`, `index_mem`,
   `indices_every`, `index_source`; `greater`, `key_le` (the lexicographic `Ord` of `(u64, u32)`
   keys); `KeyAt`, `key_at_prop`, `before_prop`.
+- `Project.antt` (stage 6): `half_value` (the literal 0.5), `bound_ratio` (`u · z = x`,
+  `|x| ≤ s`, `s ≤ size · z` give `|u| ≤ size`); `same64` (an f64 rounded to f64 is itself),
+  `exact`, `wide_exact`, `sum64`, `product64` (the checker's rules without the casts' extra
+  ulps); the answers for `row`, `seen`'s `coords` and `project`'s `centre`.
+- `Tiles.antt` (stage 6): `as_word` (`a as u32` rounds down, for 0 < a ≤ 2³²), `zero_value`, and
+  `tile`'s answers.
 - `Project.antt`: `wide` (an f32 widened to f64 as an `Estimate` of itself), `fifth_value`
   (the literal 0.2 is `3602879701896397·2⁻⁵⁴`), `row_near` (an `IsRow` as an `Estimate`); the
   answers for `row`, `seen` and `project`'s `culled` clause.
@@ -404,5 +525,10 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - 09:28 `render` proved from its callees' contracts; 3 goals open.
 - 09:33 `project`'s `culled` proved (with `row`/`seen` contracts); picture byte-identical;
   2 goals open, both false as stated.
+- Stage 6 (2026-12-20, from 10:25 UTC): 10:32 `centre` proved within 8 (5 → 4 open); 10:34
+  `skips` restated; 10:40 box margin 9, pictures byte-identical; `form` searched for a
+  counterexample (none; worst 0.32 of the bound); 10:44 `tile`'s contract; 10:47 radius factor
+  4.125; 10:51 `facts`' `exp_six`, `outside_box_twelve`; 10:52 `length_floor`; 10:54 m within
+  2⁻³⁵, centre within 2. Full `.dev` 8 s; `--only project-` 3 s; `facts` build 20–40 s.
 - Check times now (cached logic and libraries): full `.dev` 6–9 s; `--only PREFIX` 2–3 s;
   `bazel build //examples/splats/plain` with `proved = False` under 1 s (it checks no proofs).

@@ -10,7 +10,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.F64.Operators use IsRounded
 from Rattle.lemmas.specs.Estimate use Estimate, cast, check, given
 from std.Path use subst
-from Rattle.lemmas.specs.Prelude use abs-≤, ap, atom, binary64, follows, linear, of_≡, rat, refl, ℝ_field, ◌&◌, ◌≡◌
+from Rattle.lemmas.specs.Prelude use abs-≤, ap, atom, binary64, follows, linear, of_≡, rat, refl, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌-◌, ◌+◌
 from Rattle.lemmas.specs.Floats use le_false, le_true
 from Rattle.lemmas.specs.Reals use by_margin
 from RattleFloats.Value use IsFinite, val
@@ -21,15 +21,28 @@ from Rattle.model.specs.Tame use Within
 from RattleFloats.Rounds use real
 from RattleIeee.Float use Float
 use Rattle.plain.crate.needs
-from Rattle.lemmas.specs.Near use Near
-from Rattle.model.specs.Space use vector, whole, ◌·◌, ◌/◌
+from Rattle.lemmas.specs.Near use Near, Near-div, Near-self
+from Rattle.lemmas.specs.Scalars use Near-canonical, Near-step, minus
+from Rattle.lemmas.specs.Estimate use add as add_estimate, mul as mul_estimate, rule
+from Rattle.core.specs.Numbers.F64.Operators use IsProduct, IsSum
+from RattleFloats.Proofs.Shapes use round_snaps
+from RattleFloats.Proofs.Narrowing use widened
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+from RattleIeee.Convert use rounded
+from RattleIeee.Float use binary32, fin, inf, nan
+from std.Path use sym
+from Rattle.lemmas.specs.Estimate use cast as widen
+from reals.Field.Size use ≤±_cancel
+from Rattle.model.specs.Space use vector, whole, 𝟙, ◌·◌, ◌/◌
 from Rattle.model.specs.Tame use Small
 from Rattle.plain.crate.proofs.Tame use own
 from Rattle.plain.specs.Refines use IsRow
 from reals.Field.Size use ≤±_of_abs-≤
 from Rattle.model.types use Vector
 from Rattle.facts.specs.Exists use projects
-from Rattle.model.specs.Splat use Splat as Projected, project
+from Rattle.model.specs.Splat use Splat as Projected, project, seen
 
 -- An f32 widened to an f64 stands for itself.
 abbrev pub wide : {n : ℕ} {a c : Float} → IsRounded binary64 a c → Within n a → Estimate c (real a)
@@ -40,10 +53,49 @@ pub fifth_value : real (of_bits binary64 4596373779694328218) ≡ rat (360287970
 unfolding val
 fifth_value = refl
 
+-- An f64 rounded to f64 is itself, so the checker need not add a rounding for it.
+pub same64 : (a : Float) → T (fits binary64 a) → IsFinite a → rounded binary64 a ≡ a
+same64 (fin s m e) held _ = round_snaps binary64 s m e _ _ held (down_pos e) omega
+same64 (inf _) _ never = absurd never
+same64 (nan _ _ _) _ never = absurd never
+
+abbrev pub exact : {a : Float} {x : ℝ} → T (fits binary64 a) → Estimate a x → Estimate (rounded binary64 a) x
+exact {a} {x} fit h =
+    rule {size = h.size} {error = h.error} λ (met : h.Needs).
+      let n = h.near met in subst (λ b. Near h.size h.error b x) (sym (same64 a fit n.0)) n
+
+-- An f32 widened to an f64 stands for itself, exactly.
+abbrev pub wide_exact : {n : ℕ} {a c : Float} → IsRounded binary64 a c → T (fits binary32 a) → Within n a
+    → Estimate c (real a)
+wide_exact {n} {a} {c} is fit h =
+    step c is (rule {size = whole n} {error = 𝟘} λ (_ : Unit).
+      subst (λ b. Near (whole n) 𝟘 b (real a)) (sym (widened a fit))
+        (Near-canonical a (Near-self (whole n) a h.0 (≤±_of_abs-≤ _ _ h.1))))
+
+-- Sums and products of f64s, without the casts' roundings.
+abbrev pub sum64 : {a b c : Float} {x y : ℝ} → IsSum binary64 a b c → T (fits binary64 a)
+    → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x + y)
+sum64 {c = c} is fa fb h k = step c is (add_estimate binary64 (exact fa h) (exact fb k))
+
+abbrev pub product64 : {a b c : Float} {x y : ℝ} → IsProduct binary64 a b c → T (fits binary64 a)
+    → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x * y)
+product64 {c = c} is fa fb h k = step c is (mul_estimate binary64 (exact fa h) (exact fb k))
+
+-- The literal 0.5.
+pub half_value : real (of_bits binary64 4602678819172646912) ≡ rat (1 // 2)
+unfolding val
+half_value = refl
+
+-- A ratio u = x / z, with |x| ≤ s and z large enough, is at most `size`.
+pub bound_ratio : {x z s : ℝ} (u size : ℝ) → u * z ≡ x → x ≤± s → 𝟘 ≺ z → s ≤ size * z → u ≤± size
+unfolding follows
+bound_ratio {z = z} u size hu hx pos enough =
+    ≤±_cancel z u size pos (linear (of_≡ hu & hx & enough) (reify atom))
+
 -- A row as `row` finds it, as an estimate.
 abbrev pub row_near : {r p : Vector} {a : Float} → IsRow r p a → Estimate a (vector r · vector p)
 unfolding follows
-row_near (finite, size, close) = given {size = whole 24578} {error = whole 1 / 4294967296}
+row_near (finite, size, close) = given {size = whole 24578} {error = 𝟙 / 68719476736}
     (finite, (linear (≤±_of_abs-≤ _ _ size & ≤±_of_abs-≤ _ _ close) (reify atom), ≤±_of_abs-≤ _ _ close))
 
 mod _ where
@@ -52,16 +104,20 @@ mod _ where
   pub project-row-returns {𝓁} : needs.project-row-returns-goal {𝓁}
   project-row-returns known =
       let (hr, hp) = known.requires in
+      let r = known.ranges in
       let it =
-        plus {f = binary64} known.add-2.ensures.value
-          (plus {f = binary64} known.add.ensures.value
-            (times {f = binary64} known.mul.ensures.value
-              (wide known.cast.ensures.value hr.0) (wide known.cast-2.ensures.value hp.0))
-            (times {f = binary64} known.mul-2.ensures.value
-              (wide known.cast-3.ensures.value hr.1) (wide known.cast-4.ensures.value hp.1)))
-          (times {f = binary64} known.mul-3.ensures.value
-            (wide known.cast-5.ensures.value hr.2) (wide known.cast-6.ensures.value hp.2)) in
-      let h : Near (whole 24576) (whole 1 / 4294967296) _ _ = check it (linear tt (reify atom)) in
+        sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+          (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+            (product64 known.mul.ensures.value known.cast.range.0 known.cast-2.range.0
+              (wide_exact known.cast.ensures.value r.r-x.0 hr.0)
+              (wide_exact known.cast-2.ensures.value r.p-x.0 hp.0))
+            (product64 known.mul-2.ensures.value known.cast-3.range.0 known.cast-4.range.0
+              (wide_exact known.cast-3.ensures.value r.r-y.0 hr.1)
+              (wide_exact known.cast-4.ensures.value r.p-y.0 hp.1)))
+          (product64 known.mul-3.ensures.value known.cast-5.range.0 known.cast-6.range.0
+            (wide_exact known.cast-5.ensures.value r.r-z.0 hr.2)
+            (wide_exact known.cast-6.ensures.value r.p-z.0 hp.2)) in
+      let h : Near (whole 24576) (𝟙 / 68719476736) _ _ = check it (linear tt (reify atom)) in
       (h.0, abs-≤ _ _ (linear h.1 (reify atom)), abs-≤ _ _ h.1.1)
 
   pub project-seen-returns {𝓁} : needs.project-seen-returns-goal {𝓁}
@@ -72,6 +128,31 @@ mod _ where
           (wide known.cast-3.ensures.value shift.2) in
       let h : Near (whole 28675) (whole 1 / 1073741824) _ _ = check it (linear tt (reify atom)) in
       (h.0, abs-≤ _ _ h.1.1)
+
+  -- Each coordinate of m = R p + t within 2⁻³⁵.
+  pub project-seen-returns-clause-coords {𝓁} : needs.project-seen-returns-clause-coords-goal {𝓁}
+  project-seen-returns-clause-coords known =
+      let shift = known.requires.0.19 in
+      let hx : Near (whole 28674) (whole 1 / 34359738368) _ _ =
+        check
+          (sum64 known.add.ensures.value known.row.range.0 known.cast.range.0
+            (row_near known.row.ensures.value)
+            (wide_exact known.cast.ensures.value known.ranges.camera-shift-x.0 shift.0))
+          (linear tt (reify atom)) in
+      let hy : Near (whole 28674) (whole 1 / 34359738368) _ _ =
+        check
+          (sum64 known.add-2.ensures.value known.row-2.range.0 known.cast-2.range.0
+            (row_near known.row-2.ensures.value)
+            (wide_exact known.cast-2.ensures.value known.ranges.camera-shift-y.0 shift.1))
+          (linear tt (reify atom)) in
+      let hz : Near (whole 28674) (whole 1 / 34359738368) _ _ =
+        check
+          (sum64 known.add-3.ensures.value known.row-3.range.0 known.cast-3.range.0
+            (row_near known.row-3.ensures.value)
+            (wide_exact known.cast-3.ensures.value known.ranges.camera-shift-z.0 shift.2))
+          (linear tt (reify atom)) in
+      ((hx.0, abs-≤ _ _ hx.1.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.0, abs-≤ _ _ hy.1.1),
+       (hz.0, abs-≤ _ _ hz.1.0, abs-≤ _ _ hz.1.1))
 
   pub project-project-returns-then-z-le-clause-culled {𝓁} :
       needs.project-project-returns-then-z-le-clause-culled-goal {𝓁}
@@ -118,3 +199,71 @@ mod _ where
       let solid = ap (λ (t : Projected). t.opacity) made in
       (subst (λ x. IsFinite x) same h.0,
        abs-≤ _ _ (linear (h.1.1 & of_≡ solid & of_≡ (ap real same)) (reify atom)))
+
+
+  -- The centre: m.x / m.z within 2.5·10⁻⁵ (m.z > 0.2, |m.x| ≤ 28674, both within 2⁻³⁵), then fx
+  -- times it, cx and the half.
+  pub project-project-returns-clause-centre {𝓁} : needs.project-project-returns-clause-centre-goal {𝓁}
+  unfolding project
+  project-project-returns-clause-centre known splat is s proj =
+      let tame = known.requires.0 in
+      let ahead = known.seen-m.ensures.coords in
+      let above = le_false _ (of_bits binary64 4596373779694328218) ahead.2.0 tt known.if-z-le.is in
+      let (u, hu, (v, hv, (_, _, (_, _, (_, _, (_, _, (_, _, (_, made)))))))) = proj in
+      let nx : Near (whole 28674) (𝟙 / 34359738368) _ _ =
+        (ahead.0.0, (≤±_of_abs-≤ _ _ ahead.0.1, ≤±_of_abs-≤ _ _ ahead.0.2)) in
+      let ny : Near (whole 28674) (𝟙 / 34359738368) _ _ =
+        (ahead.1.0, (≤±_of_abs-≤ _ _ ahead.1.1, ≤±_of_abs-≤ _ _ ahead.1.2)) in
+      let nz : Near (whole 28674) (𝟙 / 34359738368) _ _ =
+        (ahead.2.0, (≤±_of_abs-≤ _ _ ahead.2.1, ≤±_of_abs-≤ _ _ ahead.2.2)) in
+      let hx : Near (whole 28674) (𝟙 / 34359738368) _ _ =
+        check (exact known.seen-m.range-x.0 (given nx)) (linear tt (reify atom)) in
+      let hy : Near (whole 28674) (𝟙 / 34359738368) _ _ =
+        check (exact known.seen-m.range-y.0 (given ny)) (linear tt (reify atom)) in
+      let hz : Near (whole 28674) (𝟙 / 34359738368) _ _ =
+        check (exact known.seen-m.range-z.0 (given nz)) (linear tt (reify atom)) in
+      let deep : whole 19999 / 100000 ≤ (seen known.args.camera.now (vector known.args.g.pos)).z =
+        linear (nz.1 & above & of_≡ fifth_value) (reify atom) in
+      let half = of_bits binary64 4602678819172646912 in
+      let halved : Near (whole 1) 𝟘 half (real half) =
+        Near-self (whole 1) half tt (linear (of_≡ half_value) (reify atom)) in
+      let qu =
+        Near-step known.div.result known.div.ensures.value
+          (Near-div binary64 hx hz (whole 143400) (𝟙 / 40000) u
+            ((λ small. bound_ratio u (whole 143400) hu small (linear deep (reify atom))
+                (linear deep (reify atom)),
+              linear tt (reify atom)),
+             (linear deep (reify atom), linear (of_≡ hu & deep) (reify atom)),
+             linear tt (reify atom))) in
+      let it =
+        minus {f = binary64} known.sub-x.ensures.value
+          (plus {f = binary64} known.add-8.ensures.value
+            (times {f = binary64} known.mul-17.ensures.value (wide known.cast.ensures.value tame.4)
+              (given qu))
+            (wide known.cast-3.ensures.value tame.8))
+          (given halved) in
+      let h : Near (whole 9400000000) (whole 2) _ _ = check it (linear tt (reify atom)) in
+      let same : known.sub-x.result ≡ splat.x = cc in
+      let place = ap (λ (t : Projected). t.x) made in
+      let qv =
+        Near-step known.div-2.result known.div-2.ensures.value
+          (Near-div binary64 hy hz (whole 143400) (𝟙 / 40000) v
+            ((λ small. bound_ratio v (whole 143400) hv small (linear deep (reify atom))
+                (linear deep (reify atom)),
+              linear tt (reify atom)),
+             (linear deep (reify atom), linear (of_≡ hv & deep) (reify atom)),
+             linear tt (reify atom))) in
+      let it₂ =
+        minus {f = binary64} known.sub-y.ensures.value
+          (plus {f = binary64} known.add-9.ensures.value
+            (times {f = binary64} known.mul-18.ensures.value (wide known.cast-2.ensures.value tame.6)
+              (given qv))
+            (wide known.cast-4.ensures.value tame.9))
+          (given halved) in
+      let k : Near (whole 9400000000) (whole 2) _ _ = check it₂ (linear tt (reify atom)) in
+      let same₂ : known.sub-y.result ≡ splat.y = cc in
+      let place₂ = ap (λ (t : Projected). t.y) made in
+      ((subst (λ a. IsFinite a) same h.0,
+        abs-≤ _ _ (linear (h.1.1 & of_≡ place & of_≡ (ap real same) & of_≡ half_value) (reify atom))),
+       (subst (λ a. IsFinite a) same₂ k.0,
+        abs-≤ _ _ (linear (k.1.1 & of_≡ place₂ & of_≡ (ap real same₂) & of_≡ half_value) (reify atom))))

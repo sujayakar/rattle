@@ -9,7 +9,7 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian };
-ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Close, Culled, Faint, Hue, IsRow, Kept, QNear, Skips };
+ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Close, Coordinates, Culled, Faint, Hue, IsRow, Kept, QNear, Skips, TileHigh, TileLow };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -97,6 +97,7 @@ where
     logic l
     requires { TameCamera camera.now × Small 4096 p }
     ensures { Ahead camera.now p result.z }
+    ensures coords { Coordinates camera.now p result.x result.y result.z }
 {
     V3 {
         x: row(camera.right, p) + camera.shift.x as f64,
@@ -184,7 +185,13 @@ fn shade(degree: u32, d: V3, sh: &[Rgb; 16]) -> V3 {
 }
 
 /// The tile that a coordinate of so many tiles falls in, clamped to the picture.
-fn tile(at: f64, count: u32) -> u32 {
+fn tile<level l>(at: f64, count: u32) -> u32
+where
+    l >= 1,
+    logic l
+    ensures low { TileLow at result }
+    ensures high { TileHigh at count result }
+{
     if !(at > 0.0) {
         0
     } else if at >= count as f64 {
@@ -226,7 +233,8 @@ where
     }
     ensures skips {
         (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
-        → (px py : _) → Skips splat px py → Faint s px py
+        → (px py : _) → px < camera.now.width → py < camera.now.height → Skips splat px py
+        → Faint s px py
     }
 {
     let m = seen(camera, g.pos);
@@ -260,8 +268,12 @@ where
     let y = fy * v + camera.cy as f64 - 0.5;
     // A radius that holds every pixel where α can reach 1/256. As q ≥ |d|² / (a + c), the trace
     // of the covariance (facts' `far_q`), and α ≤ e^(-q/2) ≤ e^-8 < 1/256 where q ≥ 16
-    // (`faint`), it is enough that radius² ≥ 16 (a + c); the pixel more is for rounding.
-    let radius = 4.0 * (a + c).sqrt() + 1.0;
+    // (`faint`), it is enough that radius² ≥ 16 (a + c). The rest is for rounding: 4.125 instead
+    // of 4 lets a + c be off by 6% relatively (the trace of a needle reaches 10¹⁹, where an
+    // absolute error would be hopeless), and 9 pixels let the centre be off by 2 (`Centre`) and
+    // the trace by an absolute amount (an end-on needle's, from the clamp's u; plain/NOTES.md).
+    // The tiles this adds hold only pixels where α < 1/256, which `pixel` skips anyway.
+    let radius = 4.125 * (a + c).sqrt() + 9.0;
     let (columns, rows) = ((camera.width + TILE - 1) / TILE, (camera.height + TILE - 1) / TILE);
     let tiles = TILE as f64;
 

@@ -150,4 +150,4 @@ where
 
 Its pictures of `synth_small` agree with the reference in `f64` drawn without its tile box and its early stop (`refsplat --double --ideal`) in all but 1 to 3 pixels of each of the five cameras, each by one level.
 
-The crate is built with `proved = False` for now. The contracts are stated in full; with the default tactic and the proofs in `plain/proofs`, five goals are left in two functions: `blend::pixel`'s, and four clauses of what `project` promises of a splat it keeps (its centre, colour, form and box). The centre clause is false as `plain` now states it, and has to be restated ([`plain/NOTES.md`](plain/NOTES.md)).
+The crate is built with `proved = False` for now. The contracts are stated in full; with the default tactic and the proofs in `plain/proofs`, four goals are left in two functions: `blend::pixel`'s, and three clauses of what `project` promises of a splat it keeps (its colour, form and box). Each needs relative bounds on float error, whose first lemmas are in `facts` ([`plain/NOTES.md`](plain/NOTES.md)).

@@ -1,0 +1,66 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Relative error, for a renderer's proof where magnitudes range too widely for the ray tracer's
+-- absolute checker (a footprint's a reaches 10²², its smallest is 0.3): what one rounding does,
+-- and how relative errors pass through a product and a sum of like signs.
+
+from Rattle.lemmas.specs.Floats use IsFinite, Rounds, huge, real, rounding_error, tiny
+from Rattle.lemmas.specs.Prelude use
+    Float, Format, abs, atom, follows, linear, of_≡, prec, whole, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌+◌,
+    ◌-◌, ◌/◌, ◌≤±◌, ◌≤◌, ◌✕◌, ≤±-abs, ≤±-mul
+from Rattle.lemmas.specs.Reals use bit, gap_of_squares
+from Rattle.lemmas.specs.Prelude use
+    multiple, sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, whole, ≤±_cancel, 𝟙, ◌≡◌, ◌≺◌
+
+-- One rounding is off by at most 2⁻ᵖ of the exact value, and a tiny amount for underflow.
+pub relative : {f : Format} {a : Float} {x : ℝ} → Rounds f a x → abs x ≤ whole 2 * huge
+    → IsFinite a × (real a - x ≤± bit (prec f) * (abs x + tiny / 8))
+relative {x = x} step small = rounding_error step (abs x) (≤±-abs x, small)
+
+-- Under a product, relative errors add (and their product): a b - x y = (a - x)(b - y) +
+-- x (b - y) + y (a - x).
+pub relative_product : (a x b y e g : ℝ) → a - x ≤± e * abs x → b - y ≤± g * abs y
+    → a * b - x * y ≤± (e + g + e * g) * (abs x * abs y)
+unfolding follows
+relative_product a x b y e g ha hb =
+    let both = ≤±-mul _ _ _ _ ha hb in
+    let left = ≤±-mul _ _ _ _ (≤±-abs x) hb in
+    let right = ≤±-mul _ _ _ _ (≤±-abs y) ha in
+    linear (both & left & right) (reify atom)
+
+-- Under a sum of two numbers of like sign, the larger relative error bounds the sum's.
+pub relative_sum : (a x b y e : ℝ) → 𝟘 ≤ x → 𝟘 ≤ y → a - x ≤± e * x → b - y ≤± e * y
+    → (a + b) - (x + y) ≤± e * (x + y)
+unfolding follows
+relative_sum a x b y e sx sy ha hb = linear (ha & hb) (reify atom)
+
+-- Under a root, a relative error does not grow: √a - √x = (a - x) / (√a + √x).
+pub relative_sqrt : (a x e : ℝ) → 𝟘 ≤ a → 𝟘 ≤ x → 𝟘 ≤ e → a - x ≤± e * x
+    → sqrt a - sqrt x ≤± e * sqrt x
+unfolding follows
+relative_sqrt a x e sa sx se h =
+    let ra = sqrt_nonneg a in
+    let rx = sqrt_nonneg x in
+    gap_of_squares (ra, rx, linear (se ✕ rx) (reify atom))
+      (linear
+        (h & of_≡ (sqrt-mul-sqrt_of_nonneg a sa) & of_≡ (sqrt-mul-sqrt_of_nonneg x sx)
+          & multiple e (of_≡ (sqrt-mul-sqrt_of_nonneg x sx)) & (se ✕ rx) ✕ ra)
+        (reify atom))
+
+-- Under an inverse, a relative error at most doubles, while it is at most a half: with r = 1/y
+-- and q = 1/b, (q - r) b = r (y - b).
+pub relative_inverse : (b y r q g : ℝ) → 𝟘 ≺ y → 𝟘 ≤ r → r * y ≡ 𝟙 → q * b ≡ 𝟙 → 𝟘 ≤ g
+    → g ≤ 𝟙 / 2 → b - y ≤± g * y → q - r ≤± (whole 2 * g) * r
+unfolding follows
+relative_inverse b y r q g pos sr ry qb sg half h =
+    let sy : 𝟘 ≤ y = linear pos (reify atom) in
+    let room : 𝟘 ≤ 𝟙 / 2 - g = linear half (reify atom) in
+    let wide : 𝟘 ≤ b - y / 2 = linear (h & room ✕ sy) (reify atom) in
+    let bpos : 𝟘 ≺ b = linear (wide & pos) (reify atom) in
+    let above : 𝟘 ≤ g * y - (b - y) = linear h (reify atom) in
+    let below : 𝟘 ≤ (b - y) + g * y = linear h (reify atom) in
+    ≤±_cancel b (q - r) (whole 2 * g * r) bpos
+      (linear
+        (of_≡ qb & of_≡ ry & multiple g (of_≡ ry) & sr ✕ above & sr ✕ below & (sg ✕ sr) ✕ wide)
+        (reify atom))

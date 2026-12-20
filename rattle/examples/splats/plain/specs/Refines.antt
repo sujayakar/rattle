@@ -59,14 +59,23 @@ Nearly target value = near (𝟙 / 1024 - tiny) (real target) (real value)
 abbrev pub IsUnit : (a b c d : Float) → Type 0
 IsUnit a b c d = IsOne (real a * real a + real b * real b + real c * real c + real d * real d)
 
--- A row of the camera times a point, as `project` finds it: within 2⁻³²,
+-- A row of the camera times a point, as `project` finds it: within 2⁻³⁶,
 abbrev pub IsRow : Vector → Vector → Float → Type 0
 IsRow r p a =
-    IsFinite a × (abs (real a) ≤ whole 24577) × near (𝟙 / 4294967296) (vector r · vector p) (real a)
+    IsFinite a × (abs (real a) ≤ whole 24577) × near (𝟙 / 68719476736) (vector r · vector p) (real a)
 
 -- and how far ahead of the camera a point is: within 2⁻³⁰.
 abbrev pub Ahead : Camera → Vector → Float → Type 0
 Ahead camera p z = IsFinite z × near (𝟙 / 1073741824) (seen camera (vector p)).z (real z)
+
+-- and where it is in the camera's frame, each coordinate within 2⁻³⁵.
+abbrev pub Coordinate : ℝ → Float → Type 0
+Coordinate x a = IsFinite a × (abs x ≤ whole 28674) × near (𝟙 / 34359738368) x (real a)
+
+abbrev pub Coordinates : Camera → Vector → (x y z : Float) → Type 0
+Coordinates camera p x y z =
+    Coordinate (seen camera (vector p)).x x × Coordinate (seen camera (vector p)).y y
+    × Coordinate (seen camera (vector p)).z z
 
 abbrev pub Close : Float → ℝ → Type 0
 Close a x = IsFinite a × near δ x (real a)
@@ -82,9 +91,12 @@ Approx a x = IsFinite a × near (𝟙 / 1024) x (real a)
 abbrev pub Hue : Float → ℝ → Type 0
 Hue a x = IsFinite a × near (𝟙 / 65536) x (real a)
 
--- The centre is found to within a relative δ: far off the picture, f64 cannot do better.
+-- The centre is found to within 2 pixels. That is what the rounding checker shows with absolute
+-- errors: m is within 2⁻³⁵, so m.x / m.z (up to 143400) within 2.5·10⁻⁵, and fx ≤ 65536. The true
+-- error is about 2⁻³⁵ |x| + 2⁻³⁶ fx / m.z (plain/NOTES.md, §3); a relative δ is false. Nothing
+-- downstream reads the centre through this clause: `pixel` needs it only through `form` and `skips`.
 abbrev pub Centre : Float → ℝ → Type 0
-Centre a x = IsFinite a × near (δ * (𝟙 + abs x)) x (real a)
+Centre a x = IsFinite a × near (whole 2) x (real a)
 
 -- The distance as found moves α by at most about α Δq / 2 ≤ 1.22 · 2⁻²¹ < ε.
 abbrev pub qslack : ℝ
@@ -98,6 +110,14 @@ form splat px py =
     let along = dx * real splat.ax + dy * real splat.ay in
     let across = dy * real splat.ax - dx * real splat.ay in
     along * along * real splat.along + across * across * real splat.across
+
+-- What `tile` gives for a finite `at`: a whole number no more than `at`, unless it is 0,
+abbrev pub TileLow : Float → ℕ → Type 0
+TileLow at n = IsFinite at → 1 Nat.≤ n → whole n ≤ real at
+
+-- and more than `at - 1`, unless it is clamped to `count`.
+abbrev pub TileHigh : Float → ℕ → ℕ → Type 0
+TileHigh at count n = IsFinite at → n Nat.< count → real at ≤ whole n + 𝟙
 
 -- The tiles of 16 by 16 pixels that the splat skips: those where its α can't reach 1/255.
 abbrev pub Skips : project-Splat → (px py : ℕ) → Type 0
@@ -117,7 +137,7 @@ Faint s px py = alpha ceiling s (distance s (whole px) (whole py)) < 𝟙 / 255 
 -- every tame input (plain/NOTES.md, §3): absolute for the depth and opacity, relative for the
 -- centre, which may be 10⁹ pixels off the picture, and loose for colours, whose gradient in the
 -- direction reaches 10⁵.
-pub record Shadows (splat : project-Splat) (s : Splat) : Type 1 where
+pub record Shadows (camera : Camera) (splat : project-Splat) (s : Splat) : Type 1 where
   pub depth : Close splat.depth s.depth
   pub x : Centre splat.x s.x
   pub y : Centre splat.y s.y
@@ -128,14 +148,16 @@ pub record Shadows (splat : project-Splat) (s : Splat) : Type 1 where
   -- The error in the distance grows with it, and never with how thin the splat is.
   pub form : (px py : ℝ) → QNear splat s px py
   -- Outside its tiles, its α is below 1/255 (q ≥ 2 ln 255 there), which the strict rules let a
-  -- pixel skip.
-  pub skips : (px py : ℕ) → Skips splat px py → Faint s px py
+  -- pixel skip. Only for pixels of the picture: the tiles are clamped to it, so a splat whose box
+  -- reaches past the last column has x1 = columns, and a pixel beyond the picture may be bright.
+  pub skips : (px py : ℕ) → px Nat.< camera.width → py Nat.< camera.height → Skips splat px py
+      → Faint s px py
 
 -- The Gaussian that a splat is made of, and what the spec makes of it.
 abbrev pub Shadow : Scene → Camera → project-Splat → Type 1
 Shadow scene camera splat =
     (g : Gaussian) × (get_elem? scene.gaussians splat.index ≡ some g)
-    × (s : Splat) × project camera scene.sh_degree g s × Shadows splat s
+    × (s : Splat) × project camera scene.sh_degree g s × Shadows camera splat s
 
 abbrev pub AllShadow : Scene → Camera → List project-Splat → Type 1
 AllShadow scene camera splats = (splat : project-Splat) → Mem splat splats → Shadow scene camera splat

@@ -12,3 +12,6 @@ pub mod Exists
 
 -- Every strict picture is a standard one, at a tolerance wide enough.
 pub mod Inclusion
+
+-- Relative error of one rounding, and through products and sums.
+pub mod Relative

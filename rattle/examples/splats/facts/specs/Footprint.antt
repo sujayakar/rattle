@@ -4,14 +4,14 @@
 -- The real algebra of a splat's footprint, for any renderer's proof of `project` and of the box
 -- of pixels that it draws a splat in. None of it is about floats.
 
-from Rattle.lemmas.specs.Prelude use atom, follows, linear, of_≡, square, to_≡, ◌&◌, ◌✕◌
+from Rattle.lemmas.specs.Prelude use atom, follows, linear, of_≡, square, to_≡, ◌&◌, ◌≤±◌, ◌✕◌
 from Rattle.model.specs.Space use
     Vec, exp, min, neg, vec, whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
 from Rattle.model.specs.Splat use Splat, alpha, distance
-from reals.Analysis.Exp use exp-neg-≤, exp_mono, exp_nonneg
+from reals.Analysis.Exp use exp-add, exp-neg, exp-neg-≤, exp_lower, exp_mono, exp_nonneg
 from reals.Field.FieldLaws use <_irrefl, <_of_<_of_≤, le-min, mul-lt-mul, ≤_iff, ≤_refl, ≤_trans
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌
+from std.Path use ap, ◌∙◌, ◌≡◌
 
 -- The cross product.
 abbrev pub cross : Vec → Vec → Vec
@@ -123,3 +123,148 @@ outside_box ceiling s px py r trace det box radius side low high =
         ]
     ] in
     far_faint ceiling s px py trace (linear (box & (det ✕ away)) (reify atom)) low high
+
+-- ---- A sharper bound on e⁻ˣ, for a box of radius √12 times the root of the trace.
+
+-- e⁶ ≥ 300: e^0.1 ≥ 1.1 (`exp_lower`), and 6 = 3.2 + 1.6 + 0.8 + 0.4, each twice the one before.
+pub exp_six : whole 300 ≤ exp (whole {R = ℝ} 6)
+unfolding follows
+exp_six =
+    let x1 : ℝ = 𝟙 / 10 in
+    let x2 = x1 + x1 in
+    let x4 = x2 + x2 in
+    let x8 = x4 + x4 in
+    let x16 = x8 + x8 in
+    let x32 = x16 + x16 in
+    let e1 : whole 11 / 10 ≤ exp x1 = linear (exp_lower x1) (reify atom) in
+    let twice : (x : ℝ) (b : ℝ) → 𝟘 ≤ b → b ≤ exp x → b * b ≤ exp (x + x) = λ x b sign h.
+      let up : 𝟘 ≤ exp x - b = linear h (reify atom) in
+      linear (of_≡ (exp-add x x) & (up ✕ up) & (sign ✕ up)) (reify atom) in
+    let e2 : whole 121 / 100 ≤ exp x2 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x1 _ (linear tt (reify atom)) e1) in
+    let e4 : whole 1464 / 1000 ≤ exp x4 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x2 _ (linear tt (reify atom)) e2) in
+    let e8 : whole 2143 / 1000 ≤ exp x8 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x4 _ (linear tt (reify atom)) e4) in
+    let e16 : whole 4592 / 1000 ≤ exp x16 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x8 _ (linear tt (reify atom)) e8) in
+    let e32 : whole 2108 / 100 ≤ exp x32 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x16 _ (linear tt (reify atom)) e16) in
+    let both : (x y a b : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → a ≤ exp x → b ≤ exp y → a * b ≤ exp (x + y) =
+      λ x y a b sa sb ha hb.
+        let ua : 𝟘 ≤ exp x - a = linear ha (reify atom) in
+        let ub : 𝟘 ≤ exp y - b = linear hb (reify atom) in
+        linear (of_≡ (exp-add x y) & (ua ✕ ub) & (sa ✕ ub) & (sb ✕ ua)) (reify atom) in
+    let p1 : whole 313 / 100 ≤ exp (x8 + x4) =
+      ≤_trans _ _ _ (linear tt (reify atom))
+        (both x8 x4 _ _ (linear tt (reify atom)) (linear tt (reify atom)) e8 e4) in
+    let p2 : whole 143 / 10 ≤ exp (x16 + (x8 + x4)) =
+      ≤_trans _ _ _ (linear tt (reify atom))
+        (both x16 (x8 + x4) _ _ (linear tt (reify atom)) (linear tt (reify atom)) e16 p1) in
+    let p3 : whole 300 ≤ exp (x32 + (x16 + (x8 + x4))) =
+      ≤_trans _ _ _ (linear tt (reify atom))
+        (both x32 (x16 + (x8 + x4)) _ _ (linear tt (reify atom)) (linear tt (reify atom)) e32 p2) in
+    let six : x32 + (x16 + (x8 + x4)) ≡ whole {R = ℝ} 6 = to_≡ (linear tt (reify atom)) in
+    linear (p3 & of_≡ (ap exp six)) (reify atom)
+
+-- Where q ≥ 12, α ≤ e⁻⁶ ≤ 1/300 < 1/255 for an opacity of at most 1.
+pub faint_twelve : (ceiling : ℝ) (s : Splat) (q : ℝ)
+    → whole 12 ≤ q → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s q ≤ 𝟙 / 300
+unfolding follows
+faint_twelve ceiling s q far low high =
+    let e = exp (neg (q / 2)) in
+    let down : e ≤ exp (neg (whole {R = ℝ} 6)) = exp_mono _ _ (linear far (reify atom)) in
+    let inverse = exp-neg (whole {R = ℝ} 6) in
+    let big : 𝟘 ≤ exp (whole {R = ℝ} 6) - whole 300 = linear exp_six (reify atom) in
+    let tail : exp (neg (whole {R = ℝ} 6)) * whole 300 ≤ 𝟙 =
+      linear (of_≡ inverse & (exp_nonneg (neg (whole {R = ℝ} 6)) ✕ big)) (reify atom) in
+    let small : e ≤ 𝟙 / 300 = linear (down & tail) (reify atom) in
+    let weight : s.opacity * e ≤ 𝟙 / 300 =
+      linear (small & (high ✕ exp_nonneg (neg (q / 2)))) (reify atom) in
+    ≤_trans _ _ _ (((le-min ceiling _ _).0 (≤_refl _)).1) weight
+
+-- The geometric half of `outside_box`, for any bound on q.
+pub box_q : (s : Splat) (px py r bound : ℝ)
+    → 𝟘 < s.a + s.c → 𝟘 ≤ s.a * s.c - s.b * s.b
+    → bound * (s.a + s.c) ≤ (s.a * s.c - s.b * s.b) * (r * r)
+    → 𝟘 ≤ r
+    → (r ≤ px - s.x) ⊎ (r ≤ s.x - px) ⊎ (r ≤ py - s.y) ⊎ (r ≤ s.y - py)
+    → bound ≤ distance s px py
+unfolding follows
+box_q s px py r bound trace det box radius side =
+    let dx = px - s.x in
+    let dy = py - s.y in
+    let away : r * r ≤ dx * dx + dy * dy = elim side [
+      | inl h ↦
+          let p : 𝟘 ≤ dx + r = linear (h & radius) (reify atom) in
+          linear ((h ✕ p) & square dy) (reify atom)
+      | inr more ↦ elim more [
+          | inl h ↦
+              let p : 𝟘 ≤ r - dx = linear (h & radius) (reify atom) in
+              linear ((h ✕ p) & square dy) (reify atom)
+          | inr last ↦ elim last [
+              | inl h ↦
+                  let p : 𝟘 ≤ dy + r = linear (h & radius) (reify atom) in
+                  linear ((h ✕ p) & square dx) (reify atom)
+              | inr h ↦
+                  let p : 𝟘 ≤ r - dy = linear (h & radius) (reify atom) in
+                  linear ((h ✕ p) & square dx) (reify atom)
+            ]
+        ]
+    ] in
+    far_q s px py bound trace (linear (box & (det ✕ away)) (reify atom))
+
+
+-- A box of half-width r with r² ≥ 12 times the trace (less the centre's error) is enough for
+-- α ≤ 1/300 < 1/255 outside it: room for a renderer's rounding that `outside_box` (16) lacks.
+pub outside_box_twelve : (ceiling : ℝ) (s : Splat) (px py r : ℝ)
+    → 𝟘 < s.a + s.c → 𝟘 ≤ s.a * s.c - s.b * s.b
+    → whole 12 * (s.a + s.c) ≤ (s.a * s.c - s.b * s.b) * (r * r)
+    → 𝟘 ≤ r
+    → (r ≤ px - s.x) ⊎ (r ≤ s.x - px) ⊎ (r ≤ py - s.y) ⊎ (r ≤ s.y - py)
+    → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s (distance s px py) ≤ 𝟙 / 300
+outside_box_twelve ceiling s px py r trace det box radius side low high =
+    faint_twelve ceiling s (distance s px py)
+      (box_q s px py r (whole 12) trace det box radius side) low high
+
+-- ---- A footprint found with an absolute error in each entry, as a renderer finds a₁ and a₂.
+
+-- For a vector w within E of v in each coordinate, and any 0 ≤ t ≤ 1, |w|² is at least about
+-- (1 - t)|v|², less 3E²/t: so a squared length (and the trace, a sum of two) is off by a small
+-- relative amount where it is large and by about E² where it is small.
+pub length_floor : (v w : Vec) (E t : ℝ) → 𝟘 ≤ t → t ≤ 𝟙
+    → (w.x - v.x ≤± E) → (w.y - v.y ≤± E) → (w.z - v.z ≤± E)
+    → t * (𝟙 - t) * (v · v) - (𝟙 - t) * whole 3 * (E * E) ≤ t * (w · w)
+unfolding follows
+length_floor v w E t low high hx hy hz =
+    let rest : 𝟘 ≤ 𝟙 - t = linear high (reify atom) in
+    let ux : 𝟘 ≤ E - (w.x - v.x) = linear hx (reify atom) in
+    let dx : 𝟘 ≤ E + (w.x - v.x) = linear hx (reify atom) in
+    let uy : 𝟘 ≤ E - (w.y - v.y) = linear hy (reify atom) in
+    let dy : 𝟘 ≤ E + (w.y - v.y) = linear hy (reify atom) in
+    let uz : 𝟘 ≤ E - (w.z - v.z) = linear hz (reify atom) in
+    let dz : 𝟘 ≤ E + (w.z - v.z) = linear hz (reify atom) in
+    linear
+      (square (t * v.x + (w.x - v.x)) & square (t * v.y + (w.y - v.y)) & square (t * v.z + (w.z - v.z))
+        & rest ✕ (ux ✕ dx) & rest ✕ (uy ✕ dy) & rest ✕ (uz ✕ dz))
+      (reify atom)
+
+-- and at most about (1 + t)|v|², plus 3E²/t.
+pub length_ceiling : (v w : Vec) (E t : ℝ) → 𝟘 ≤ t
+    → (w.x - v.x ≤± E) → (w.y - v.y ≤± E) → (w.z - v.z ≤± E)
+    → t * (w · w) ≤ t * (𝟙 + t) * (v · v) + (𝟙 + t) * whole 3 * (E * E)
+unfolding follows
+length_ceiling v w E t low hx hy hz =
+    let more : 𝟘 ≤ 𝟙 + t = linear low (reify atom) in
+    let ux : 𝟘 ≤ E - (w.x - v.x) = linear hx (reify atom) in
+    let dx : 𝟘 ≤ E + (w.x - v.x) = linear hx (reify atom) in
+    let uy : 𝟘 ≤ E - (w.y - v.y) = linear hy (reify atom) in
+    let dy : 𝟘 ≤ E + (w.y - v.y) = linear hy (reify atom) in
+    let uz : 𝟘 ≤ E - (w.z - v.z) = linear hz (reify atom) in
+    let dz : 𝟘 ≤ E + (w.z - v.z) = linear hz (reify atom) in
+    linear
+      (square (t * v.x - (w.x - v.x)) & square (t * v.y - (w.y - v.y)) & square (t * v.z - (w.z - v.z))
+        & more ✕ (ux ✕ dx) & more ✕ (uy ✕ dy) & more ✕ (uz ✕ dz))
+      (reify atom)

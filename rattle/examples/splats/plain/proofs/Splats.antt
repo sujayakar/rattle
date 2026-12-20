@@ -85,7 +85,7 @@ pub fact_of : {scene : Scene} {camera : Camera} (splat : project-Splat) (g : Gau
     → Kept camera g
     → (s : Rattle.model.specs.Splat.Splat)
     → project camera scene.sh_degree g s
-    → Shadows splat s
+    → Shadows camera splat s
     → T (fits binary64 splat.depth)
     → Fact scene camera splat
 fact_of {scene} {camera} splat g is kept s proj shadows held =
