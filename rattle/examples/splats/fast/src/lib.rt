@@ -22,20 +22,39 @@ use raster::Tile;
 use threads::{Pool, Shared};
 
 ghost { from Rattle.model.specs.May use ◌∈◌ };
-ghost { from Rattle.model.specs.Picture use picture, standard, ◌÷◌ };
+ghost { from Rattle.model.specs.Picture use picture, standard, strict, ◌÷◌ };
 ghost { from Rattle.model.specs.Tame use Tame };
 
-/// For every tame scene and camera this gives a picture that the spec allows, with a tolerance
-/// of one in a thousand (the budget is in NOTES.md). Not yet proved.
+/// For every tame scene and camera this gives a picture that the spec's strict rules allow, with
+/// a tolerance of one in a thousand (the budget, and the argument for each rule, are in
+/// NOTES.md). Not yet proved.
 pub fn render<level l>(scene: &Scene, camera: &Camera) -> Vec<Color>
+where
+    l >= 1,
+    logic l
+    requires { Tame scene.now camera.now }
+    ensures { result ∈ picture (strict (1 ÷ 1000)) scene.now camera.now }
+{
+    draw(scene, camera, false)
+}
+
+/// The capped mode: as `render`, but each region also stops at q = 9, which only the standard
+/// rules allow. Not yet proved.
+pub fn render_capped<level l>(scene: &Scene, camera: &Camera) -> Vec<Color>
 where
     l >= 1,
     logic l
     requires { Tame scene.now camera.now }
     ensures { result ∈ picture (standard (1 ÷ 1000)) scene.now camera.now }
 {
+    draw(scene, camera, true)
+}
+
+/// The picture, with regions stopped at q = 9 or not.
+fn draw(scene: &Scene, camera: &Camera, capped: bool) -> Vec<Color> {
     // The error budget needs every term of the sum at a pixel to be at least 0 (NOTES.md):
-    // colours are, but a background may not be, and then plain draws the picture.
+    // colours are, but a background may not be, and then plain draws the picture. Plain's
+    // picture is strict at 1/1000000, so it is strict and standard at 1/1000 too.
     let back = camera.background;
     if back.red < 0.0 || back.green < 0.0 || back.blue < 0.0 {
         return plain::render(scene, camera);
@@ -45,6 +64,7 @@ where
         Err(_) => 1,
     };
     let mut frame = Frame::new();
+    frame.capped = capped;
     frame.project(scene, camera, threads);
     if frame.wild() {
         return plain::render(scene, camera);

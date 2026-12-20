@@ -1,9 +1,12 @@
 # fast: notes
 
-`fast::render` has the contract that `plain::render` has, with a tolerance of 1/1000
-(`picture (1 ÷ 1000)`) instead of 1/1000000. It is built with `proved = False`. Nothing in it is
-proved yet. This file holds three things:
+`fast::render` states the contract that `plain::render` states, the spec's strict rules, with a
+tolerance of 1/1000 instead of 1/1000000: `result ∈ picture (strict (1 ÷ 1000))`. The capped mode
+has its own entry point, `fast::render_capped`, which states only `picture (standard (1 ÷ 1000))`,
+since a skip at q ≥ 9 is a standard rule and not a strict one. `fast` is built with
+`proved = False`. Nothing in it is proved yet. This file holds four things:
 
+- why the default mode keeps to each strict rule, and the capped mode to the standard ones;
 - the error budget that the tolerance has to cover;
 - the facts that a proof will need, which the code's comments cite as `FACT name`;
 - the log of experiments, with timings.
@@ -12,25 +15,81 @@ proved yet. This file holds three things:
 
 Each splat's region is where α ≥ 1/255, which is q < 2 ln(255 o). By default `fast` draws
 all of it, as the reference's per-pixel test does. With `Frame::capped` (`SPLAT_CAP=1` in the
-demo), it stops the region at q = 9 as well, which the spec also allows. That mode is now
-at most 5% faster, and no faster on bicycle and synth_big (it was 2–12% before this round), and further from the reference (see the gate
-below).
+demo, `render_capped` in the library), it stops the region at q = 9 as well, which only the
+spec's standard rules allow. That mode is at most 7% faster, and no faster on bicycle and
+knock, and further from the reference (see the gate below).
 
 | stage | what it does | threads |
 |---|---|---|
 | project | Takes the scene in chunks of 2048 Gaussians, which threads claim as they come free. The geometry is f64, 4 Gaussians at a time in f64x4 lanes, and so is the SH basis at the 4 view directions; each lane's colour is then summed in scalar f64 FMA, in two halves. Each visible splat gets a 64-byte `Splat` (which holds ln(o)/8 as its `fade` instead of the opacity) for the rasterizer, a 16-byte `Place` for binning, and a u64 key: the f32 bits of its depth, above its slot. Where a splat's box of tiles is more than one tile wide and more than one high, `project` also works out the exact columns of tiles that its region meets in each row of tiles. | dynamic |
 | sort | A stable LSD radix sort of the keys: passes of up to 12 bits, over only the bits in which the keys differ. It then gathers the `Place`s into depth order. | static, or 1 thread below 100k splats |
 | bin | `project` already counted, per thread, the splats that meet each tile. Bin sums those counts into the start of each tile's list, splits the rows of tiles into one band per thread with about as many pairs each, and each thread goes through all the places in depth order, writing the ids of those that meet its band. | static bands |
-| raster | Each thread claims one tile at a time. A tile is 16 pixels across and 64 down, held as 128 f32x8 vectors (two a row) of light left and colour, 16 KB in L1. A splat is set up for 8 rows at a time from its top row in the tile; for each of the two columns of vectors a u64 has a bit per row, for the rows it reaches and for the rows not yet stopped. | dynamic |
+| raster | Each thread claims one tile at a time. A tile is 16 pixels across and 64 down, held as 128 f32x8 vectors (two a row) of light left and colour, 16 KB in L1. The splats of a tile's list are copied in 128 at a time. A splat is set up for 8 rows at a time from its top row in the tile; for each of the two columns of vectors a u64 has a bit per row, for the rows it reaches and for the rows not yet stopped. Every 32 splats the tile looks for vectors that may stop, among those drawn since it last looked. | dynamic |
 
 Threads come from a persistent pool. Workers spin about 2000 pauses before they sleep on a
 condvar.
 
+## The rules
+
+`picture` takes a set of rules (`model/specs/Picture.antt`). Under `strict` a splat is left out of
+a pixel only by the test on α, two depths are out of order only by a relative 2⁻²² (`tie`), a
+pixel may halt only before a splat, where the light still to come is below 1/10000 + ε (the
+background then gets it), and α is capped at exactly 0.99. `standard` also allows a skip where
+q ≥ 9 − ε, depths out of order by an absolute ε, a cut at the splat that would leave less than
+1/10000 + ε (dropping that splat too), and caps up to 0.999; it has no halt.
+
+The default mode (`render`) keeps each strict rule:
+
+- **q-region (no skip by q).** The region is q < reach with reach = 2 ln(255 o), not capped at 9
+  (`project_all` caps only when `view.capped`; so does the scalar `project`). Everything that
+  leaves a splat out of a pixel is an α test or within one of it: o ≤ 1/255 (α ≤ o), the lane
+  test q < reach in f32 (q within a relative 10⁻⁶ of reach there, so α within 10⁻⁸ of 1/255),
+  the rows from hy and the vector masks (FACT vectors) and the tile lists with a 0.001 px margin
+  (FACT bins), all of which can only drop a lane at q ≈ reach. So no pixel with α ≥ 1/255 + ε is
+  left out (FACT q-region).
+- **order (tie).** Keys are the f32 bits of the f64 depth, sorted stably (FACT order). Two splats
+  drawn out of their exact order have equal f32 keys, or f64 depths within their rounding. Equal
+  keys put both f64 depths in one f32 rounding interval, so d₁ ≤ d₂ (1 + 2⁻²⁴)/(1 − 2⁻²⁴), about
+  d₂ (1 + 2⁻²³). The f64 depth is within 5·10⁻¹² of the exact one (the bound on m in FACT
+  direction), a relative 2.5·10⁻¹¹ at a depth above 0.2. So d₁ ≤ d₂ (1 + 2⁻²³ + 10⁻¹⁰), inside
+  2⁻²². No absolute slack is used. The near plane is mz > 0.2 in f64, within 10⁻¹² of it.
+- **halt.** The tile forgets a vector only when no lane has `left ≥ STOP`, with STOP the f32 of
+  10⁻⁴, which is 9.99999975·10⁻⁵, below 10⁻⁴. The test is on the light carried to the next splat,
+  T, not on T·(1 − α) of a splat to come; and the vector is then drawn no more, so the pixel
+  halts before the next splat that would cover it, and `develop` gives the background that T
+  (FACT stop). The carried f32 `left` is within a relative n·u ≈ 1.4·10⁻⁴ of the product of the
+  (1 − a) of the shares a ∈ near ε α that the budget below chooses, plus at most n·2⁻¹⁴⁹ where it
+  is subnormal; so the spec's T is below 10⁻⁴ (1 + 1.5·10⁻⁴) < 10⁻⁴ + ε, as `halt` asks. A pixel
+  whose vector is still live draws on, which strict allows (it never has to halt). Nothing uses
+  `cut`.
+- **cap.** `CEILING` is the f32 of 0.99, 0.99000001; α = min(P(y)⁸, CEILING) is within 10⁻⁸ of
+  the strict cap's min(o e^{−q/2}, 0.99), inside the α budget.
+
+The capped mode (`render_capped`, or `Frame::capped`) keeps the standard rules instead: its skip
+at q = 9 is `far` (q ≥ 9 − ε), its order is within an absolute 2⁻¹⁰ < ε (depths are below about
+11197 under Tame, where the f32 step is at most 2⁻¹⁰), its cap is 0.99 (in standard's
+[0.99, 0.999]), and its lazy stop, which standard has no halt for, is standard's `cut`: where the
+tile forgets a vector, T < 10⁻⁴, so the next splat that would cover the pixel leaves it
+T(1 − α) < 10⁻⁴ + ε, and the pixel may stop there with the background getting T. It is not
+strict, only because of the skip at q = 9. The capped mode keeps the default mode's order, which
+is also inside strict, but nothing needs that.
+
+Both fall back to `plain::render` (a negative background, or a colour above 16384, below). Its
+contract is `picture (strict (1 ÷ 1_000_000))`, and a strict picture at 10⁻⁶ is a strict picture
+at 10⁻³, since the ε is any up to the tolerance: so `render`'s fallbacks are inside its contract
+as they stand. For `render_capped`'s standard contract the strict 10⁻⁶ alone is not quite
+enough: strict lets depths be out of order by a relative 2⁻²², which is up to 2.7·10⁻³ absolute
+at depth 11197, beyond standard's ε = 10⁻³ (`StrictWithinStandard` needs a tolerance of 1/128
+for tame scenes). `plain` in fact sorts on the f64 depth (`arrange`), so its order is off only
+by f64 rounding, about 10⁻¹² absolute; a proof of `render_capped` needs that stated in
+`arrange`'s contract, or a fallback that is itself standard.
+
 ## Error budget (ε = 1/1000)
 
-The spec lets each splat's α and colour each be off by ε. It lets two depths within ε swap,
-and the near plane move by ε. The developed light, before rounding, may be off by ε. Two
-thresholds may also go either way within ε: α at 1/255, and q at 9. This is what `fast` spends:
+The strict rules let each splat's α and colour each be off by ε, two depths be out of order by a
+relative 2⁻²², and the near plane move by ε. The developed light, before rounding, may be off
+by ε. The α threshold at 1/255 may go either way within ε (and, in the capped mode only, the q
+threshold at 9). This is what `fast` spends:
 
 | slack | spent by | bound |
 |---|---|---|
@@ -39,11 +98,12 @@ thresholds may also go either way within ε: α at 1/255, and q at 9. This is wh
 | | the footprint `w, iw, ic, reach` stored as f32: q is off by a relative 2·10⁻⁷. The opacity is folded into the exponent as fade = ln(o)/8 in f32: the `ln` error (2·10⁻⁷) and the rounding of fade (≤ 2⁻²⁵, as \|fade\| < 0.7) move α by a relative 2·10⁻⁷ + 8·2⁻²⁵ ≈ 4.4·10⁻⁷ | 1·10⁻⁶ |
 | | the off-tile path (f64 per row, then the line rounded to f32 in tile coordinates): Δ ≤ ulp(16 + 3√w)/2 | 2·10⁻⁶ |
 | colour within ε | SH in f64 with FMA, rounded once to f32: relative 6·10⁻⁸ of the colour | ≤ ε while \|c\| ≤ 16384 (see below) |
-| order within ε | the f32 of a depth below 16384 has a step of at most 2⁻¹⁰ < ε. Tame bounds depths below about 11194 | 9.8·10⁻⁴ |
+| | the view direction Rᵀm/\|Rᵀm\| in f64 is within 10⁻¹⁰ of the spec's (FACT direction); the 15 harmonics past the first have gradients that sum to under 20 on the unit sphere, and Tame bounds each coefficient by 4096 | 1·10⁻⁵ |
+| order (strict: relative 2⁻²²) | the f32 of the f64 depth: relative 2⁻²³ + 10⁻¹⁰ (above). In the capped mode, read as standard's absolute ε: a step of at most 2⁻¹⁰ < ε below depth 16384; Tame bounds depths below about 11197 | relative 2⁻²³ (absolute 9.8·10⁻⁴) |
 | near plane | mz > 0.2 in f64 | 1·10⁻¹² |
 | develop within ε | f32 sums, below | 4.3·10⁻⁴ of the light |
 | thresholds | q < reach in f32 per lane; the vector masks and the tile lists in f32/f64 with a 0.001 px margin | threshold events only |
-| early stop | lazy, below | none (the spec's own branch) |
+| early stop | lazy, below: strict's `halt` (standard's `cut` in the capped mode) | none; T is below 10⁻⁴ (1 + 1.5·10⁻⁴) |
 
 **The sums.** A pixel draws at most n ≈ 2345 + 32 splats:
 
@@ -59,20 +119,22 @@ background term `left·bg` are each off by at most about n·u·L. Their total is
 This matters only where L ≤ 1 + ε. Above that the pixel saturates to 255 whatever the error. So
 the bound holds for any colour size, provided the background is at least 0. With a negative
 background the terms would cancel. `render` then falls back to `plain::render`, which the
-contract allows, since plain's 10⁻⁶ is within 10⁻³.
+contract allows, since plain's picture is strict at 10⁻⁶ and so strict at 10⁻³.
 
 **Colours above 16384** would break "colour within ε" when stored as f32. That needs SH
 coefficients of about 4096 in several bands at once, which Tame allows. `project` tracks the
 largest colour it stores; when one is above 16384, `Frame::wild()` is true and `render` falls
 back to `plain::render`. No test scene comes near it.
 
-**Lazy stop.** The reference stops a pixel before the splat that would leave T(1−α) < 10⁻⁴. The
-spec makes that stop optional. `fast` instead goes on drawing, and every 32 splats each tile
-looks for vectors whose lanes all have T < 10⁻⁴. When every vector is done, the tile stops.
+**Lazy stop.** The reference stops a pixel at the splat that would leave T(1−α) < 10⁻⁴, and drops
+that splat. The strict rules instead let a pixel halt before any splat once the light still to
+come, T, is below 10⁻⁴ + ε, and never require it. `fast` goes on drawing, and every 32 splats
+each tile looks for vectors whose lanes all have T < 10⁻⁴ (among the vectors drawn since it last
+looked). Those it draws no more; when every vector is done, the tile stops.
 
-A pixel that is still drawn after its T fell below 10⁻⁴ takes the spec's "don't stop" branch.
-At the splat where the tile finally stops, T < 10⁻⁴, so T(1−α) < 10⁻⁴ too. The spec then lets
-the pixel stop there and give the background T, which is the `left` that `develop` uses.
+A pixel that is still drawn after its T fell below 10⁻⁴ takes the spec's "don't halt" branch.
+Where its vector is forgotten, T < 10⁻⁴, and the spec lets the pixel halt before the next splat
+and give the background T, which is the `left` that `develop` uses.
 
 Compared with the reference's exact stop, a pixel moves by at most α·T·|c − bg| with T < 0.01.
 That is up to about 2.5·C levels, and the gate measured up to 4. Compared with an oracle that
@@ -85,12 +147,26 @@ early stop (`--nostop`).
   - q = (dx − s dy)²/w + dy²/c, and w ≥ 0.3.
   - det = |a1×a2|² + 0.3(|a1|²+|a2|²) + 0.09, by Lagrange's identity.
   - Below reach = 2 ln(255 o), α ≥ 1/255, so the pixels drawn are all the ones the spec must
-    draw, and some it may. In the capped mode reach = min(9, 2 ln(255 o)); at q ≥ 9 the spec
-    allows a skip.
+    draw, and some it may: the strict rules leave a splat out only by its α. In the capped mode
+    reach = min(9, 2 ln(255 o)); at q ≥ 9 − ε only the standard rules allow a skip.
 - **reach.** 255·o ≥ e^4.5 ⇔ 2 ln(255 o) ≥ 9. `ln` (an atanh series after taking out the power of 2) is within 2·10⁻⁷ on [1, 256). Any reach within [exact − 0.45, exact + 0.58] would satisfy the spec at ε = 10⁻³. That slack is not used.
 - **exp.** On y ∈ [−0.5725, 0], P(y) = 0.99999899 + 0.99991989 y + 0.49893129 y² + 0.16152750 y³ + 0.03118809 y⁴ is within a relative 1.1·10⁻⁶ of e^y. So P(y)⁸ is within 8.9·10⁻⁶ of e^{8y}. Here y = fade − q/16 with fade = (ln(255 o) − ln 255)/8 ≤ 0, so that e^{8y} = o e^{−q/2} = α. Inside the region q < 2 ln(255 o), so y > −(ln 255)/8 = −0.6927, in both modes (up to f32 rounding); on [−0.6927, −0.5725], P(y)⁸ is within a relative 4.6·10⁻⁴ but an absolute 1.9·10⁻⁶ of e^{8y}, since e^{8y} < 0.011 there. The range is the one the earlier code, which multiplied by o after the exp, had uncapped; folding o in only moves the capped mode's low-opacity lanes into the part already covered. Lanes with q ≥ reach are masked to α = 0 before P can leave the range.
 - **rows.** On the fast path, |x − x0| + |s|·max|dy| < 256. The rows of a group are dy = (row − y) in f32, then line = centre + s·dy and base = fade − dy²·ic/16 in f32 (one FMA). Each is off by at most 5·2⁻¹⁶ px from the f64 value for the line, and the base by 4u·(\|fade\| + dy²·ic/16).
 - **vectors.** A vector of a row is skipped only if, in f32, the lane nearest the centre line has dx² ≥ span, or the row has t ≤ 0. Such a lane's q is within a relative 10⁻⁶ of reach, so a skip can only drop a threshold event. Vectors are only a choice of work; each lane decides for itself.
+- **direction.** The spec takes the view direction of the harmonics from the camera-space
+  centre m = R·pos + t (the vector whose z is tested against the near plane): it is
+  Rᵀm/|Rᵀm|, with Rᵀm = right·mx + down·my + ahead·mz. `project` computes m in f64 from the f32
+  inputs, and Rᵀm from it, in both of its paths. Nothing cancels in the direction itself; the
+  error comes only from m:
+  - each mᵢ is off by at most about 4u(|Rᵢ||pos| + |tᵢ|) ≤ 4u·11200 ≈ 5·10⁻¹², as Tame bounds
+    pos and t by 4096 in each coordinate and the rows of R by 1 + 2⁻¹⁰;
+  - Rᵀ stretches that by at most 1.002√3, and adds 3u of |Rᵀm| in rounding; |Rᵀm| ≥ 0.99|m| for
+    a nearly orthonormal R, and |m| ≥ mz > 0.2, so Rᵀm is off by a relative 5·10⁻¹¹;
+  - the normalisation (a sqrt and a divide) doubles that and adds a few u: the direction is
+    within 10⁻¹⁰ of the spec's.
+  - For an exactly rigid camera this is the old (pos − eye)/|pos − eye|, which subtracted the
+    eye from the centre and was ill-conditioned for a Gaussian near the eye; the spec no longer
+    has the eye.
 - **bins.**
   - A splat's box covers the pixel centres within (x ± hx, y ± hy), with hx = √(a·reach), hy = √(c·reach), and a margin of 0.001 px. A splat whose box holds no pixel centre is dropped.
   - A box one tile wide or one tile high meets its region in every tile it covers, so all of them are listed.
@@ -98,7 +174,7 @@ early stop (`--nostop`).
 - **order.**
   - Keys are the bits of the f32 of the f64 depth, which rise with the value for positive floats.
   - The sort is stable, with ties in scene order. It sorts on (key − least key) with passes of ≤ 12 bits.
-  - Two splats out of depth order have |d1 − d2| ≤ ulp_f32(d) ≤ 2⁻¹⁰ < ε, because d < 11194 under Tame.
+  - Two splats out of depth order have d1 ≤ d2 (1 + 2⁻²³ + 10⁻¹⁰), inside strict's relative 2⁻²² (see The rules); in absolute terms |d1 − d2| ≤ ulp_f32(d) ≤ 2⁻¹⁰ < ε, because d < 11197 under Tame, which is what the capped mode's standard order uses.
   - Chunks of the scene keep their scene order through the first pass, as each thread takes whole chunks in order.
 - **shares.** The `Shared` writes made by different threads never overlap:
   - project: each chunk owns its own slots;
@@ -109,7 +185,8 @@ early stop (`--nostop`).
 - **counts.** The pairs that `project` counts for a splat are exactly those `bin` writes: both
   use the same box, and the same `columns` ranges, which `project` stores. So each tile's list is
   filled exactly to the start of the next.
-- **stop.** The lazy stop above.
+- **stop.** The lazy stop above. The tile looks every 32 splats, but only at the vectors drawn
+  since it last looked: the others' light left is what it was then, so they would pass again.
 - **develop.** light = colour + left·bg, then byte(v) = ⌊255·clamp(v, 0, 1) + 0.5⌋.
 
 ## What is not proved
@@ -127,21 +204,14 @@ room to spare, and the measured differences from the oracles are 1 level. The to
 care in three places: the f32 rows (the `far < 256` guard), the f32 colour (fallback above
 16384), and the f32 sums (fallback for a negative background).
 
-As a definition of the picture, though, it is loose in three places. Each lets a conforming
-renderer differ visibly from the reference:
-
-- **q ≥ 9 may be skipped.** This is what admits the reference's own 3σ rectangle. It also admits
-  the capped mode, which differs from refsplat by up to 55 levels and on 3.5% of the pixels of
-  saint-germain-villas, for at most 5% of speed (2–12% in the previous round).
-- **Depths within ε may swap.** The slack is absolute (`depth g ≤ depth h + ε`). synth_big has
-  splats at depth 9.2136 ± 10⁻⁵ that are not alike, and sorting on keys cut to 2⁻¹⁰ (which the
-  spec allows) moved pixels by 160 levels. `fast` keeps the full f32 key, so it does not use
-  this slack.
-- **The stop is optional and may come late.** The lazy stop moves a pixel by up to about 2.5·C
-  levels against an exact stop.
-
-None of these matters for a renderer meant to match the reference, but a proof that `fast`
-meets the spec says less about its pixels than the gate does.
+The spec as `fast` was first written against (now `standard`) was loose in three places, each
+letting a conforming renderer differ visibly from the reference: q ≥ 9 could be skipped (the
+capped mode differs from refsplat by up to 55 levels, on 3.5% of the pixels of
+saint-germain-villas); depths within an absolute ε could swap (synth_big has splats at depth
+9.2136 ± 10⁻⁵ that are not alike, and keys cut to 2⁻¹⁰ moved pixels by 160 levels); and the stop
+was optional and could come late. The strict rules close the first two and bound the third by
+the light still to come. The default mode needed no change for them: it never skipped by q,
+kept the full f32 key, and its lazy stop already tested the light carried, not T(1 − α).
 
 ## Correctness gate
 
@@ -169,69 +239,78 @@ pixels with α ≥ 1/255 that the spec lets a renderer either draw or not.
 
 Capped mode: against its oracle every picture is within 1 level, except one pixel of synth_small
 camera 0 that is off by 3. There a splat has q = 9.00000 at that pixel, a threshold event that
-the spec allows. Against ref-double the differences are 7 to 55 levels, from the q ≥ 9 skip
+the standard rules allow. Against ref-double the differences are 7 to 55 levels, from the q ≥ 9 skip
 (the capped oracle alone differs from ref-double by 10–55) and the reference's early stop
 (1–4).
 
-The last run, on the build at the end of the experiment log: `gate.sh` passed 78 of 78 pictures
-(6 scenes, 26 cameras, 3 thread counts). Against the oracle at most 1 level everywhere, on
-129–5983 pixels a picture; against ref-double the worst pixels per scene were 2–5
-(synth_small), 5–8 (bicycle), 4–5 (hornedlizard), 8–45 (saint-germain-villas), 4–8 (knock) and
-17–28 (synth_big). `gate.sh --cap` passed 75 of 78 and so **exits 1**: the 3 failures are
-synth_small camera 0 at 1, 3 and 4 threads, each with the one pixel above (off by 3, 1 pixel
-over the tolerance). The build from before this round fails the capped gate on the same
-picture with the same numbers, so the failure is not new, but it is a failure of the gate as
-written, and it stays one: the gate has no allowance for it.
+The last run, on the build at the end of round three's log (after the spec's merge): `gate.sh`
+with THREADS="1 2" pinned to CPUs 0 and 1 passed 52 of 52 pictures, and once more unpinned at
+1, 3 and 4 threads (with the other agent's work running) 78 of 78, all the same bytes at every
+thread count. Against the oracle at most 1 level everywhere, on 129–5983 pixels a picture;
+against ref-double the worst pixels per scene were 2–5 (synth_small), 5–8 (bicycle), 4–5
+(hornedlizard), 8–45 (saint-germain-villas), 4–8 (knock) and 17–28 (synth_big), as before the
+round. Only round three's view direction changed any bytes (13 pictures, 1 to 5 channel values
+each, by 1 level); its other changes leave every picture as it was. Against refsplat (f32) the
+README's figures for `fast` (worst level and pixels off by more than 1, cameras 0 and 1) are
+unchanged. `gate.sh --cap` (1 and 2 threads) passed 50 of 52 and so **exits 1**: the 2 failures
+are synth_small camera 0, each with the one pixel above (off by 3, 1 pixel over the tolerance).
+The builds of the two earlier rounds fail the capped gate on the same picture with the same
+numbers, so the failure is not new, but it is a failure of the gate as written, and it stays
+one: the gate has no allowance for it.
 
 ## Results
 
-Taken with `bench/tools/times.sh` at the end of the experiment log. 1920×1080 (synth_small
+Taken with `bench/tools/times.sh` at the end of round three's log. 1920×1080 (synth_small
 640×360). Each system is run twice in turn (A, B, A, B), 7 frames a run; the table has the mean
 over cameras 0 and 1 of the lower run median, in ms. `fast` is the default mode, `fast-cap` is
-`SPLAT_CAP=1`, and "previous fast" is the build from before this round's experiments (the one the
-older tables below measure), in its default mode. 1 thread is pinned to CPU 0 and 2 threads to
-CPUs 0 and 1 (`CPUS=0,1 THREADS="1 2"`), load below 1.4. 4 threads are not pinned and share the
-machine with another agent's work on CPUs 2 and 3 (load up to 2.9), so they are **noisy**: a
-first run had knock at 124.7 ms for `fast` against 119.7 for previous; the knock and
-saint-germain rows below are from a rerun with 4 runs each.
+`SPLAT_CAP=1`, and "previous fast" is the build that round two ended with (commit fc8023a0a), in
+its default mode, timed in the same runs. 1 thread is pinned to CPU 0 and 2 threads to CPUs 0
+and 1 (`CPUS=0,1 THREADS="1 2"`), load below 2.2; the 1- and 2-thread `fast` was the build
+before the spec's merge, whose drawing code and pictures are those of the final build. Round
+two's own tables, taken under heavier load, had the same previous build at 224 ms on bicycle at
+1 thread where these runs have 207. 4 threads are not pinned and share the machine with another
+agent's work on CPUs 2 and 3 (load up to 3.0), so they are **noisy**: on synth_big, fastsplat
+came out slower than fastsplat-avx2 and the previous build 32% slower than `fast`, which no
+pinned run shows. Don't read anything into the 4-thread column but its rough size.
 
 **1 thread** (pinned), ms:
 
 | scene | fast | fast-cap | previous fast | fastsplat | fastsplat-avx2 | fastsplat / fast | previous / fast |
 |---|---|---|---|---|---|---|---|
-| synth_small | 4.8 | 4.7 | 5.5 | 7.1 | 9.5 | 1.48x | 1.15x |
-| bicycle | 224.1 | 224.2 | 253.0 | 360.8 | 431.6 | 1.61x | 1.13x |
-| hornedlizard | 157.7 | 150.6 | 174.7 | 233.1 | 292.5 | 1.48x | 1.11x |
-| saint-germain-villas | 137.0 | 130.6 | 151.2 | 211.9 | 274.6 | 1.55x | 1.10x |
-| knock-community-hall | 366.0 | 361.0 | 404.0 | 613.0 | 776.4 | 1.67x | 1.10x |
-| synth_big | 307.5 | 308.8 | 344.3 | 472.0 | 523.9 | 1.53x | 1.12x |
+| synth_small | 4.5 | 4.3 | 4.8 | 7.1 | 9.3 | 1.55x | 1.05x |
+| bicycle | 199.6 | 197.5 | 207.2 | 356.8 | 427.6 | 1.79x | 1.04x |
+| hornedlizard | 138.4 | 131.5 | 143.2 | 216.3 | 271.0 | 1.56x | 1.03x |
+| saint-germain-villas | 118.7 | 111.0 | 122.0 | 190.1 | 256.5 | 1.60x | 1.03x |
+| knock-community-hall | 334.6 | 334.0 | 349.0 | 574.2 | 743.6 | 1.72x | 1.04x |
+| synth_big | 307.9 | 301.8 | 321.7 | 475.3 | 520.0 | 1.54x | 1.04x |
 
 **2 threads** (pinned), ms:
 
 | scene | fast | fast-cap | previous fast | fastsplat | fastsplat-avx2 | fastsplat / fast | previous / fast |
 |---|---|---|---|---|---|---|---|
-| synth_small | 3.1 | 2.9 | 3.4 | 4.7 | 5.9 | 1.52x | 1.10x |
-| bicycle | 118.3 | 120.2 | 137.3 | 194.0 | 227.4 | 1.64x | 1.16x |
-| hornedlizard | 83.4 | 79.1 | 92.7 | 124.7 | 152.2 | 1.50x | 1.11x |
-| saint-germain-villas | 69.8 | 65.8 | 78.5 | 111.4 | 145.8 | 1.60x | 1.12x |
-| knock-community-hall | 188.8 | 188.9 | 209.1 | 308.8 | 395.5 | 1.64x | 1.11x |
-| synth_big | 164.2 | 163.2 | 181.9 | 241.6 | 259.1 | 1.47x | 1.11x |
+| synth_small | 2.8 | 2.7 | 2.9 | 4.4 | 5.5 | 1.58x | 1.04x |
+| bicycle | 111.3 | 111.5 | 114.8 | 183.4 | 219.4 | 1.65x | 1.03x |
+| hornedlizard | 74.1 | 71.1 | 77.0 | 114.9 | 141.8 | 1.55x | 1.04x |
+| saint-germain-villas | 62.8 | 59.4 | 64.9 | 102.5 | 135.9 | 1.63x | 1.03x |
+| knock-community-hall | 182.0 | 181.4 | 186.4 | 303.9 | 386.3 | 1.67x | 1.02x |
+| synth_big | 151.4 | 150.1 | 156.8 | 237.3 | 262.2 | 1.57x | 1.04x |
 
 **4 threads** (not pinned, noisy), ms:
 
 | scene | fast | fast-cap | previous fast | fastsplat | fastsplat-avx2 | fastsplat / fast | previous / fast |
 |---|---|---|---|---|---|---|---|
-| synth_small | 1.7 | 1.7 | 2.0 | 2.5 | 3.0 | 1.47x | 1.18x |
-| bicycle | 61.6 | 61.2 | 72.1 | 96.5 | 113.8 | 1.57x | 1.17x |
-| hornedlizard | 44.2 | 41.8 | 49.2 | 65.6 | 79.2 | 1.48x | 1.11x |
-| saint-germain-villas | 36.7 | 34.7 | 42.4 | 58.0 | 73.7 | 1.58x | 1.16x |
-| knock-community-hall | 97.1 | 98.3 | 110.4 | 160.8 | 202.1 | 1.66x | 1.14x |
-| synth_big | 86.8 | 87.7 | 97.6 | 129.3 | 141.1 | 1.49x | 1.12x |
+| synth_small | 1.6 | 1.5 | 1.5 | 2.2 | 2.8 | 1.43x | 0.99x |
+| bicycle | 56.5 | 56.0 | 58.4 | 92.5 | 108.5 | 1.64x | 1.03x |
+| hornedlizard | 47.3 | 45.4 | 48.3 | 60.8 | 74.7 | 1.29x | 1.02x |
+| saint-germain-villas | 33.0 | 31.4 | 34.0 | 53.3 | 69.5 | 1.62x | 1.03x |
+| knock-community-hall | 95.3 | 94.2 | 96.1 | 154.0 | 198.0 | 1.62x | 1.01x |
+| synth_big | 82.7 | 81.3 | 108.9 | 191.8 | 138.2 | (noise) | (noise) |
 
-`fast` is 1.5–1.7× fastsplat at one thread, short of the 2× aimed at. The capped mode is now at
-most 5% faster than the default mode, and on bicycle and synth_big no faster.
+`fast` is 1.5–1.8× fastsplat at one thread and 1.55–1.67× at two, still short of the 2× aimed at;
+round three took 3–5% off round two's build. The capped mode is at most 7% faster than the
+default mode (saint-germain), and on bicycle and knock about as fast.
 
-### The previous round
+### The first round
 
 As measured then, with refsplat. Mean over cameras 0 and 1 of the median of 7 frames, keeping
 the lower of two invocations; 1-thread runs pinned to one CPU; load ≤ 1.8. A later rerun of
@@ -261,7 +340,7 @@ bicycle (1.37×).
 | knock-community-hall | 115.0 | 113.0 | 165.3 | 203.8 | 1.44x | 1.46x |
 | synth_big | 96.4 | 92.2 | 126.6 | 137.9 | 1.31x | 1.37x |
 
-### Work counts (previous round)
+### Work counts (first round)
 
 N_active counts the visible splats and N_pair the (splat, tile) pairs. N_eval counts pixel
 tests: lanes of every vector drawn for `fast`, and lanes of every vector whose α is computed for
@@ -346,7 +425,7 @@ Useful lanes: bicycle draws 37.9M lanes of 113.6M (33%), saint-germain 62.2M of 
 In an ablation with a trivial draw, the bicycle raster went from 193 to 166 ms. So the control
 around a draw, not the arithmetic, is what dominates.
 
-### This round
+### Round two
 
 Times are 1 thread pinned to one CPU, camera 0, the lower of the medians of several
 invocations that alternate A and B in the same minute, in ms. The load was below 1, but times
@@ -387,7 +466,7 @@ Work counts with 16 × 64 tiles (mean of cameras 0 and 1; N_eval and N_blend as 
 barely move): pairs synth_small 41k → 36k, bicycle 2.13M → 1.84M, hornedlizard 1.17M → 1.04M,
 saint-germain 1.20M → 1.00M, knock 3.32M → 2.94M, synth_big 2.46M → 2.32M.
 
-What might pay next:
+What might pay next, as round two saw it:
 
 - The library's casts between f32 and f64 vectors, and between floats and integers, go lane by
   lane, and there is no `to_bits` on a vector. Vector versions would let `ln` (for reach and
@@ -398,3 +477,58 @@ What might pay next:
 - The group setup (about 20% of the raster) is per splat and per 8 rows; splats that reach only
   a few rows of a tile pay all of it.
 - AVX-512 needs the compiler to emit it.
+
+### Round three
+
+The spec's view direction (the first task of this round), the strict contract after the spec's
+merge, then more speed. Times as in round two: 1
+thread pinned to CPU 0, the lowest of the medians of 3 or 4 invocations that alternate the
+builds in the same minute, camera 0, in ms; the other agent's load moved the absolute numbers by
+up to 15% between minutes, so only builds timed together are compared. Raster changes below are
+"same bytes" unless noted: every picture of the gate is the same as before them.
+
+| change | effect | kept |
+|---|---|---|
+| view direction Rᵀm/\|Rᵀm\| from the camera-space centre m, in both paths of `project`, and no `eye` in `View` (FACT direction) | project: bicycle 64.9 → 63.9, synth_big 121.4 → 120.9, knock 118.0 → 116.4, which is noise. 13 of the 26 pictures change, each in 1 to 5 channel values by 1 level; the gate still passes, with 1 to 4 pixels more or fewer off by 1 from the oracle | yes (spec) |
+| contract: `render` states `picture (strict (1 ÷ 1000))`; a new `render_capped` states `standard (1 ÷ 1000)` for the capped mode; the scalar `project` (unused) caps at 9 only in the capped mode, as `project_all` does | no code path of the demo changes; the argument is in The rules | yes (spec) |
+| the arrays of a splat's rows (`lines`, `spans`, `bases`) made once per tile instead of once per (splat, tile) pair, where they were filled with zeros each time (24 stores of 32 bytes a pair) | raster: bicycle 125.1 → 123.3, saint-germain 81.0 → 79.2, synth_big 133.6 → 132.2 | yes |
+| each group of 8 rows set up and then drawn at once, so that nothing is kept between groups | raster: bicycle 125 → 148. The draw loops compiled as before; the cause was not found | **no** |
+| one loop over both columns of vectors for a splat's first 32 rows, so that a pair has one loop exit instead of two | raster: bicycle 129.5 → 135; the index arithmetic per vector costs more than the exit saves | **no** |
+| the splat's colour made into vectors once per pair rather than in each `draw` | raster: bicycle 133.2 → 131.3 | yes |
+| the harmonics' array kept between batches of 4 Gaussians, not zero-filled | project: bicycle 64.0 → 62.4, synth_big and knock unchanged: within noise | **no** |
+| splats copied in 64 at a time, the lazy-stop look every 64 | raster −4 to −7%, but half of that is the later look, which stops pixels later and moves them further from the reference | **no** (a later stop) |
+| splats copied in 64 or 128 at a time, the look still every 32 | with the two rows above, raster: bicycle 125.1 → 122.5 (64) → 120.2 (128), synth_big 133.9 → 128.8 → 126.3 | yes, 128 |
+| the copy's buffer kept in the worker, so a tile does not fill 8 KB before it starts | no change | **no** |
+| `develop` clamps and scales in f32x8 and only converts lane by lane | raster: bicycle 127.8 → 126.3, saint-germain 82.9 → 81.5 | yes |
+| (measurement) the look every 128 splats | raster: bicycle −3%, saint-germain +3.5% (stops later) | measurement |
+| the lazy-stop look only at vectors drawn since the last one (FACT stop) | raster: bicycle 123.4 → 119.8, hornedlizard 84.7 → 81.1, synth_big 133.6 → 123.3, saint-germain 77.2 → 76.6 | yes |
+
+Together (best of 3, camera 0, 1 thread): bicycle 217.6 → 206.7 ms (raster 127.7 → 116.2),
+knock 348.6 → 343.2 (raster 208.5 → 199.7); 2 threads, bicycle 117.1 → 111.7.
+
+Where the time goes, bicycle camera 0, 1 thread:
+
+- gdb PC sampling (400 samples) early in the round: raster 55%, project 32%, sort and
+  bin 14%. In the raster about 13% of the samples sat on the loads of the splat copy, that is,
+  on cache misses: the 937k splats are 60 MB, read in an order set by depth.
+- Ablations of the raster, which never stop early since nothing is drawn: the copy, the loop and
+  the rows of each pair took 36 ms; with the group setup and vector masks, 63 ms; the full
+  raster 128 ms. With a `draw` that only adds one vector, 113 ms. So the arithmetic of a draw is
+  about a tenth of the raster; the rest is control around it and memory.
+- Counted: on bicycle 1.17M of the 14.7M vectors drawn (7.9%) are rows that one 8-lane window
+  shifted to start at the region's first column would cover instead of two (synth_big 9.5%,
+  saint-germain 2.9%, hornedlizard 2.6%). With a draw at a tenth of the raster that is under 1%,
+  before the cost of choosing the window, so it was not built. Nor were 4 × 2 vectors, for the
+  same reason.
+
+What might pay next:
+
+- The splat copy waits on memory. The language has no prefetch, and a load that misses holds up
+  retirement, so the copy can only be made earlier by a prefetch instruction or by making the
+  splats used by neighbouring tiles lie near each other in memory.
+- Projection is about a third of the time at one thread. Its SH sums convert 48 f32 coefficients
+  to f64 one at a time; a vector convert (the library's `cast` is lane by lane) would cut that.
+- Binning scales least (12.2 → 8.2 ms from 1 to 2 threads on bicycle): every thread reads every
+  place to find those of its band of rows. Splitting the places by band in the gather after the
+  sort would let each read only its own.
+

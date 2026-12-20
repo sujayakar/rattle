@@ -57,7 +57,7 @@ picture rules scene camera = do
   each (camera.width Nat.* camera.height) (pixel rules ε ceiling scene camera order)
 ```
 
-There are two sets of rules. **`strict tolerance` is the definition**, which a renderer's contract states as `result ∈ picture (strict tolerance) scene camera`. `plain`'s contract states strict at `10⁻⁶`. (`fast`'s still states `standard (1 ÷ 1000)`, the set it was written against.) **`standard tolerance`** is a superset that also admits the corners that the known rasterizers cut; it is what the specification was before the reference turned out not to be in it either. Both allow an implementation to deviate from exact splatting in these ways, governed by the one `ε`:
+There are two sets of rules. **`strict tolerance` is the definition**, which a renderer's contract states as `result ∈ picture (strict tolerance) scene camera`. `plain`'s contract states strict at `10⁻⁶`, and `fast`'s strict at `10⁻³`; `fast`'s capped mode, which also skips where `q ≥ 9`, has its own entry point, `render_capped`, which states `standard (1 ÷ 1000)`. **`standard tolerance`** is a superset that also admits the corners that the known rasterizers cut; it is what the specification was before the reference turned out not to be in it either. Both allow an implementation to deviate from exact splatting in these ways, governed by the one `ε`:
 
 - **Shares and colours.** Each `α` and each colour channel that is drawn may be off by `ε`. This covers float error throughout the projection, and an approximate `exp`: the 0.3 that is added to the covariance means that `α` moves by at most about 1.1 times as much as the centre does, in pixels.
 - **Faint splats.** A splat may be left out of a pixel where its `α` is below `1/255 + ε`. It must be left out where `α < 1/255 − ε`.
@@ -96,31 +96,31 @@ Between any two strict pictures, each channel differs, before rounding, by at mo
 
 ## Results
 
-[`fast`](fast) renders the same pictures quickly: it projects in `f64x4` lanes, sorts by radix on the `f32` of each depth, lists for each tile only the splats whose region meets it, and rasterizes tiles of 16 by 64 pixels in `f32x8` lanes. Its contract is `plain`'s with a tolerance of 1/1000 instead of 1/1000000. [`fast/NOTES.md`](fast/NOTES.md) has the error budget, the facts a proof will need, and the log of experiments. **Nothing in `fast` is proved yet**, and `plain` is only partly proved ([`plain/NOTES.md`](plain/NOTES.md)): both are built with `proved = False`, and the evidence for `fast` is the gate below, on 6 scenes.
+[`fast`](fast) renders the same pictures quickly: it projects in `f64x4` lanes, sorts by radix on the `f32` of each depth, lists for each tile only the splats whose region meets it, and rasterizes tiles of 16 by 64 pixels in `f32x8` lanes. Its contract is `plain`'s, the strict rules, with a tolerance of 1/1000 instead of 1/1000000 (`picture (strict (1 ÷ 1000))`); the capped mode's entry point, `render_capped`, states only `standard (1 ÷ 1000)`. [`fast/NOTES.md`](fast/NOTES.md) has the error budget, the facts a proof will need, and the log of experiments. **Nothing in `fast` is proved yet**, and `plain` is only partly proved ([`plain/NOTES.md`](plain/NOTES.md)): both are built with `proved = False`, and the evidence for `fast` is the gate below, on 6 scenes.
 
-Mean over cameras 0 and 1 of the median of 7 frames, in ms, at 1920×1080 (synth_small 640×360), on a 4-vCPU Xeon. `fast`, fastsplat and fastsplat-avx2 were timed together with [`bench/tools/times.sh`](bench/tools/times.sh), 1 thread pinned to one CPU. The other columns are from [`bench/RESULTS.md`](bench/RESULTS.md) and the previous round of [`fast/NOTES.md`](fast/NOTES.md) (refsplat), taken earlier on the same machine. 4-thread times are noisy: the machine was shared, and the other systems' 4-thread runs were under heavier load.
+Mean over cameras 0 and 1 of the median of 7 frames, in ms, at 1920×1080 (synth_small 640×360), on a 4-vCPU Xeon. `fast`, fastsplat and fastsplat-avx2 were timed together with [`bench/tools/times.sh`](bench/tools/times.sh), 1 thread pinned to one CPU (round three of [`fast/NOTES.md`](fast/NOTES.md), which also has 2 threads pinned to two CPUs). The other columns are from [`bench/RESULTS.md`](bench/RESULTS.md) and the first round of [`fast/NOTES.md`](fast/NOTES.md) (refsplat), taken earlier on the same machine. 4-thread times are noisy: the machine was shared, and the other systems' 4-thread runs were under heavier load.
 
 | 1 thread | fast | fastsplat | fastsplat-avx2 | opensplat-cpu | opensplat-torch | dhruv-gsplat | Minkowski4CPP | refsplat |
 |---|---|---|---|---|---|---|---|---|
-| synth_small | 4.8 | 7.1 | 9.5 | 34.4 | 91.7 | 171.3 | 159.9 | 177.4 |
-| bicycle | 224 | 361 | 432 | 1805 | 3378 | 12656 | 12455 | 12256 |
-| hornedlizard | 158 | 233 | 293 | 1397 | 4140 | 4416 | 4717 | 4082 |
-| saint-germain-villas | 137 | 212 | 275 | 1285 | 3072 | 6399 | 6291 | 6167 |
-| knock-community-hall | 366 | 613 | 776 | 4368 | 9308 | 32985 | 30914 | 30655 |
-| synth_big | 308 | 472 | 524 | 2895 | 10281 | 8418 | 8521 | 7832 |
+| synth_small | 4.5 | 7.1 | 9.3 | 34.4 | 91.7 | 171.3 | 159.9 | 177.4 |
+| bicycle | 200 | 357 | 428 | 1805 | 3378 | 12656 | 12455 | 12256 |
+| hornedlizard | 138 | 216 | 271 | 1397 | 4140 | 4416 | 4717 | 4082 |
+| saint-germain-villas | 119 | 190 | 257 | 1285 | 3072 | 6399 | 6291 | 6167 |
+| knock-community-hall | 335 | 574 | 744 | 4368 | 9308 | 32985 | 30914 | 30655 |
+| synth_big | 308 | 475 | 520 | 2895 | 10281 | 8418 | 8521 | 7832 |
 
 | 4 threads | fast | fastsplat | fastsplat-avx2 | opensplat-cpu | opensplat-torch | dhruv-gsplat | Minkowski4CPP |
 |---|---|---|---|---|---|---|---|
-| synth_small | 1.7 | 2.5 | 3.0 | 18.2 | 40.8 | 47.1 | 556.9 |
-| bicycle | 61.6 | 96.5 | 113.8 | 734 | 1011 | 3228 | 5799 |
-| hornedlizard | 44.2 | 65.6 | 79.2 | 620 | 1389 | 1379 | 4397 |
-| saint-germain-villas | 36.7 | 58.0 | 73.7 | 413 | 2179 | 1628 | 3572 |
-| knock-community-hall | 97.1 | 160.8 | 202.1 | 1375 | 3041 | 8765 | 13160 |
-| synth_big | 86.8 | 129.3 | 141.1 | 1800 | 4404 | 2286 | 6616 |
+| synth_small | 1.6 | 2.2 | 2.8 | 18.2 | 40.8 | 47.1 | 556.9 |
+| bicycle | 56.5 | 92.5 | 108.5 | 734 | 1011 | 3228 | 5799 |
+| hornedlizard | 47.3 | 60.8 | 74.7 | 620 | 1389 | 1379 | 4397 |
+| saint-germain-villas | 33.0 | 53.3 | 69.5 | 413 | 2179 | 1628 | 3572 |
+| knock-community-hall | 95.3 | 154.0 | 198.0 | 1375 | 3041 | 8765 | 13160 |
+| synth_big | 82.7 | 129.3 | 141.1 | 1800 | 4404 | 2286 | 6616 |
 
-At 1 thread and at 4 threads alike, `fast` takes 0.60–0.68 of fastsplat's time.
+At 1 thread `fast` takes 0.56–0.65 of fastsplat's time; at 4 threads, where the runs are noisy, about 0.6 (0.61–0.78). The 4-thread row of synth_big keeps the baselines' earlier figures, since in this round's run fastsplat came out slower than fastsplat-avx2, which is noise.
 
-Image error against refsplat (`f32`), the worst over cameras 0 and 1: the largest difference of a channel in levels, and the number of pixels off by more than 1. The baselines' figures are from [`bench/RESULTS.md`](bench/RESULTS.md). `fast-cap` is `fast` with `SPLAT_CAP=1`, which also leaves out every pixel at q ≥ 9 (3σ), as the specification allows.
+Image error against refsplat (`f32`), the worst over cameras 0 and 1: the largest difference of a channel in levels, and the number of pixels off by more than 1. The baselines' figures are from [`bench/RESULTS.md`](bench/RESULTS.md). `fast-cap` is `fast` with `SPLAT_CAP=1`, which also leaves out every pixel at q ≥ 9 (3σ), as the standard rules allow.
 
 | scene | fast | fast-cap | fastsplat | opensplat-cpu | dhruv-gsplat | Minkowski4CPP (max) |
 |---|---|---|---|---|---|---|

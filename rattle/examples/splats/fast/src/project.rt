@@ -12,7 +12,8 @@
 //! so it subtracts nothing large except `dx − s dy`, the distance from the footprint's centre
 //! line in that row. `det Σ` comes from Lagrange's identity, as in plain.
 //!
-//! A splat is drawn at a pixel where q < Q, with Q = min(9, 2 ln(255 o)). Below 2 ln(255 o),
+//! A splat is drawn at a pixel where q < Q, with Q = 2 ln(255 o), or min(9, 2 ln(255 o)) in the
+//! capped mode. Below 2 ln(255 o),
 //! α = o exp(−q/2) is above 1/255, and at 9 the spec allows a skip; so the pixels drawn are
 //! the ones the spec must draw and some of the ones it may (FACT q-region in NOTES.md).
 
@@ -118,7 +119,6 @@ pub struct View {
     down: V3,
     ahead: V3,
     shift: V3,
-    eye: V3,
     fx: f64,
     fy: f64,
     cx: f64,
@@ -139,19 +139,12 @@ pub fn view(camera: &Camera, degree: u32, capped: bool) -> View {
     let down = vector(camera.down);
     let ahead = vector(camera.ahead);
     let shift = vector(camera.shift);
-    // -Rᵀ t
-    let eye = v3(
-        -(right.x * shift.x + down.x * shift.y + ahead.x * shift.z),
-        -(right.y * shift.x + down.y * shift.y + ahead.y * shift.z),
-        -(right.z * shift.x + down.z * shift.y + ahead.z * shift.z),
-    );
     let (fx, fy) = (camera.fx as f64, camera.fy as f64);
     View {
         right,
         down,
         ahead,
         shift,
-        eye,
         fx,
         fy,
         cx: camera.cx as f64,
@@ -404,8 +397,9 @@ pub fn project(
     let cz = a1.x * a2.y - a1.y * a2.x;
     let det = cx * cx + cy * cy + cz * cz + 0.3 * (p1 + p2) + 0.09;
 
-    // Where α ≥ 1/255, capped at 3σ; 2 ln(255 o) ≥ 9 where 255 o ≥ e^4.5.
-    let reach = if opacity * 255.0 >= 90.01713130052181 { 9.0 } else { 2.0 * ln(255.0 * opacity) };
+    // Where α ≥ 1/255: q < 2 ln(255 o). Capped at q = 9 (3σ) if the view says so, and
+    // 2 ln(255 o) ≥ 9 where 255 o ≥ e^4.5 (as in `project_all`).
+    let reach = if view.capped && opacity * 255.0 >= 90.01713130052181 { 9.0 } else { 2.0 * ln(255.0 * opacity) };
     let hx = (a * reach).sqrt();
     let hy = (c * reach).sqrt();
     // The pixel centres within the region's bounding box, with a margin of 0.001 pixel (FACT
@@ -418,7 +412,9 @@ pub fn project(
         return false;
     }
 
-    let toward = v3(p.x - view.eye.x, p.y - view.eye.y, p.z - view.eye.z);
+    // The view direction is Rᵀ m / |Rᵀ m| for the camera-space centre m, as the spec has it
+    // (FACT direction in NOTES.md).
+    let toward = unseen(view, v3(mx, my, mz));
     let norm = 1.0 / dot(toward, toward).sqrt();
     let color = shade(view.degree, toward.x * norm, toward.y * norm, toward.z * norm, &g.sh);
 
@@ -580,13 +576,16 @@ pub fn project_all(
         let (s, w, iw) = (b * ic, det * ic, c / det);
         let widest = b * (reach / a).sqrt();
         let (x, y, s, w, iw, ic) = (x.to_array(), y.to_array(), s.to_array(), w.to_array(), iw.to_array(), ic.to_array());
-        let (reach, hy, widest, mz) = (reach.to_array(), hy.to_array(), widest.to_array(), mz.to_array());
+        let (reach, hy, widest, depth) = (reach.to_array(), hy.to_array(), widest.to_array(), mz.to_array());
         // The boxes' tiles, as `tile_of` has them (all four are finite).
         let tiles = |at: f64x4, size: u32, count: u32| (at * splat(1.0 / size as f64)).floor().simd_max(splat(0.0)).simd_min(splat((count - 1) as f64)).to_array();
         let (tx0, ty0) = (tiles(left, WIDE, view.columns), tiles(top, TILE, view.rows));
         let (tx1, ty1) = (tiles(right, WIDE, view.columns), tiles(bottom, TILE, view.rows));
-        // The harmonics of the four directions from the eye, lane by lane as `shade` has them.
-        let (tx, ty, tz) = (px - splat(view.eye.x), py - splat(view.eye.y), pz - splat(view.eye.z));
+        // The harmonics of the four view directions Rᵀ m / |Rᵀ m|, lane by lane as `shade` has
+        // them (FACT direction).
+        let tx = splat(view.right.x) * mx + splat(view.down.x) * my + splat(view.ahead.x) * mz;
+        let ty = splat(view.right.y) * mx + splat(view.down.y) * my + splat(view.ahead.y) * mz;
+        let tz = splat(view.right.z) * mx + splat(view.down.z) * my + splat(view.ahead.z) * mz;
         let norm = one / (tx * tx + ty * ty + tz * tz).sqrt();
         let basis = harmonics(view.degree, tx * norm, ty * norm, tz * norm);
         while bits != 0 {
@@ -645,7 +644,7 @@ pub fn project_all(
             }
             splats[count] = record;
             places[count] = Place { id: slot, at, x0, y0, x1, y1 };
-            let bits32 = (mz[l] as f32).to_bits();
+            let bits32 = (depth[l] as f32).to_bits();
             keys[count] = ((bits32 as u64) << 32) | slot as u64;
             low = low.min(bits32);
             high = high.max(bits32);

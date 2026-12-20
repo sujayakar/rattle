@@ -27,7 +27,9 @@ const VECTORS: usize = ACROSS * TILE as usize;
 /// Groups of eight rows that a splat's rows in the tile can need, from its top row on.
 const GROUPS: usize = ((TILE + 7) / 8) as usize;
 /// How many splats are copied in at a time.
-const CHUNK: usize = 32;
+const CHUNK: usize = 128;
+/// How many splats are drawn between looks for pixels that may stop; CHUNK is a multiple of it.
+const SETTLE: usize = 32;
 /// The reference's cap on α.
 const CEILING: f32 = 0.99;
 /// A pixel stops before a splat that would leave it less than this much light.
@@ -45,6 +47,8 @@ pub struct Tile {
     blue: [f32x8; VECTORS],
     /// Bit r of `live[v]` is set while vector (v, r) may have a lane with STOP or more light left.
     live: [u64; ACROSS],
+    /// The vectors drawn since the last `settle`; the others' light is as it was then.
+    drawn: [u64; ACROSS],
     /// Counts for tuning.
     pub stats: [u64; 4],
 }
@@ -57,6 +61,7 @@ pub fn tile() -> Tile {
         green: [zero; VECTORS],
         blue: [zero; VECTORS],
         live: [0; ACROSS],
+        drawn: [0; ACROSS],
         stats: [0; 4],
     }
 }
@@ -100,17 +105,20 @@ impl Tile {
             k += 1;
         }
         self.live = reaching;
+        self.drawn = [0; ACROSS];
     }
 
     /// Forgets the vectors none of whose pixels has STOP or more light left, since they may stop,
-    /// and says whether any vector is left.
+    /// and says whether any vector is left. Only the vectors drawn since the last look can have
+    /// changed, so only they are looked at.
     #[inline(always)]
     fn settle(&mut self) -> bool {
         let mut any = false;
         let mut v = 0;
         while v < ACROSS {
-            let mut live = self.live[v];
-            let mut reaching = live;
+            let mut live = self.live[v] & self.drawn[v];
+            self.drawn[v] = 0;
+            let mut reaching = self.live[v];
             while live != 0 {
                 let r = live.trailing_zeros();
                 live &= live - 1;
@@ -127,9 +135,10 @@ impl Tile {
 
     /// Draws one splat over vector k, whose lanes are `dx` from the splat's centre line. The
     /// splat covers lanes where dx² < `span` (= w (reach − dy² ic)). `base` is fade − dy² ic / 16
-    /// and `scale` is −1 / (16 w), so that y = fade − q/16 and α = e^(8 y) (FACT exp).
+    /// and `scale` is −1 / (16 w), so that y = fade − q/16 and α = e^(8 y) (FACT exp). `red`,
+    /// `green` and `blue` hold the splat's colour in every lane.
     #[inline(always)]
-    fn draw(&mut self, k: usize, dx: f32x8, span: f32, scale: f32x8, base: f32x8, splat: &Splat) {
+    fn draw(&mut self, k: usize, dx: f32x8, span: f32, scale: f32x8, base: f32x8, red: f32x8, green: f32x8, blue: f32x8) {
         let dx2 = dx * dx;
         let inside = dx2.simd_lt(f32x8::splat(span));
         // fade − q/16
@@ -142,9 +151,9 @@ impl Tile {
             self.stats[1] += (inside & left.simd_ge(f32x8::splat(STOP))).to_bitmask().count_ones() as u64;
         }
         let weight = alpha * left;
-        self.red[k] = weight.mul_add(f32x8::splat(splat.red), self.red[k]);
-        self.green[k] = weight.mul_add(f32x8::splat(splat.green), self.green[k]);
-        self.blue[k] = weight.mul_add(f32x8::splat(splat.blue), self.blue[k]);
+        self.red[k] = weight.mul_add(red, self.red[k]);
+        self.green[k] = weight.mul_add(green, self.green[k]);
+        self.blue[k] = weight.mul_add(blue, self.blue[k]);
         self.left[k] = left - weight;
     }
 
@@ -165,23 +174,31 @@ impl Tile {
         if list.len() == 0 {
             return;
         }
+        // The rows' numbers of the current splat, by groups of eight rows; only the groups that
+        // the splat sets up are read.
+        let zero = f32x8::splat(0.0);
+        let mut lines = [zero; GROUPS];
+        let mut spans = [zero; GROUPS];
+        let mut bases = [zero; GROUPS];
         let mut i = 0;
         let mut chunk = [splats[list[0] as usize]; CHUNK];
         let mut filled = 0;
         let mut next = 0;
         while i < list.len() {
-            if next == filled {
+            if next % SETTLE == 0 {
                 if !self.settle() {
                     break;
                 }
-                // Copy the next splats in, with no branch between the loads.
-                filled = (list.len() - i).min(CHUNK);
-                let mut j = 0;
-                while j < filled {
-                    chunk[j] = splats[list[i + j] as usize];
-                    j += 1;
+                if next == filled {
+                    // Copy the next splats in, with no branch between the loads.
+                    filled = (list.len() - i).min(CHUNK);
+                    let mut j = 0;
+                    while j < filled {
+                        chunk[j] = splats[list[i + j] as usize];
+                        j += 1;
+                    }
+                    next = 0;
                 }
-                next = 0;
             }
             let splat = &chunk[next];
             next += 1;
@@ -206,9 +223,6 @@ impl Tile {
             let zero = f32x8::splat(0.0);
             let eighth = f32x8::splat(-1.0 / 16.0) * ic;
             let fade = f32x8::splat(splat.fade);
-            let mut lines = [zero; GROUPS];
-            let mut spans = [zero; GROUPS];
-            let mut bases = [zero; GROUPS];
             let mut reached = [0u64; ACROSS];
             let mut j = 0;
             while first + 8 * j <= last {
@@ -238,6 +252,7 @@ impl Tile {
             let mut v = 0;
             while v < ACROSS {
                 reached[v] &= below & self.live[v];
+                self.drawn[v] |= reached[v];
                 any |= reached[v];
                 v += 1;
             }
@@ -245,6 +260,7 @@ impl Tile {
                 continue;
             }
             let scale = f32x8::splat(splat.iw * (-1.0 / 16.0));
+            let (red, green, blue) = (f32x8::splat(splat.red), f32x8::splat(splat.green), f32x8::splat(splat.blue));
             // Where the splat's centre line stays near the tile, the rows' numbers in f32 are
             // within 2^-13 pixel of the exact ones (FACT rows in NOTES.md); elsewhere they are
             // worked out in f64, row by row.
@@ -260,7 +276,7 @@ impl Tile {
                         let row = m.trailing_zeros() as usize;
                         m &= m - 1;
                         let r = row - first as usize;
-                        self.draw(v * TILE as usize + row, sides[v] - f32x8::splat(lines[r]), spans[r], scale, f32x8::splat(bases[r]), splat);
+                        self.draw(v * TILE as usize + row, sides[v] - f32x8::splat(lines[r]), spans[r], scale, f32x8::splat(bases[r]), red, green, blue);
                     }
                     v += 1;
                 }
@@ -279,7 +295,7 @@ impl Tile {
                         let span = wide * (reach - base);
                         let line8 = f32x8::splat((centre + splat.s * dy) as f32);
                         let base8 = f32x8::splat((base * (-1.0 / 16.0) + splat.fade as f64) as f32);
-                        self.draw(v * TILE as usize + row, sides[v] - line8, span as f32, scale, base8, splat);
+                        self.draw(v * TILE as usize + row, sides[v] - line8, span as f32, scale, base8, red, green, blue);
                     }
                     v += 1;
                 }
@@ -298,17 +314,17 @@ impl Tile {
             while v < ACROSS as u32 {
                 let k = (TILE * v + r) as usize;
                 let weight = self.left[k];
-                let red = weight.mul_add(f32x8::splat(background.red), self.red[k]).to_array();
-                let green = weight.mul_add(f32x8::splat(background.green), self.green[k]).to_array();
-                let blue = weight.mul_add(f32x8::splat(background.blue), self.blue[k]).to_array();
+                let red = levels(weight.mul_add(f32x8::splat(background.red), self.red[k]));
+                let green = levels(weight.mul_add(f32x8::splat(background.green), self.green[k]));
+                let blue = levels(weight.mul_add(f32x8::splat(background.blue), self.blue[k]));
                 let mut lane = 0;
                 while lane < 8 {
                     let column = v * 8 + lane;
                     if column < columns {
                         line[column as usize] = Color {
-                            red: byte(red[lane as usize]),
-                            green: byte(green[lane as usize]),
-                            blue: byte(blue[lane as usize]),
+                            red: red[lane as usize] as u8,
+                            green: green[lane as usize] as u8,
+                            blue: blue[lane as usize] as u8,
                         };
                     }
                     lane += 1;
@@ -326,9 +342,11 @@ fn larger(a: f32x8, b: f32x8) -> f32x8 {
     b.simd_lt(a).select(a, b)
 }
 
-/// round(255 clamp(v, 0, 1)), ties up.
+/// 255 clamp(v, 0, 1) + 1/2 in each lane, whose integer part is round(255 clamp(v, 0, 1)), ties
+/// up.
 #[inline(always)]
-fn byte(v: f32) -> u8 {
-    (255.0 * v.max(0.0).min(1.0) + 0.5) as u8
+fn levels(v: f32x8) -> [f32; 8] {
+    let clamped = v.simd_max(f32x8::splat(0.0)).simd_min(f32x8::splat(1.0));
+    (f32x8::splat(255.0) * clamped + f32x8::splat(0.5)).to_array()
 }
 
