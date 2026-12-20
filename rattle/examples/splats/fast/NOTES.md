@@ -4,12 +4,14 @@
 tolerance of 1/1000 instead of 1/1000000: `result ∈ picture (strict (1 ÷ 1000))`. The capped mode
 has its own entry point, `fast::render_capped`, which states only `picture (standard (1 ÷ 1000))`,
 since a skip at q ≥ 9 is a standard rule and not a strict one. `fast` is built with
-`proved = False`. Nothing in it is proved yet. This file holds four things:
+`proved = False`. Nothing in it is proved yet; the Proof section below maps what is left. This
+file holds five things:
 
 - why the default mode keeps to each strict rule, and the capped mode to the standard ones;
 - the error budget that the tolerance has to cover;
 - the facts that a proof will need, which the code's comments cite as `FACT name`;
-- the log of experiments, with timings.
+- the log of experiments, with timings;
+- the state of the proof (Proof, below).
 
 ## The pipeline
 
@@ -21,13 +23,17 @@ knock, and further from the reference (see the gate below).
 
 | stage | what it does | threads |
 |---|---|---|
-| project | Takes the scene in chunks of 2048 Gaussians, which threads claim as they come free. The geometry is f64, 4 Gaussians at a time in f64x4 lanes, and so is the SH basis at the 4 view directions; each lane's colour is then summed in scalar f64 FMA, in two halves. Each visible splat gets a 64-byte `Splat` (which holds ln(o)/8 as its `fade` instead of the opacity) for the rasterizer, a 16-byte `Place` for binning, and a u64 key: the f32 bits of its depth, above its slot. Where a splat's box of tiles is more than one tile wide and more than one high, `project` also works out the exact columns of tiles that its region meets in each row of tiles. | dynamic |
-| sort | A stable LSD radix sort of the keys: passes of up to 12 bits, over only the bits in which the keys differ. It then gathers the `Place`s into depth order. | static, or 1 thread below 100k splats |
+| project | Takes the scene in chunks of 2048 Gaussians, dealt to the threads in turn (chunk j to thread j mod n). The geometry is f64, 4 Gaussians at a time in f64x4 lanes, and so is the SH basis at the 4 view directions; each lane's colour is then summed in scalar f64 FMA, in two halves. Each visible splat gets a 64-byte `Splat` (which holds ln(o)/8 as its `fade` instead of the opacity) for the rasterizer, a 16-byte `Place` for binning, and a u64 key: the f32 bits of its depth, above its slot. Where a splat's box of tiles is more than one tile wide and more than one high, `project` also works out the exact columns of tiles that its region meets in each row of tiles. | static, chunks dealt in turn |
+| sort | A stable LSD radix sort of the keys: passes of up to 12 bits, over only the bits in which the keys differ. It then gathers the `Place`s into depth order. | static; each (digit, thread) writes its own run of the output; 1 thread below 100k splats |
 | bin | `project` already counted, per thread, the splats that meet each tile. Bin sums those counts into the start of each tile's list, splits the rows of tiles into one band per thread with about as many pairs each, and each thread goes through all the places in depth order, writing the ids of those that meet its band. | static bands |
-| raster | Each thread claims one tile at a time. A tile is 16 pixels across and 64 down, held as 128 f32x8 vectors (two a row) of light left and colour, 16 KB in L1. The splats of a tile's list are copied in 128 at a time. A splat is set up for 8 rows at a time from its top row in the tile; for each of the two columns of vectors a u64 has a bit per row, for the rows it reaches and for the rows not yet stopped. Every 32 splats the tile looks for vectors that may stop, among those drawn since it last looked. | dynamic |
+| raster | Each thread draws whole rows of tiles, dealt out by their pairs (below). A tile is 16 pixels across and 64 down, held as 128 f32x8 vectors (two a row) of light left and colour, 16 KB in L1. The splats of a tile's list are copied in 128 at a time. A splat is set up for 8 rows at a time from its top row in the tile; for each of the two columns of vectors a u64 has a bit per row, for the rows it reaches and for the rows not yet stopped. Every 32 splats the tile looks for vectors that may stop, among those drawn since it last looked. | static, balanced by pairs |
 
-Threads come from a persistent pool. Workers spin about 2000 pauses before they sleep on a
-condvar.
+Threads are scoped: `threads::each` splits the parts with `split_at_mut` and runs them with
+`std::thread::join`, so each stage starts its threads and joins them. Before a stage, the caller
+splits each buffer it writes into disjoint `&mut` parts, one per thread (`threads::take`); no
+memory is shared but by `&`, and nothing in `fast` is `unsafe`. Until round four the threads came
+from a persistent pool, claimed chunks and tiles through an atomic counter, and wrote through a raw
+pointer (`threads::Shared`); the prover has no rule for that (see Proof).
 
 ## The rules
 
@@ -176,12 +182,15 @@ early stop (`--nostop`).
   - The sort is stable, with ties in scene order. It sorts on (key − least key) with passes of ≤ 12 bits.
   - Two splats out of depth order have d1 ≤ d2 (1 + 2⁻²³ + 10⁻¹⁰), inside strict's relative 2⁻²² (see The rules); in absolute terms |d1 − d2| ≤ ulp_f32(d) ≤ 2⁻¹⁰ < ε, because d < 11197 under Tame, which is what the capped mode's standard order uses.
   - Chunks of the scene keep their scene order through the first pass, as each thread takes whole chunks in order.
-- **shares.** The `Shared` writes made by different threads never overlap:
-  - project: each chunk owns its own slots;
-  - sort: the prefix sums give each (digit, thread) its own range;
-  - bin: each thread writes only the lists of the tiles in its own band of rows, and the lists
-    of different tiles are disjoint ranges of `list` (the prefix sums of the counts);
-  - raster: each tile owns its part of each of its rows of the picture.
+- **shares.** Each thread writes only the `&mut` parts it was given, which the borrow checker
+  keeps apart; what is left to prove is that the parts are where the stage needs them:
+  - project: each chunk owns its slots (`take` of its length), and its thread holds them;
+  - sort: each (digit, thread) gets the run of the output that the prefix sums, digit by digit
+    and within a digit thread by thread, give it; a thread writes exactly its histogram's count
+    of keys of each digit into its run;
+  - bin: a band of rows of tiles owns the run of `list` from the start of its first tile to the
+    start of the tile after its last (the prefix sums of the counts);
+  - raster: a row of tiles owns its 64 rows of the picture.
 - **counts.** The pairs that `project` counts for a splat are exactly those `bin` writes: both
   use the same box, and the same `columns` ranges, which `project` stores. So each tile's list is
   filled exactly to the start of the next.
@@ -195,7 +204,245 @@ All of it. The facts above are the plan of the proof. The parts most likely to n
 
 - the f32 error of the rows and lanes;
 - the concavity argument in binning;
-- the threads' disjoint writes, which go through raw pointers in `threads::Shared`.
+- that each thread's part has the length the stage needs (FACT shares and counts).
+
+## Proof
+
+Round four started the proof. `fast` stays `proved = False`; the goals below come from
+`fast.dev` with both `proved` flags flipped for one run (the helper `dev.sh` in the scratch
+directory). Default tactic: `auto` (`proofs/Lib.antt`). Nothing else is in `proofs/` yet, and
+`specs/` is empty: no stage has a contract yet, so the counts below are of safety goals, not of
+the picture.
+
+### Where it started
+
+On the starting tree (no tactic, no proofs) the prover reported 845 open goals in 35 functions,
+and four statements that no rule proves, all from the threads or the timers:
+
+- `threads::Shared::put` and `part` make or follow a raw pointer (the disjoint writes);
+- `threads::trampoline` reads its closure back through a raw pointer, and `Pool::run` stores a
+  function pointer that needs `T: 'static`;
+- `raster::draw_all` transmutes `[f32x8; 8]` to `[f32; 64]` (three times), which needs a proof by
+  hand;
+- `Frame::sort` reads `Instant::now` and `draw` asks `available_parallelism`, both IO, which
+  would make the functions around them `#[unconfined]` (and then `render` could promise nothing).
+
+### The threads, rebuilt (round four)
+
+All of those are gone, and nothing in `fast` is `unsafe`:
+
+- `threads.rt` is now `each(parts, work)`: it halves `parts: &mut [W]` with `split_at_mut` and
+  runs the halves with `std::thread::join`, recursively, so n parts run on n threads (this one
+  does the last). `take(&mut rest, len)` cuts the next `len` elements off a `&mut [T]`. Each stage
+  builds its parts with `take` before it starts: one per thread, holding the thread's `Worker` and
+  its `&mut` share of each output. `threads.rt` is fully proved (`--only threads` leaves no goal):
+  `each` requires `F-Fn.pre work a` for every argument, and the closures' own goals become the
+  callers' `each-requires-*` goals.
+- project: chunk j goes to thread j mod n (static, instead of claiming chunks through an atomic),
+  with its slots of `found`, `found_places` and `keys` and its entry of `found_counts`. Whole runs
+  of chunks per thread were tried first and cost 2–7% of the stage at 2 threads (bicycle
+  35.0 → 37.1, synth_big 60.3 → 64.4 ms), since culled Gaussians cost less and runs are uneven.
+- sort: one thread scatters into `to` by index, as before. With more, the scatter's output is cut
+  into one run per (digit, thread), digit by digit and within a digit thread by thread (exactly
+  the prefix sums that made the old indices), and each thread gets its runs as a `Vec<&mut [u64]>`
+  (`scatter_runs`). The gather of the places is split into one run per thread.
+- bin: each band of rows of tiles gets the run of `list` that holds its tiles' lists (contiguous,
+  as tiles are numbered by rows); slots are kept relative to the run's start.
+- raster: a row of tiles is 64 whole rows of the picture, so the picture is cut into rows of tiles
+  and these are dealt to the threads, heaviest first (by pairs, plus 64 a row), each to the thread
+  with the least so far. This replaces claiming one tile at a time from an atomic counter. The
+  picture is now zero-filled before drawing (it was left uninitialised with `set_len`).
+- The transmutes are replaced by `lines[g].as_array()[k]`; the timers in `Frame::sort` are gone
+  (the demo times the stages); `render` uses a fixed 8 threads (`THREADS`), since asking the system
+  is IO. The demo still chooses its own count (`SPLAT_THREADS`).
+
+Pictures: every camera of the six scenes is the same bytes as the starting build at 1, 2, 3 and 4
+threads (104 of 104, `same.sh`), and the gate passes 52 of 52 at 1 and 2 threads.
+
+Cost, in ms: the starting build → this one, each stage's median of 7 frames, the lower of 3
+runs alternated with the other build in the same minute, mean of cameras 0 and 1; 1 thread on
+CPU 0, 2 threads on CPUs 0–1 (`ab.py` in the scratch directory):
+
+| threads | scene | project | sort | bin | raster | total | total change |
+|---|---|---|---|---|---|---|---|
+| 1 | synth_small | 1.71 → 1.84 | 0.14 → 0.14 | 0.21 → 0.21 | 4.67 → 5.08 | 6.82 → 7.17 | +5.1% |
+| 1 | bicycle | 63.70 → 63.84 | 11.81 → 11.78 | 10.27 → 10.20 | 119.81 → 126.70 | 205.80 → 212.92 | +3.5% |
+| 1 | hornedlizard | 48.50 → 48.83 | 12.79 → 12.84 | 5.20 → 4.99 | 86.75 → 91.47 | 153.37 → 159.08 | +3.7% |
+| 1 | saint-germain-villas | 28.93 → 29.96 | 5.25 → 5.10 | 5.64 → 5.74 | 83.45 → 89.00 | 125.48 → 130.13 | +3.7% |
+| 1 | knock-community-hall | 99.11 → 100.57 | 26.98 → 26.87 | 18.95 → 18.66 | 208.24 → 220.95 | 356.61 → 372.79 | +4.5% |
+| 1 | synth_big | 119.64 → 121.23 | 36.09 → 36.45 | 14.31 → 14.46 | 120.52 → 126.55 | 292.61 → 305.12 | +4.3% |
+| 2 | synth_small | 0.65 → 0.74 | 0.16 → 0.16 | 0.23 → 0.22 | 1.88 → 2.12 | 2.96 → 3.29 | +11.0% |
+| 2 | bicycle | 33.34 → 36.31 | 6.85 → 8.23 | 8.17 → 8.31 | 61.41 → 65.61 | 110.29 → 118.31 | +7.3% |
+| 2 | hornedlizard | 25.00 → 25.70 | 6.93 → 7.35 | 4.28 → 4.25 | 44.89 → 47.23 | 81.97 → 85.31 | +4.1% |
+| 2 | saint-germain-villas | 16.39 → 17.23 | 3.44 → 3.85 | 3.92 → 3.96 | 43.39 → 46.45 | 67.31 → 71.12 | +5.7% |
+| 2 | knock-community-hall | 51.59 → 52.73 | 14.71 → 14.74 | 14.21 → 14.28 | 105.80 → 112.66 | 187.33 → 194.79 | +4.0% |
+| 2 | synth_big | 63.01 → 66.19 | 18.70 → 21.51 | 12.84 → 12.48 | 63.51 → 67.56 | 159.22 → 166.46 | +4.6% |
+
+The persistent pool and the dynamic claims are what the prover can't take as written: claiming
+through an atomic needs a hand proof of the counter's ownership (`rattle/tests/programs/counter`),
+and a pool that outlives the stage needs `'static` work. What each stage lost:
+
+- **sort, 2 threads:** in the table +0 to +2.8 ms (bicycle 6.9 → 8.2, synth_big 18.7 → 21.5,
+  knock unchanged); in other runs knock went 14.0 → 15.1 and 15.0 → 19.0 ms. Building 2 × 4096
+  runs per pass is cheap; the cost is the scatter through a run's slice (`runs[d][next[d]]`: an extra load per key, and a
+  64 KB table of slices beside the 16 KB of counts). A variant in which each thread writes a band
+  of digits and reads all the keys was worse (knock 15.0 → 27.8 ms).
+- **raster, 2 threads:** whole rows of tiles dealt by pairs, against tiles claimed one at a time:
+  +5–7% on the stage, much of it the 1-thread loss below. The first version (contiguous bands,
+  as bin's) cost up to +40% (saint-germain 44.6 → 62.0 ms), so the rows are dealt out instead.
+- **project, 2 threads:** chunks dealt in turn against claimed chunks: +1–9% on the stage in the
+  table (bicycle 33.3 → 36.3 ms); in a direct A/B of the two static versions, dealing in turn was
+  within noise of the starting build (bicycle 35–39 against 35–40 ms, synth_big 64–71 against
+  64–67).
+- **small scenes:** each stage starts its threads (`thread::join`) instead of waking a pool;
+  synth_small at 2 threads went 3.0 → 3.3 ms (+11%; +20% in another run), spread over the
+  stages.
+- **1 thread: the raster, +5–9%; the total +3.5–5%.** No thread is started. Most of it is
+  the transmutes' replacement: on saint-germain camera 0, 1 thread, the raster took 81–83 ms in
+  the starting build, 87–93 with `as_array()[k]` and 82.5–84.5 with the transmutes put back (a
+  measurement only). Reading the lanes with `to_array()[k]` (92–99), copying the groups into
+  `[[f32; 8]; 8]` (89–93) or writing a flat `[f32; 64]` (93–102) were worse. A
+  hand proof of the transmute (`draw_all-transmute-*` in `Invariants.antt`) would win it back.
+
+The machine was noisy throughout (the other agent's three processes on CPUs 2–3): the same A/B
+pair moved by up to 15% from one minute to the next, so differences under about 5% are not
+resolved.
+
+The faster, unprovable version is the starting commit's (`threads.rt`, `Frame::project`,
+`raster`, `bins::sort` at 67c23a720); it was not kept beside the new one, since keeping it in the
+crate would keep the raw-pointer statement that no rule proves. Ways to win the sort back,
+untried: a scatter whose per-digit cursor is an index into one `&mut [u64]` per thread built from
+the runs' lengths (`Slots`-like), or the scatter in an `asm fn`.
+
+### Two overflows found and fixed
+
+Both are reachable from `Tame` inputs; neither touches the test scenes (same bytes):
+
+- **pairs beyond 2³².** `bin` summed the pairs of all tiles in a u32. A tame scene can have more
+  than 2³² (splat, tile) pairs: a picture of 32768 × 32768 has 2²⁰ tiles, so about 4100
+  Gaussians of scale 4096 in front of the camera, each covering it, give over 2³². The sum then
+  wrapped, the lists' starts were wrong, and (through the old raw pointers) threads wrote outside
+  `list`. Now the sum is a u64; past u32::MAX `bin` makes no lists, the frame is `crowded`, and
+  `render` falls back to `plain::render` (whose contract is stricter than `render`'s).
+- **`Place::at` beyond 2²⁸.** `at` packs the worker in 4 bits and the start of the splat's rows
+  in its worker's `ranges` in 28. A worker's `ranges` grows by one entry per row of tiles of each
+  splat more than one tile wide and high, up to 512 a splat on a tall picture, so about 520 000
+  such splats on one thread pass 2²⁸ and `at` overlapped the worker bits. Now `project_all` reports
+  the chunk as wild past 2²⁸ (fallback to plain), and `project` clamps the threads to 16 (the 4
+  bits); render uses 8.
+
+### The goals now
+
+Open goals, all of them safety goals (no stage has a contract yet). Every row is `fast.dev` on
+the whole crate:
+
+| tree | open goals | functions |
+|---|---|---|
+| start (67c23a720, no tactic), plus 4 statements no rule proves | 845 | 35 |
+| threads without raw pointers, IO gone, `auto` as the default tactic | 724 | 30 |
+| transmutes gone, clauses on `threads::each`, the overflow fixes | 705 | 29 |
+| `project.rt` in the Rust dialect (as plain's `project.rt` is) | 243 | 16 |
+| `requires` on `Tile::start`, `draw`, `draw_all`, `develop` (tile sizes) | 239 | 14 |
+| project's chunks dealt in turn (fewer `take`s and index goals) | 234 | 14 |
+
+**Read the last line with care.** In the dialect an overflow or a bad index aborts at run time,
+a float cast rounds, and a NaN is not a goal at each operator: the contracts have to rule NaNs
+out instead (plain does the same, see its `lib.rt`). So 462 goals did not get proofs: 300 NaN goals
+and ~180 cast goals move into the contracts of `project` (finite, bounded splats from a tame
+scene), and ~40 overflow and index goals of `project` become checks that abort. It cost nothing
+measurable in `project`. In `raster.rt` the dialect's checks cost about 6% of the raster (bicycle,
+1 thread, 132 → 140 ms), so `raster.rt` stays plain Rattle and keeps its goals. Removing the one
+`#![dialect(Rust)]` line in `project.rt` brings the 705 back.
+
+By function and kind, on the current tree:
+
+| function | open | (a) arithmetic: overflow, index, cast, NaN | (b) structural | (d) picture |
+|---|---|---|---|---|
+| `raster::Tile::draw_all` | 47 | 45 (24 NaN, 15 casts, 6 overflow, 2 index) | 2 (ids < splats) | |
+| `bins::sort` | 40 | 35 | 5 (key ≥ base, runs' lengths) | |
+| `Frame::raster` | 37 | 29 | 8 (starts in range, rows' lengths) | |
+| `bins::bin` | 36 | 32 | 4 (slots inside the band's run) | |
+| `Frame::project` | 23 | 12 | 11 (the `take`s, chunk slots) | |
+| `Frame::probe` (debugging only) | 15 | 15 | | |
+| `raster::Tile::develop` | 10 | 10 | | |
+| `Frame::sort` | 7 | 4 | 3 (`visible ≤` the buffers) | |
+| `bins::scatter_runs` | 6 | 4 | 2 (the histogram counts exactly) | |
+| `bins::scatter` | 5 | 3 | 2 (the same) | |
+| `bins::part` | 5 | 5 (n·(i+1)/parts ≤ n) | | |
+| `render`, `render_capped` | 2 | | | 2 |
+| `Frame::bin` | 1 | | 1 | |
+| **total** | **234** | **~194** | **~38** | **2** |
+
+(c), real-number facts, has no goal yet: those come with the contracts. The `each-requires-*`
+goals are the threads' bodies' own goals, which `each`'s `requires` hands to the caller; they are
+counted by what they ask.
+
+**(e) false as written, but not bugs:** in plain Rattle `x as f32` on an f64 asks that x be an
+f32 exactly, and `v as u8` on a float that v be whole. `draw_all` has 6 such f64 → f32 casts
+(`centre`, `s`, `dy`, `line8`, `base8`, `span`), which round on purpose, and `develop` 3 casts to u8 of
+255 v + 1/2, which truncate on purpose. These goals are false for most inputs. The code does what
+NOTES says (the compiled cast rounds or truncates), but the proved build needs a cast that says
+so: the dialect, or the rounding cast that the dialect's `as` calls (`FloatCast` in
+`rattle/library/core/src/num/casts.rt`, no precondition, `IsRounded binary32`; whether plain
+Rattle code can name it was not checked).
+
+Nothing else looked false. In particular the shifts (`hit << (first + 8 j)`, below 64 as the rows
+of a tile are), `key − base` (base is the least key), and the u32 counts per tile (≤ the
+Gaussians, below 2³² under Tame) all hold given invariants that the code keeps.
+
+### What each class needs
+
+- **(a), the cheap part.** Loop invariants with the bounds the code keeps (rows < 64, v < 2,
+  `next ≤ 128`, `first + 8 j ≤ last ≤ 63`), and `requires` on the small functions (`part`:
+  i < parts and n·parts < 2⁶⁴, plus a lemma that n·i / parts is monotone in i; `Tile::draw`:
+  k < 128; `develop`: y0 + rows ≤ 64 and x0 + columns ≤ width). The camera's size (≤ 32768, so
+  width · height < 2³⁰) has to reach `Frame`'s methods, either as a `requires` (they are `pub`,
+  and the demo calls them) or as an invariant of `Frame`. The NaN goals of `draw_all` need the
+  splats' fields to be finite and bounded, which is a contract of `project` (below).
+- **(b).** Mostly lengths: that the parts `take`n add up to the buffer (sums of `part`), that the
+  histogram counts the keys exactly (so each run is filled exactly), that `project`'s per-tile
+  counts are the pairs that `bin` writes (FACT counts), and `visible ≤` the lengths of `found`,
+  `places` and `keys` (an invariant of `Frame`, or `Frame` split so that each stage returns what
+  the next reads). Then the sort's permutation and stability (as `plain`'s `arrange` and the
+  library's sort proofs, `rattle/library/core/proofs/Sequences`).
+- **(d).** `render`'s two `returns`, which need everything: the stage contracts below and the
+  error budget of this file.
+
+### The contracts to state (not yet written)
+
+None is stated yet: a contract written now would only add goals that nothing closes, and each
+needs predicates in `specs/` tied to `model/specs` and to plain's `Refines.antt`. In the order a
+proof needs them, each true for every tame input as far as this round can see:
+
+1. `project::project_all` (per chunk): for each Gaussian g of the chunk, either it is culled
+   (`Culled`, or o ≤ 1/255, or its box holds no pixel centre) and has no splat, or its `Splat`
+   shadows the spec's splat: centre within the bound of plain's `Centre`, w, iw, ic as the
+   footprint of FACT q-region within a relative 2·10⁻⁷, `reach` within 2·10⁻⁷ of 2 ln(255 o),
+   `fade` within 4.4·10⁻⁷ of ln(o)/8, colour within plain's `Hue` (and `wild` set if above 16384);
+   its key is the f32 bits of its f64 depth above its slot; its `Place`'s box and rows of
+   columns cover every tile its region meets (FACT bins), and the per-tile counts grow by exactly
+   the tiles listed. All fields finite (this is what removes the NaN goals downstream).
+2. `bins::sort`: the result is a stable permutation of the visible keys, sorted by their upper
+   32 bits (FACT order).
+3. `Frame::sort`'s gather: `places[k]` is the place of the k-th key.
+4. `bins::bin`: for each tile t, `list[starts[t]..starts[t+1]]` is the ids of the places whose
+   box and columns meet t, in the order of `places` (FACT counts, bins).
+5. `raster::Tile::draw_all` then `develop`: each pixel of the tile is the byte of a value that a
+   strict picture at ε allows for that pixel with the tile's list as its splats in that order
+   (FACT q-region, vectors, rows, exp, stop, develop, and the sums).
+6. `render`: from 1–5, `picture (strict (1 ÷ 1000))`, and from the fallbacks' contracts.
+
+The ray tracer's `fast/specs/Bands.antt` and `Threads.antt` show the shape for the threads: a
+per-part `ensures` that `each` composes. `each` would need an `ensures` over all parts
+(`F-Fn.post work (i, w)` for each i), which it does not state yet.
+
+### Estimate of what is left
+
+Class (a) and the length parts of (b): one to two weeks of the usual loop (invariants first,
+twenty runs a function), most of it in `draw_all`, `sort` and `bin`. The stage contracts 1–4 and
+their proofs: a few weeks, reusing plain's `Refines` and `facts`. Contract 5 and the float error
+budget (rows in f32, `exp16`, the f32 sums, the lazy stop) are the bulk: weeks to months, and the
+part most likely to need code changes (margins, or f64 where f32 can't be bounded cleanly).
 
 ## The spec, from a fast renderer's side
 
@@ -214,6 +461,9 @@ the light still to come. The default mode needed no change for them: it never sk
 kept the full f32 key, and its lazy stop already tested the light carried, not T(1 − α).
 
 ## Correctness gate
+
+Round four (threads without raw pointers): every picture the same bytes as before at 1, 2, 3 and 4
+threads, and `gate.sh` with THREADS="1 2" pinned to CPUs 0–1 passed 52 of 52 (exit 0).
 
 `bench/tools/gate.sh [--cap] [scene ...]` renders every camera of every scene, at 1, 3 and 4
 threads, in the default mode (or with `--cap` the capped mode). It passes a picture when no
@@ -259,6 +509,9 @@ numbers, so the failure is not new, but it is a failure of the gate as written, 
 one: the gate has no allowance for it.
 
 ## Results
+
+Round four's threads changed the times; its numbers are in Proof, above. What follows is round
+three's.
 
 Taken with `bench/tools/times.sh` at the end of round three's log. 1920×1080 (synth_small
 640×360). Each system is run twice in turn (A, B, A, B), 7 frames a run; the table has the mean

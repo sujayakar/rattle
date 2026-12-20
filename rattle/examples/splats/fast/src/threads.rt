@@ -1,195 +1,55 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Running one piece of work on each of a few threads, and the shared memory that they write to
-//! in places that don't overlap.
+//! Running one piece of work on each of a few threads. Each thread gets a part of its own: the
+//! callers split their buffers into disjoint `&mut` parts (with `split_at_mut`) before the work
+//! starts, so nothing here shares memory but by `&`, and nothing needs a raw pointer. The threads
+//! are scoped (`std::thread::join`), made for each piece of work and joined before it returns.
 
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 
-/// Threads kept from one piece of work to the next, which each run a share of it.
-pub struct Pool {
-    inner: Arc<Inner>,
-    handles: Vec<JoinHandle<()>>,
+/// Calls `work(i, &mut parts[i])` for every i, each on a thread of its own (this one does the
+/// last), and returns once all have returned.
+pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
+    requires { (a : _) → F-Fn.pre work.now a }
+{
+    each_from(0, parts, work)
 }
 
-#[derive(Drop)]
-struct Inner {
-    state: Mutex<State>,
-    wake: Condvar,
-    done: Condvar,
-    /// Copies of the state's generation and pending count, to spin on before sleeping.
-    generation: AtomicU64,
-    pending: AtomicUsize,
+/// `each`, for the parts from `first` on of a larger set.
+fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W], work: &F)
+    requires { (a : _) → F-Fn.pre work.now a }
+    requires { first + length parts.old < 2 ^ 64 }
+{
+    let n = parts.len();
+    if n == 0 {
+        return;
+    }
+    if n == 1 {
+        work(first, &mut parts[0]);
+        return;
+    }
+    let middle = n / 2;
+    let (low, high) = parts.split_at_mut(middle);
+    thread::join(
+        move ||
+            requires { (a : _) → F-Fn.pre work.now a }
+            requires { first + length low.old < 2 ^ 64 }
+        { each_from(first, low, work) },
+        move ||
+            requires { (a : _) → F-Fn.pre work.now a }
+            requires { first + middle + length high.old < 2 ^ 64 }
+        { each_from(first + middle, high, work) },
+    );
 }
 
-/// How many times a thread checks for work, or for the end of it, before it sleeps.
-const SPINS: u32 = 2000;
-
-#[derive(Drop)]
-struct State {
-    call: fn(*const u8, usize),
-    data: *const u8,
-    /// Rises with each piece of work.
-    generation: u64,
-    quit: bool,
-}
-
-unsafe impl Send for State {}
-
-fn nothing(_data: *const u8, _i: usize) {}
-
-/// Calls the closure at `data`, of type F, with i.
-fn trampoline<F: Fn(usize) + Sync>(data: *const u8, i: usize) {
-    let work = unsafe { &*(data as *const F) };
-    work(i)
-}
-
-impl Pool {
-    /// A pool of `size` threads: this one and size − 1 more.
-    pub fn new(size: usize) -> Pool {
-        let inner = Arc::new(Inner {
-            state: Mutex::new(State { call: nothing, data: core::ptr::null(), generation: 0, quit: false }),
-            wake: Condvar::new(),
-            done: Condvar::new(),
-            generation: AtomicU64::new(0),
-            pending: AtomicUsize::new(0),
-        });
-        let mut handles = Vec::new();
-        let mut i = 1;
-        while i < size {
-            let inner = inner.clone();
-            handles.push(thread::spawn(move || serve(inner, i)));
-            i += 1;
-        }
-        Pool { inner, handles }
-    }
-
-    pub fn size(&self) -> usize {
-        self.handles.len() + 1
-    }
-
-    /// Calls `work(i)` for every i below the size, each on a thread of its own, and returns once
-    /// all have returned.
-    pub fn run<F: Fn(usize) + Sync>(&self, work: &F) {
-        if self.handles.len() == 0 {
-            work(0);
-            return;
-        }
-        {
-            let mut state = self.inner.state.lock();
-            state.call = trampoline::<F>;
-            state.data = work as *const F as *const u8;
-            state.generation += 1;
-            self.inner.pending.store(self.handles.len(), Ordering::Release);
-            self.inner.generation.store(state.generation, Ordering::Release);
-            self.inner.wake.notify_all();
-        }
-        work(0);
-        let mut spins = 0;
-        while self.inner.pending.load(Ordering::Acquire) > 0 && spins < SPINS {
-            core::hint::spin_loop();
-            spins += 1;
-        }
-        let mut state = self.inner.state.lock();
-        while self.inner.pending.load(Ordering::Acquire) > 0 {
-            state = self.inner.done.wait(state);
-        }
-        state.call = nothing;
-        state.data = core::ptr::null();
-    }
-
-    /// Calls `work(i, &mut workers[i])` for every i, each on a thread of its own. There are as
-    /// many workers as threads.
-    pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(&self, workers: &mut [W], work: &F) {
-        if workers.len() == 1 {
-            work(0, &mut workers[0]);
-            return;
-        }
-        let shared = Shared::new(workers);
-        let n = workers.len();
-        self.run(&|i: usize| {
-            if i < n {
-                work(i, unsafe { &mut shared.part(i, 1)[0] });
-            }
-        });
-    }
-}
-
-fn serve(inner: Arc<Inner>, i: usize) {
-    let mut seen = 0;
-    loop {
-        let mut spins = 0;
-        while inner.generation.load(Ordering::Acquire) == seen && spins < SPINS {
-            core::hint::spin_loop();
-            spins += 1;
-        }
-        let (call, data) = {
-            let mut state = inner.state.lock();
-            while state.generation == seen && !state.quit {
-                state = inner.wake.wait(state);
-            }
-            if state.quit {
-                return;
-            }
-            seen = state.generation;
-            (state.call, state.data)
-        };
-        call(data, i);
-        if inner.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _state = inner.state.lock();
-            inner.done.notify_one();
-        }
-    }
-}
-
-impl Drop for Pool {
-    fn drop(&mut self) {
-        {
-            let mut state = self.inner.state.lock();
-            state.quit = true;
-            self.inner.wake.notify_all();
-        }
-        while let Some(handle) = self.handles.pop() {
-            handle.join();
-        }
-    }
-}
-
-/// The first of a slice's elements, for threads that each write elements that no other reads
-/// or writes (FACT shares in NOTES.md).
-pub struct Shared<T> {
-    at: *mut T,
-    len: usize,
-}
-
-impl<T> Clone for Shared<T> {
-    fn clone(&self) -> Shared<T> {
-        Shared { at: self.at, len: self.len }
-    }
-}
-
-impl<T> Copy for Shared<T> {}
-
-unsafe impl<T: Send> Send for Shared<T> {}
-
-unsafe impl<T: Send> Sync for Shared<T> {}
-
-impl<T> Shared<T> {
-    pub fn new(slice: &mut [T]) -> Shared<T> {
-        Shared { at: slice.as_mut_ptr(), len: slice.len() }
-    }
-
-    /// Writes element i, which no other thread touches.
-    #[inline(always)]
-    pub unsafe fn put(self, i: usize, value: T) {
-        unsafe { self.at.add(i).write(value) }
-    }
-
-    /// Elements `start` to `start + len`, which no other thread touches.
-    #[inline(always)]
-    pub unsafe fn part<'a>(self, start: usize, len: usize) -> &'a mut [T] {
-        unsafe { core::slice::from_raw_parts_mut(self.at.add(start), len) }
-    }
+/// The first `len` elements of `*rest`, which is left with the others.
+#[inline(always)]
+pub fn take<'a, T>(rest: &mut &'a mut [T], len: usize) -> &'a mut [T]
+    requires { len ≤ length rest.old.old }
+{
+    let all = core::mem::take(rest);
+    let (part, others) = all.split_at_mut(len);
+    *rest = others;
+    part
 }

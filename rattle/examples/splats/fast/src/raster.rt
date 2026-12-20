@@ -16,7 +16,6 @@
 //! light left is the background's weight wherever the pixel stopped (FACT stop in NOTES.md).
 
 use crate::project::{Splat, TILE, WIDE};
-use crate::threads::Shared;
 use core::simd::StdFloat;
 use core::simd::prelude::*;
 use model::{Color, Rgb};
@@ -84,7 +83,9 @@ impl Tile {
     /// Starts the tile whose first pixel is column x0 and row y0, of which `columns` by `rows`
     /// are in the picture.
     #[inline(always)]
-    fn start(&mut self, columns: u32, rows: u32) {
+    fn start(&mut self, columns: u32, rows: u32)
+        requires { columns ≤ 16 }
+    {
         let zero = f32x8::splat(0.0);
         let lanes = f32x8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
         let mut reaching = [0u64; ACROSS];
@@ -138,7 +139,9 @@ impl Tile {
     /// and `scale` is −1 / (16 w), so that y = fade − q/16 and α = e^(8 y) (FACT exp). `red`,
     /// `green` and `blue` hold the splat's colour in every lane.
     #[inline(always)]
-    fn draw(&mut self, k: usize, dx: f32x8, span: f32, scale: f32x8, base: f32x8, red: f32x8, green: f32x8, blue: f32x8) {
+    fn draw(&mut self, k: usize, dx: f32x8, span: f32, scale: f32x8, base: f32x8, red: f32x8, green: f32x8, blue: f32x8)
+        requires { k < 128 }
+    {
         let dx2 = dx * dx;
         let inside = dx2.simd_lt(f32x8::splat(span));
         // fade − q/16
@@ -159,7 +162,9 @@ impl Tile {
 
     /// Draws the splats of `list`, in order, over the tile at (x0, y0) with `columns` by `rows`
     /// of its pixels in the picture.
-    pub fn draw_all(&mut self, splats: &[Splat], list: &[u32], x0: u32, y0: u32, columns: u32, rows: u32) {
+    pub fn draw_all(&mut self, splats: &[Splat], list: &[u32], x0: u32, y0: u32, columns: u32, rows: u32)
+        requires { columns ≤ 16 × 1 ≤ rows × rows ≤ 64 }
+    {
         self.start(columns, rows);
         let lanes = f32x8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
         let mut sides = [lanes; ACROSS];
@@ -266,9 +271,6 @@ impl Tile {
             // worked out in f64, row by row.
             let far = (splat.x - fx0).abs() + splat.s.abs() * (top - (splat.y - fy0)).abs().max((bottom - (splat.y - fy0)).abs());
             if far < 256.0 {
-                let lines: [f32; 8 * GROUPS] = unsafe { core::mem::transmute(lines) };
-                let spans: [f32; 8 * GROUPS] = unsafe { core::mem::transmute(spans) };
-                let bases: [f32; 8 * GROUPS] = unsafe { core::mem::transmute(bases) };
                 let mut v = 0;
                 while v < ACROSS {
                     let mut m = reached[v];
@@ -276,7 +278,9 @@ impl Tile {
                         let row = m.trailing_zeros() as usize;
                         m &= m - 1;
                         let r = row - first as usize;
-                        self.draw(v * TILE as usize + row, sides[v] - f32x8::splat(lines[r]), spans[r], scale, f32x8::splat(bases[r]), red, green, blue);
+                        let (g, k) = (r / 8, r % 8);
+                        let (line, span, base) = (lines[g].as_array()[k], spans[g].as_array()[k], bases[g].as_array()[k]);
+                        self.draw(v * TILE as usize + row, sides[v] - f32x8::splat(line), span, scale, f32x8::splat(base), red, green, blue);
                     }
                     v += 1;
                 }
@@ -303,13 +307,15 @@ impl Tile {
         }
     }
 
-    /// Writes the tile's pixels, with the background behind them, into `out`, the picture's rows
-    /// from y0 on, `width` pixels each.
-    pub fn develop(&self, out: Shared<Color>, width: u32, x0: u32, y0: u32, columns: u32, rows: u32, background: Rgb) {
+    /// Writes the tile's pixels, with the background behind them, into `out`, rows of `width`
+    /// pixels each, from its row y0 on.
+    pub fn develop(&self, out: &mut [Color], width: u32, x0: u32, y0: u32, columns: u32, rows: u32, background: Rgb)
+        requires { rows ≤ 64 }
+    {
         let mut r = 0;
         while r < rows {
-            // This tile's part of the row, which only it writes (FACT shares).
-            let line = unsafe { out.part(((y0 + r) * width + x0) as usize, columns as usize) };
+            let at = ((y0 + r) * width + x0) as usize;
+            let line = &mut out[at..at + columns as usize];
             let mut v = 0;
             while v < ACROSS as u32 {
                 let k = (TILE * v + r) as usize;

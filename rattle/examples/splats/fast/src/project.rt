@@ -17,6 +17,12 @@
 //! α = o exp(−q/2) is above 1/255, and at 9 the spec allows a skip; so the pixels drawn are
 //! the ones the spec must draw and some of the ones it may (FACT q-region in NOTES.md).
 
+// Like plain's, this module is in the Rust dialect: an overflow or a bad index aborts, a float
+// cast rounds (or saturates, to an integer), and a NaN is ruled out by the contracts rather than
+// at each operator. It costs nothing measurable here (NOTES.md, Proof); in raster.rt the checks
+// cost about 6%, so that module is plain Rattle.
+#![dialect(Rust)]
+
 use core::simd::prelude::*;
 use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
@@ -436,7 +442,7 @@ pub fn project(
     let (x1, y1) = (tile_of(right, WIDE, view.columns), tile_of(bottom, TILE, view.rows));
     let mut at = 0;
     if x0 != x1 && y0 != y1 {
-        at = (worker << 28) | ranges.len() as u32;
+        at = (worker << 28) | (ranges.len() & 0x0fff_ffff) as u32;
         let (w, ic, reach, hy) = (splat.w as f64, splat.ic as f64, splat.reach as f64, splat.hy as f64);
         let widest = ((b * (reach / a).sqrt()) as f32) as f64;
         let mut ty = y0 as u32;
@@ -467,7 +473,8 @@ macro_rules! four {
 /// Projects `gaussians`, the scene's from slot `first` on, four at a time: the visible ones'
 /// splats, places and keys go to the starts of `splats`, `places` and `keys`, in order. The same
 /// arithmetic as `project`, lane by lane, but for rounding. Returns how many are visible, and the
-/// least and greatest bits of their depths, and whether some colour is too bright for an f32.
+/// least and greatest bits of their depths, and whether some colour is too bright for an f32 or
+/// the worker's `ranges` too long for a `Place`'s 28 bits (either way `render` falls back to plain).
 pub fn project_all(
     view: &View,
     gaussians: &[Gaussian],
@@ -482,6 +489,7 @@ pub fn project_all(
     let n = gaussians.len();
     let (mut count, mut low, mut high) = (0, u32::MAX, 0u32);
     let mut bright = 0.0f64;
+    let mut crowded = false;
     let lane_index = f64x4::from_array([0.0, 1.0, 2.0, 3.0]);
     let splat = |v: f64| f64x4::splat(v);
     let mut i = 0;
@@ -613,7 +621,10 @@ pub fn project_all(
             let mut at = 0;
             let across = view.columns as usize;
             if x0 != x1 && y0 != y1 {
-                at = (worker << 28) | ranges.len() as u32;
+                // `at` has 28 bits for the start in `ranges`; past that the frame is crowded,
+                // and `render` falls back to plain.
+                crowded |= ranges.len() >= 1 << 28;
+                at = (worker << 28) | (ranges.len() & 0x0fff_ffff) as u32;
                 let (wf, icf, reachf, hyf) = (record.w as f64, record.ic as f64, record.reach as f64, record.hy as f64);
                 let widest = (widest[l] as f32) as f64;
                 let mut ty = y0 as u32;
@@ -653,5 +664,5 @@ pub fn project_all(
         i += 4;
     }
     // Above 16384 an f32 colour may be off by more than 1/1000.
-    (count, low, high, bright > 16384.0)
+    (count, low, high, bright > 16384.0 || crowded)
 }

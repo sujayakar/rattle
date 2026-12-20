@@ -15,11 +15,10 @@ mod project;
 mod raster;
 mod threads;
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use model::{Camera, Color, Scene};
 use project::{Place, Splat, TILE, View, WIDE};
 use raster::Tile;
-use threads::{Pool, Shared};
+use threads::take;
 
 ghost { from Rattle.model.specs.May use ◌∈◌ };
 ghost { from Rattle.model.specs.Picture use picture, standard, strict, ◌÷◌ };
@@ -51,7 +50,12 @@ where
 }
 
 /// The picture, with regions stopped at q = 9 or not.
-fn draw(scene: &Scene, camera: &Camera, capped: bool) -> Vec<Color> {
+fn draw<level l>(scene: &Scene, camera: &Camera, capped: bool) -> Vec<Color>
+where
+    l >= 1,
+    logic l
+    requires { Tame scene.now camera.now }
+{
     // The error budget needs every term of the sum at a pixel to be at least 0 (NOTES.md):
     // colours are, but a background may not be, and then plain draws the picture. Plain's
     // picture is strict at 1/1000000, so it is strict and standard at 1/1000 too.
@@ -59,20 +63,24 @@ fn draw(scene: &Scene, camera: &Camera, capped: bool) -> Vec<Color> {
     if back.red < 0.0 || back.green < 0.0 || back.blue < 0.0 {
         return plain::render(scene, camera);
     }
-    let threads = match std::thread::available_parallelism() {
-        Ok(n) => n.get() as u32,
-        Err(_) => 1,
-    };
+    // Asking the system how many cores there are is IO, which a contract can't speak of; the
+    // pictures are the same bytes at any number of threads.
     let mut frame = Frame::new();
     frame.capped = capped;
-    frame.project(scene, camera, threads);
+    frame.project(scene, camera, THREADS);
     if frame.wild() {
         return plain::render(scene, camera);
     }
     frame.sort();
     frame.bin();
+    if frame.crowded {
+        return plain::render(scene, camera);
+    }
     frame.raster()
 }
+
+/// How many threads `render` uses.
+const THREADS: u32 = 8;
 
 /// How many Gaussians a thread projects at a time.
 pub(crate) const CHUNK: usize = 2048;
@@ -111,11 +119,37 @@ impl Worker {
     }
 }
 
+/// One thread's part of the projection: its worker and its chunks.
+#[derive(Drop)]
+struct Projecting<'a> {
+    worker: &'a mut Worker,
+    ranges: &'a mut Vec<u32>,
+    chunks: Vec<Chunk<'a>>,
+}
+
+/// A chunk of the scene: its index, its slots, and where its count of visible splats goes.
+#[derive(Drop)]
+struct Chunk<'a> {
+    index: usize,
+    splats: &'a mut [Splat],
+    places: &'a mut [Place],
+    keys: &'a mut [u64],
+    count: &'a mut u32,
+}
+
+/// One thread's part of the drawing: rows of tiles, each with its rows of the picture.
+#[derive(Drop)]
+struct Drawing<'a> {
+    worker: &'a mut Worker,
+    rows: Vec<(u32, &'a mut [Color])>,
+}
+
 /// Room for one picture's work, kept from one picture to the next.
 #[derive(Drop)]
 pub struct Frame {
     camera: Option<Camera>,
-    pool: Pool,
+    /// How many threads each stage uses.
+    threads: usize,
     workers: Vec<Worker>,
     /// The splats, at the slot of their Gaussian's worker's part, and their places, and then the
     /// places in depth order.
@@ -132,6 +166,9 @@ pub struct Frame {
     list: Vec<u32>,
     visible: usize,
     pairs: usize,
+    /// Whether there are too many pairs of a splat and a tile to list (then `raster` draws
+    /// nothing).
+    pub crowded: bool,
     pub stats: [u64; 4],
     /// Whether to stop each region at q = 9, as the spec allows, rather than at α = 1/255. It is
     /// faster, and further from the reference. False unless set.
@@ -146,7 +183,7 @@ impl Frame {
     pub fn new() -> Frame {
         Frame {
             camera: None,
-            pool: Pool::new(1),
+            threads: 1,
             workers: Vec::new(),
             found: Vec::new(),
             found_places: Vec::new(),
@@ -159,6 +196,7 @@ impl Frame {
             list: Vec::new(),
             visible: 0,
             pairs: 0,
+            crowded: false,
             stats: [0; 4],
             capped: false,
             timing: [0.0; 6],
@@ -187,10 +225,9 @@ impl Frame {
 
     /// Projects the scene's Gaussians, with `threads` threads for this and the later stages.
     pub fn project(&mut self, scene: &Scene, camera: &Camera, threads: u32) {
-        let threads = threads.max(1) as usize;
-        if self.pool.size() != threads {
-            self.pool = Pool::new(threads);
-        }
+        // A `Place` has 4 bits for its worker.
+        let threads = threads.max(1).min(16) as usize;
+        self.threads = threads;
         while self.workers.len() < threads {
             self.workers.push(Worker::new());
             self.ranges.push(Vec::new());
@@ -223,43 +260,78 @@ impl Frame {
             self.keys.resize(n, 0);
             self.spare.resize(n, 0);
         }
-        let (found, found_places, keys) = (Shared::new(&mut self.found), Shared::new(&mut self.found_places), Shared::new(&mut self.keys));
-        let all_ranges = Shared::new(&mut self.ranges);
         let gaussians = &scene.gaussians[..];
-        // Threads take chunks of the scene as they come free; a chunk's visible splats go to
-        // the start of the chunk's own slots.
+        // Each thread takes a run of whole chunks of the scene; a chunk's visible splats go to
+        // the start of the chunk's own slots, so its part of each buffer is its own.
         let chunks = (n + CHUNK - 1) / CHUNK;
         let tiles = (((camera.width + WIDE - 1) / WIDE) * ((camera.height + TILE - 1) / TILE)) as usize;
         self.found_counts.clear();
         self.found_counts.resize(chunks, 0);
-        let counts = Shared::new(&mut self.found_counts);
-        let next = AtomicU32::new(0);
-        self.pool.each(&mut self.workers, &|i: usize, worker: &mut Worker| {
-            let ranges = unsafe { &mut all_ranges.part(i, 1)[0] };
+        // Chunks are dealt out in turn, chunk j to thread j % threads, so that each thread gets
+        // some of every part of the scene (whole runs were uneven: culled Gaussians cost less).
+        let mut parts: Vec<Projecting> = Vec::with_capacity(threads);
+        {
+            let (mut workers, mut ranges) = (&mut self.workers[..], &mut self.ranges[..]);
+            let mut i = 0;
+            while i < threads {
+                parts.push(Projecting {
+                    worker: &mut take(&mut workers, 1)[0],
+                    ranges: &mut take(&mut ranges, 1)[0],
+                    chunks: Vec::with_capacity(chunks / threads + 1),
+                });
+                i += 1;
+            }
+            let (mut splats, mut places, mut keys) = (&mut self.found[..n], &mut self.found_places[..n], &mut self.keys[..n]);
+            let mut counts = &mut self.found_counts[..];
+            let mut j = 0;
+            while j < chunks {
+                let length = (n - j * CHUNK).min(CHUNK);
+                parts[j % threads].chunks.push(Chunk {
+                    index: j,
+                    splats: take(&mut splats, length),
+                    places: take(&mut places, length),
+                    keys: take(&mut keys, length),
+                    count: &mut take(&mut counts, 1)[0],
+                });
+                j += 1;
+            }
+        }
+        threads::each(&mut parts, &|i: usize, part: &mut Projecting| {
+            let worker = &mut *part.worker;
+            let ranges = &mut *part.ranges;
             ranges.clear();
             worker.counts.clear();
             worker.counts.resize(tiles, 0);
             let (mut low, mut high) = (u32::MAX, 0u32);
             let mut wild = false;
-            loop {
-                let chunk = next.fetch_add(1, Ordering::Relaxed) as usize;
-                if chunk >= chunks {
-                    break;
-                }
-                let start = chunk * CHUNK;
-                let length = (n - start).min(CHUNK);
-                let (splats, places, keys) = unsafe { (found.part(start, length), found_places.part(start, length), keys.part(start, length)) };
-                let (count, chunk_low, chunk_high, chunk_wild) = project::project_all(&view, &gaussians[start..start + length], start, splats, places, keys, ranges, &mut worker.counts, i as u32);
+            let mut k = 0;
+            while k < part.chunks.len() {
+                let chunk = &mut part.chunks[k];
+                let start = chunk.index * CHUNK;
+                let length = chunk.splats.len();
+                let (count, chunk_low, chunk_high, chunk_wild) = project::project_all(
+                    &view,
+                    &gaussians[start..start + length],
+                    start,
+                    &mut *chunk.splats,
+                    &mut *chunk.places,
+                    &mut *chunk.keys,
+                    ranges,
+                    &mut worker.counts,
+                    i as u32,
+                );
                 low = low.min(chunk_low);
                 high = high.max(chunk_high);
                 wild |= chunk_wild;
-                unsafe { counts.put(chunk, count as u32) };
+                *chunk.count = count as u32;
+                k += 1;
             }
             worker.low = low;
             worker.high = high;
             worker.found = high >= low;
             worker.wild = wild;
         });
+        drop(parts);
         let mut visible = 0;
         let mut j = 0;
         while j < chunks {
@@ -275,7 +347,6 @@ impl Frame {
     /// Puts the visible splats' places in depth order.
     pub fn sort(&mut self) {
         let visible = self.visible;
-        let t0 = std::time::Instant::now();
         // Below about 100000 splats, waking the other threads costs more than they save.
         let parts = if visible < 100_000 { 1 } else { self.workers.len() };
         // The sort reads the bounds of the keys from the workers it is given, so the first holds
@@ -291,31 +362,37 @@ impl Frame {
             }
             i += 1;
         }
-        let in_spare = bins::sort(&self.pool, &mut self.workers[..parts], &self.found_counts, &mut self.keys, &mut self.spare, visible);
-        let t1 = std::time::Instant::now();
+        let in_spare = bins::sort(&mut self.workers[..parts], &self.found_counts, &mut self.keys, &mut self.spare, visible);
         // Splats in depth order, so that binning reads them in turn.
         let sorted = if in_spare { &self.spare[..] } else { &self.keys[..] };
-        let (from, places) = (&self.found_places[..], Shared::new(&mut self.places));
-        self.pool.each(&mut self.workers[..parts], &|i: usize, _worker: &mut Worker| {
+        let from = &self.found_places[..];
+        let mut pieces: Vec<&mut [Place]> = Vec::with_capacity(parts);
+        {
+            let mut rest = &mut self.places[..visible];
+            let mut i = 0;
+            while i < parts {
+                let (_, count) = bins::part(visible, i, parts);
+                pieces.push(take(&mut rest, count));
+                i += 1;
+            }
+        }
+        threads::each(&mut pieces, &|i: usize, places: &mut &mut [Place]| {
             // Copies of what the closure borrows, so that the stores below can't change them.
-            let (from, sorted, places) = (from, sorted, places);
+            let (from, sorted) = (from, sorted);
+            let places = &mut **places;
             let (start, count) = bins::part(visible, i, parts);
-            let places = unsafe { places.part(start, count) };
             let mut k = 0;
             while k < count {
                 places[k] = from[(sorted[start + k] & 0xffff_ffff) as usize];
                 k += 1;
             }
         });
-        let t2 = std::time::Instant::now();
-        self.timing[0] = (t1 - t0).as_secs_f64() * 1000.0;
-        self.timing[1] = (t2 - t1).as_secs_f64() * 1000.0;
     }
 
-    /// Lists each tile's splats.
+    /// Lists each tile's splats. If there are 2^32 pairs or more, it lists none and the frame is
+    /// crowded.
     pub fn bin(&mut self) {
-        self.pairs = bins::bin(
-            &self.pool,
+        let pairs = bins::bin(
             &mut self.workers,
             &self.places[..self.visible],
             &self.ranges,
@@ -324,6 +401,11 @@ impl Frame {
             &mut self.starts,
             &mut self.list,
         );
+        self.crowded = pairs.is_none();
+        self.pairs = match pairs {
+            Some(n) => n,
+            None => 0,
+        };
     }
 
     /// For debugging: the splats that tile of pixel (px, py) lists, in order, with their fields.
@@ -361,31 +443,97 @@ impl Frame {
             Some(c) => c,
             None => return Vec::new(),
         };
+        if self.crowded {
+            return Vec::new();
+        }
         let (width, height) = (camera.width, camera.height);
-        // Every pixel is written below, by the tile that holds it.
         let mut out: Vec<Color> = Vec::with_capacity((width * height) as usize);
-        unsafe { out.set_len((width * height) as usize) };
-        let next = AtomicU32::new(0);
-        let shared = Shared::new(&mut out);
+        out.resize((width * height) as usize, Color { red: 0, green: 0, blue: 0 });
         let (found, list, starts) = (&self.found[..], &self.list[..], &self.starts[..]);
-        let (columns_count, rows_count) = (self.columns, self.rows);
-        let tiles = columns_count * rows_count;
-        self.pool.each(&mut self.workers, &|_i: usize, worker: &mut Worker| {
-            worker.tile.stats = [0; 4];
-            loop {
-                // Tiles are taken one at a time, in rows.
-                let t = next.fetch_add(1, Ordering::Relaxed);
-                if t >= tiles {
-                    break;
+        let columns_count = self.columns;
+        // Each row of tiles is a run of whole rows of the picture. The rows of tiles are dealt
+        // out to the threads, the one with most pairs first, each to the thread with the fewest
+        // pairs so far; how they are dealt changes no pixel.
+        let rows_count = self.rows;
+        let threads = self.workers.len();
+        let mut order: Vec<u32> = Vec::with_capacity(rows_count as usize);
+        let mut r = 0;
+        while r < rows_count {
+            order.push(r);
+            r += 1;
+        }
+        let mut weights: Vec<u32> = Vec::with_capacity(rows_count as usize);
+        let mut r = 0;
+        while r < rows_count {
+            weights.push(starts[((r + 1) * columns_count) as usize] - starts[(r * columns_count) as usize]);
+            r += 1;
+        }
+        // Insertion sort, heaviest first: there are tens of rows.
+        let mut k = 1;
+        while k < order.len() {
+            let mut m = k;
+            while m > 0 && weights[order[m - 1] as usize] < weights[order[m] as usize] {
+                order.swap(m - 1, m);
+                m -= 1;
+            }
+            k += 1;
+        }
+        let mut owner: Vec<u32> = Vec::with_capacity(rows_count as usize);
+        owner.resize(rows_count as usize, 0);
+        let mut load: Vec<u64> = Vec::with_capacity(threads);
+        load.resize(threads, 0);
+        let mut k = 0;
+        while k < order.len() {
+            let mut least = 0;
+            let mut i = 1;
+            while i < threads {
+                if load[i] < load[least] {
+                    least = i;
                 }
-                let (tx, ty) = (t % columns_count, t / columns_count);
-                let (x0, y0) = (tx * WIDE, ty * TILE);
-                let (columns, rows) = ((width - x0).min(WIDE), (height - y0).min(TILE));
-                let list = &list[starts[t as usize] as usize..starts[t as usize + 1] as usize];
-                worker.tile.draw_all(found, list, x0, y0, columns, rows);
-                worker.tile.develop(shared, width, x0, y0, columns, rows, camera.background);
+                i += 1;
+            }
+            // A row costs a little even with no pairs.
+            load[least] += weights[order[k] as usize] as u64 + 64;
+            owner[order[k] as usize] = least as u32;
+            k += 1;
+        }
+        let mut parts: Vec<Drawing> = Vec::with_capacity(threads);
+        {
+            let mut workers = &mut self.workers[..];
+            while workers.len() > 0 {
+                let worker = &mut take(&mut workers, 1)[0];
+                parts.push(Drawing { worker, rows: Vec::new() });
+            }
+            let mut rest = &mut out[..];
+            let mut r = 0;
+            while r < rows_count {
+                let (top, bottom) = (r * TILE, ((r + 1) * TILE).min(height));
+                let pixels = take(&mut rest, ((bottom - top) * width) as usize);
+                parts[owner[r as usize] as usize].rows.push((r, pixels));
+                r += 1;
+            }
+        }
+        threads::each(&mut parts, &|_i: usize, part: &mut Drawing| {
+            let worker = &mut *part.worker;
+            worker.tile.stats = [0; 4];
+            let mut k = 0;
+            while k < part.rows.len() {
+                let row = &mut part.rows[k];
+                let (ty, pixels) = (row.0, &mut *row.1);
+                let mut tx = 0;
+                while tx < columns_count {
+                    let t = ty * columns_count + tx;
+                    let (x0, y0) = (tx * WIDE, ty * TILE);
+                    let (columns, rows) = ((width - x0).min(WIDE), (height - y0).min(TILE));
+                    let list = &list[starts[t as usize] as usize..starts[t as usize + 1] as usize];
+                    worker.tile.draw_all(found, list, x0, y0, columns, rows);
+                    worker.tile.develop(pixels, width, x0, 0, columns, rows, camera.background);
+                    tx += 1;
+                }
+                k += 1;
             }
         });
+        drop(parts);
         self.stats = [0; 4];
         let mut i = 0;
         while i < self.workers.len() {
