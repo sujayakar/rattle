@@ -26,9 +26,10 @@ ghost { from Rattle.model.specs.Tame use Within };
 ghost { from RattleSep.Proofs.Ieee.Class use NotNan };
 ghost { from Rattle.fast.types use project-Splat as SplatOf };
 ghost { from native.List use get_elem? };
-ghost { from Rattle.fast.specs.Tiles use Developed, Light, TileInput, Unsigned };
+ghost { from Rattle.fast.specs.Tiles use Developed, Fresh, Levels, Light, TileInput, Unsigned };
 ghost { from Rattle.model.types use Camera as CameraOf, Scene as SceneOf };
 ghost { from std.List use List };
+ghost { from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned };
 
 /// Vectors in a row of the tile (columns of vectors), and in the tile.
 const ACROSS: usize = (WIDE / 8) as usize;
@@ -95,6 +96,7 @@ impl Tile {
     #[inline(always)]
     fn start(&mut self, columns: u32, rows: u32)
         requires { columns ≤ 16 }
+        ensures { Fresh columns rows self.new.left self.new.red self.new.green self.new.blue }
     {
         let zero = f32x8::splat(0.0);
         let lanes = f32x8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
@@ -232,7 +234,8 @@ impl Tile {
             i += 1;
             let hy = splat.hy as f64;
             let top = (splat.y - hy - fy0).ceil().max(0.0);
-            let bottom = (splat.y + hy - fy0).floor().min(last_row);
+            // `.max(0.0)` turns a −0.0 (y and hy both −0.0) into +0.0, which `as` takes exactly.
+            let bottom = (splat.y + hy - fy0).floor().min(last_row).max(0.0);
             if !(top <= bottom) {
                 continue;
             }
@@ -395,6 +398,7 @@ impl Tile {
 #[inline(never)]
 fn far_reached(splat: &Splat, fx0: f64, fy0: f64, first: u32, last: u32, spans: &[f32; 8 * GROUPS], reached: &mut [u64; ACROSS])
     requires { Finite splat.now × Within (2 ^ 33) fx0 × Within (2 ^ 33) fy0 }
+    ensures low { (v w : ℕ) → get_elem? reached.new v ≡ Some w → w % 2 ^ first ≡ 0 }
 {
     let mut v = 0;
     while v < ACROSS {
@@ -428,7 +432,9 @@ fn larger(a: f32x8, b: f32x8) -> f32x8 {
 /// 255 clamp(v, 0, 1) + 1/2 in each lane, whose integer part is round(255 clamp(v, 0, 1)), ties
 /// up.
 #[inline(always)]
-fn levels(v: f32x8) -> [f32; 8] {
+fn levels(v: f32x8) -> [f32; 8]
+    ensures { Levels v result }
+{
     let clamped = v.simd_max(f32x8::splat(0.0)).simd_min(f32x8::splat(1.0));
     (f32x8::splat(255.0) * clamped + f32x8::splat(0.5)).to_array()
 }
@@ -445,6 +451,8 @@ fn round32(x: f64) -> f32
 /// The whole part of v, saturated to 0..255: the byte of 255 v + 1/2 that `develop` means (a plain
 /// `as` would ask that v be whole already).
 #[inline(always)]
-fn byte(v: f32) -> u8 {
+fn byte(v: f32) -> u8
+    ensures { result ≡ float_as_unsigned 8 v }
+{
     FloatCast::cast(v)
 }

@@ -1,0 +1,91 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `draw_all`'s `row - first`: the bits of `reached[v]` below `first` stay clear (`Low`), through
+-- the rows loop's `|=` of `hit << (first + 8 j)`, `far_reached` (its `low`), the `&=` of the
+-- mask and `m &= m − 1`, so a set bit's row, `m.trailing_zeros()`, is at least `first`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Reached ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌, bit_and, bit_or
+from std.Bool use false
+from std.Path use subst, sym, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.List use List
+from native.List use get_elem?, replicate, set
+from native.Bits use
+    eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-mod-two-pow,
+    test_bit-mul-two-pow, test_bit_def, zero-test_bit
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from Rattle.core.specs.Numbers.Bits use TrailingZeros
+from Rattle.fast.crate.invariants use Low
+
+clear_below : (word bits i : ℕ) → word % 2 ^ bits ≡ 0 → i < bits → test_bit word i ≡ false
+clear_below word bits i e low = grind only (test_bit-mod-two-pow bits word i, e, zero-test_bit i, low)
+
+all_clear : (word bits : ℕ) → ((i : ℕ) → i < bits → test_bit word i ≡ false) → word % 2 ^ bits ≡ 0
+all_clear word bits each =
+    eq_of_test_bit-eq _ _ λ i. grind only (test_bit-mod-two-pow bits word i, each i, zero-test_bit i)
+
+low_or : (f a b : ℕ) → a % 2 ^ f ≡ 0 → b % 2 ^ f ≡ 0 → bit_or a b % 2 ^ f ≡ 0
+low_or f a b ha hb =
+    all_clear _ f λ i lt. grind only (test_bit-bit_or a b i, clear_below a f i ha lt, clear_below b f i hb lt)
+
+low_and : (f a b : ℕ) → a % 2 ^ f ≡ 0 → bit_and a b % 2 ^ f ≡ 0
+low_and f a b ha = all_clear _ f λ i lt. grind only (test_bit-bit_and a b i, clear_below a f i ha lt)
+
+low_and_is : (f a b c : ℕ) → c ≡ bit_and a b → a % 2 ^ f ≡ 0 → c % 2 ^ f ≡ 0
+low_and_is f a b c is ha = subst (λ y. y % 2 ^ f ≡ 0) (sym is) (low_and f a b ha)
+
+-- h shifted by s ≥ f, cut to 64 bits.
+low_shifted : (f s h : ℕ) → f ≤ s → h * 2 ^ s % 2 ^ 64 % 2 ^ f ≡ 0
+low_shifted f s h le =
+    all_clear _ f λ i lt. grind only (test_bit-mod-two-pow 64 (h * 2 ^ s) i, test_bit-mul-two-pow s h i, le, lt)
+
+low_set : (f : ℕ) (words : List ℕ) (i w : ℕ) → Low f words → w % 2 ^ f ≡ 0 → Low f (set words i w)
+low_set f words i w low hw k x found = elim (at_set words i k w found) [
+    | inl same ↦ subst (λ y. y % 2 ^ f ≡ 0) (sym same.1) hw
+    | inr other ↦ low k x other.1
+  ]
+
+-- A word whose bits below f are clear has its lowest set bit at f or above.
+row_above : (f m row : ℕ) → m % 2 ^ f ≡ 0 → ¬ (m ≡ 0) → TrailingZeros 64 m row → f ≤ row
+row_above f m row low nz tz =
+    let one = (tz.below_one (omega (nz))).1 in
+    let which : (f ≤ row) ⊎ (row < f) = omega in
+    elim which [
+      | inl ok ↦ ok
+      | inr below ↦ let no : ⊥ = grind only (test_bit_def m row, one, clear_below m f row low below) in absurd no
+    ]
+
+pub raster-impl-Tile-draw_all-loop-v-2-preserved {𝓁} : needs.raster-impl-Tile-draw_all-loop-v-2-preserved-goal {𝓁}
+raster-impl-Tile-draw_all-loop-v-2-preserved known =
+    let inv = known.loop-v-2.invariant in
+    (inv.0, low_set _ _ _ _ inv.1
+      (low_or _ _ _ (inv.1 _ _ known.element-reached.is) (low_shifted _ _ _ (omega))))
+
+pub raster-impl-Tile-draw_all-loop-v-3-preserved {𝓁} : needs.raster-impl-Tile-draw_all-loop-v-3-preserved-goal {𝓁}
+raster-impl-Tile-draw_all-loop-v-3-preserved known =
+    let inv = known.loop-v-3.invariant in
+    (inv.0, low_set _ _ _ _ inv.1 (low_and _ _ _ (inv.1 _ _ known.element-reached.is)))
+
+pub raster-impl-Tile-draw_all-loop-m-preserved {𝓁} : needs.raster-impl-Tile-draw_all-loop-m-preserved-goal {𝓁}
+raster-impl-Tile-draw_all-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    (inv.0, low_and_is _ _ _ _ known.m.is inv.1)
+
+pub raster-impl-Tile-draw_all-overflow_sub-r {𝓁} : needs.raster-impl-Tile-draw_all-overflow_sub-r-goal {𝓁}
+raster-impl-Tile-draw_all-overflow_sub-r known =
+    let above = row_above _ _ _ known.loop-m.invariant.1 known.loop-m-test.is known.trailing_zeros.ensures.value in
+    omega (above, known.row.is)
+
+pub raster-far_reached-loop-v-then-row-lt64-preserved {𝓁} : needs.raster-far_reached-loop-v-then-row-lt64-preserved-goal {𝓁}
+raster-far_reached-loop-v-then-row-lt64-preserved known =
+    let inv = known.loop-v-then-row-lt64.invariant in
+    (inv.0, inv.1, elim known.after-if-span.branch [
+      | inl way ↦ subst (λ r. Low known.args.first r) (sym way.reached-is)
+          (low_set _ _ _ _ inv.2 (low_or _ _ _ (inv.2 _ _ way.element-reached.is) (low_shifted _ _ 1 (omega (inv.0)))))
+      | inr way ↦ subst (λ r. Low known.args.first r) (sym way.reached-is) inv.2
+    ])

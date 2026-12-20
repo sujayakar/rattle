@@ -12,6 +12,7 @@ rattle_library(
         "//examples/splats/facts",
         "//examples/splats/model",
         "//examples/splats/plain",
+        "//examples/ray_tracer/lemmas",
         "//library/std",
     ],
 )

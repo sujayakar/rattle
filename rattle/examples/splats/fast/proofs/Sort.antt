@@ -13,6 +13,8 @@ from native.Bits use two-pow-le-two-pow, two-pow-pos
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr
 from Rattle.fast.specs.Stages use shown
+from std.List use List, Perm, [], ◌∷◌
+use std.List.Perm
 from Rattle.fast.crate.proofs.Binnable use same_refl
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 
@@ -162,3 +164,16 @@ bins-sort-closure-2-Fn-call-overflow_mul-j-then-pass-eq0 known =
     let c = has_some known.args.self.now.counts.now known.loop-j.j below in
     let fits = known.requires.lower.chunked first known.loop-j.j c.0 c.1 in
     omega (fits, known.ranges.self-from-length)
+
+-- A list of length 0 is empty.
+nil_of_length : (l : List ℕ) → length l ≡ 0 → l ≡ []
+nil_of_length [] _ = refl
+nil_of_length (_ ∷ _) h = absurd (grind only h)
+
+-- No keys are visible: `sort` names the first 0 keys, which are the shown ones (none), in order.
+pub bins-sort-returns-then-visible-eq0-clause-stage {𝓁} : needs.bins-sort-returns-then-visible-eq0-clause-stage-goal {𝓁}
+bins-sort-returns-then-visible-eq0-clause-stage known =
+    let zero = known.if-visible-eq0.is in
+    let none : shown 0 known.args.counts.now known.args.keys.old ≡ [] =
+      nil_of_length _ (known.requires.visible ∙ zero) in
+    rw (zero, none) (Perm.rfl, λ k a b h _. absurd (grind only h))

@@ -17,13 +17,16 @@ from native.List use length
 from std.List use List
 from std.Path use ◌≡◌
 from std.Logic use ◌⊎◌
-from Prim.Native.Nat use ◌%◌, ◌-◌
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌^◌
 from Rattle.fast.specs.Stages use Dealt, Finite, Owed, SameCounts
 from Rattle.fast.contracts use bins-Binning-Value, bins-Scatter-Value
 from std.List use [], ◌∷◌, ◌++◌
 
-from Rattle.fast.types use Chunk, Drawing, Projecting, project-Place, project-Splat
-from Rattle.model.types use Color
+from Rattle.fast.types use Chunk, Drawing, Projecting, project-Place, project-Splat, raster-Tile
+from Rattle.model.types use Color, Rgb
+from Rattle.fast.specs.Tiles use Lane, Made
+from RattleIeee.Float use Float, binary32
+from RattleIeee.Bits use of_bits
 from RattleOwnership.References use MutValue
 
 -- The workers that `sort`'s runs lend, as they will be when the runs end, and as they are now.
@@ -77,14 +80,47 @@ Ends starts tiles total = (get_elem? starts 0 ≡ some 0) × (get_elem? starts t
 abbrev pub AllFinite : List project-Splat → Type 0
 AllFinite chunk = (k : ℕ) (s : project-Splat) → get_elem? chunk k ≡ some s → Finite s
 
+-- `develop`'s row `r` so far: its first `upto` pixels (of the first 16) are `Made` from the tile.
+abbrev pub Lined : raster-Tile → Rgb → List Color → (r columns upto : ℕ) → Type 0
+Lined tile background line r columns upto =
+    (c : ℕ) → c < upto → c < columns → c < 16 → (color : Color) → get_elem? line c ≡ some color
+    → Made tile.left tile.red tile.green tile.blue background (64 * (c / 8) + r) (c % 8) color
+
+-- Its rows below `done`, in `out`.
+abbrev pub Written : raster-Tile → Rgb → List Color → (width x0 y0 columns done : ℕ) → Type 0
+Written tile background out width x0 y0 columns done =
+    (r c : ℕ) → r < done → c < columns → c < 16 → (color : Color)
+    → get_elem? out ((y0 + r) * width + x0 + c) ≡ some color
+    → Made tile.left tile.red tile.green tile.blue background (64 * (c / 8) + r) (c % 8) color
+
 -- `develop` writes rows of the picture inside `out`, and columns inside each row.
 abbrev pub raster-impl-Tile-develop {𝓁} : given.raster-impl-Tile-develop-given {𝓁, _}
 raster-impl-Tile-develop = record {
-  loop-r = λ now. (now.r ≤ now.rows) × (length now.out.old ≡ length now.args.out.old);
+  loop-r = λ now. (now.r ≤ now.rows) × (length now.out.old ≡ length now.args.out.old)
+      × Written now.self.now now.background now.out.old now.width now.x0 now.y0 now.columns now.r;
   loop-v = λ now. (now.r < now.rows) × (length now.line.old ≡ now.columns)
-      × (length now.out.old ≡ length now.args.out.old);
+      × (length now.out.old ≡ length now.args.out.old)
+      × Lined now.self.now now.background now.line.old now.r now.columns (8 * now.v);
   loop-lane = λ now. (now.r < now.rows) × (length now.line.old ≡ now.columns)
-      × (length now.out.old ≡ length now.args.out.old);
+      × (length now.out.old ≡ length now.args.out.old)
+      × Lined now.self.now now.background now.line.old now.r now.columns (8 * now.v + now.lane);
+}
+
+-- `start`'s vectors below k: `left` is 1.0 at the tile's pixels in the picture, and the
+-- channels are 0.0.
+abbrev pub OnesBelow : (columns rows k : ℕ) → List (List Float) → Type 0
+OnesBelow columns rows k left =
+    (c r : ℕ) → c < columns → r < rows → r < 64 → 64 * (c / 8) + r < k
+    → (x : Float) → Lane left (64 * (c / 8) + r) (c % 8) x → x ≡ of_bits binary32 1065353216
+
+abbrev pub ZerosBelow : ℕ → List (List Float) → Type 0
+ZerosBelow k vectors = (j lane : ℕ) (x : Float) → j < k → Lane vectors j lane x → x ≡ of_bits binary32 0
+
+abbrev pub raster-impl-Tile-start {𝓁} : given.raster-impl-Tile-start-given {𝓁, _}
+raster-impl-Tile-start = record {
+  loop-k = λ now. (now.k ≤ 128) × OnesBelow now.args.columns now.args.rows now.k now.self.old.left
+      × ZerosBelow now.k now.self.old.red × ZerosBelow now.k now.self.old.green
+      × ZerosBelow now.k now.self.old.blue;
 }
 
 -- `draw_all` copies splats in by chunks of 128: every one copied is finite, and the next one to
@@ -94,6 +130,10 @@ Keeps chunk next filled i len =
     AllFinite chunk × (length chunk ≡ 128) × (next ≤ filled) × (filled ≤ 128)
     × (i + filled ≤ len + next) × ((filled % 32 ≡ 0) ⊎ (i + filled ≡ len + next))
 
+-- The bits of a list of words below the f-th are clear: `reached[v]` holds rows from `first` on.
+abbrev pub Low : ℕ → List ℕ → Type 0
+Low f words = (v w : ℕ) → get_elem? words v ≡ some w → w % 2 ^ f ≡ 0
+
 abbrev pub raster-impl-Tile-draw_all {𝓁} : given.raster-impl-Tile-draw_all-given {𝓁, _}
 raster-impl-Tile-draw_all = record {
   loop-v = λ now. ⊤;
@@ -101,11 +141,12 @@ raster-impl-Tile-draw_all = record {
   loop-j = λ now. AllFinite now.chunk × (length now.chunk ≡ 128) × (now.j ≤ now.filled)
       × (now.filled ≤ 128) × (now.i + now.filled ≤ length now.list.now)
       × ((now.filled % 32 ≡ 0) ⊎ (now.i + now.filled ≡ length now.list.now));
-  loop-first = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now) × (8 * now.j ≤ now.last + 8);
-  loop-v-2 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
-  loop-v-3 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-first = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now) × (8 * now.j ≤ now.last + 8)
+      × Low now.first now.reached;
+  loop-v-2 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now) × Low now.first now.reached;
+  loop-v-3 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now) × Low now.first now.reached;
   loop-v-then-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
-  loop-m = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-m = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now) × (now.m % 2 ^ now.first ≡ 0);
   loop-v-else-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
   loop-m-else-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
 }
@@ -113,9 +154,9 @@ raster-impl-Tile-draw_all = record {
 -- `far_reached` walks the rows from `first`, below 64.
 abbrev pub raster-far_reached {𝓁} : given.raster-far_reached-given {𝓁, _}
 raster-far_reached = record {
-  loop-v = λ now. ⊤;
-  loop-row = λ now. now.first ≤ now.row;
-  loop-v-then-row-lt64 = λ now. (now.first ≤ now.row) × (now.row < 64);
+  loop-v = λ now. (k w : ℕ) → k < now.v → get_elem? now.reached.old k ≡ some w → w % 2 ^ now.first ≡ 0;
+  loop-row = λ now. (now.first ≤ now.row) × Low now.first now.reached.old;
+  loop-v-then-row-lt64 = λ now. (now.first ≤ now.row) × (now.row < 64) × Low now.first now.reached.old;
 }
 
 -- `sort`'s digits have at most 12 bits, and its shifts stay below 32.

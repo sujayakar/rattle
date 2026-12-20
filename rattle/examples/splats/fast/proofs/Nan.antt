@@ -22,7 +22,9 @@ from Prim.Native.Nat use ◌-◌, ◌%◌, min
 from Rattle.facts.specs.Nans use
     add_finite_left, add_finite_right, base_finite, centre_finite, dy_finite, finite_no_nan, mul_finite,
     greatest_no_nan, least_no_nan, of_nat_finite, of_nat_within, span_finite, square_finite, sub_finite_left, sub_finite_right,
-    least_le, le_trans, top_whole, whole_cast, abs_finite, far_finite, rows_within, first_le, last_le
+    least_le, le_trans, top_whole, whole_cast, abs_finite, far_finite, rows_within, first_le, last_le, bottom_le, bottom_whole
+from Rattle.fast.crate.invariants use Low
+from native.List use replicate
 from RattleIeee.Compare use le
 from RattleIeee.Round use round
 from RattleTriples.Tests use T
@@ -531,7 +533,7 @@ raster-impl-Tile-draw_all-not_nan_sub-far-5 known =
     let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
     let few : known.args.rows - 1 ≤ 2 ^ 53 = omega (known.ranges.rows) in
     let lr : IsFinite known.last_row.result = subst IsFinite (sym known.last_row.is) (of_nat_finite (known.args.rows - 1) few) in
-    let bottom : NotNan known.min-bottom.result = subst NotNan (sym known.min-bottom.ensures.value) (least_no_nan known.floor.result known.last_row.result (finite_no_nan _ lr)) in
+    let bottom : NotNan known.max-bottom.result = subst NotNan (sym known.max-bottom.ensures.value) (greatest_no_nan known.min.result (of_bits binary64 0) tt) in
     sub_finite_right binary64 _ _ bottom (centre_finite _ _ (sized_y _ fin) y0w)
 
 -- `top as u32`: the top row is at most the bottom one, which is at most the last row, so the
@@ -541,13 +543,13 @@ raster-impl-Tile-draw_all-cast-first known =
     let r = known.args.rows - 1 in
     let few : r ≤ 2 ^ 53 = omega (known.ranges.rows) in
     let lr : IsFinite known.last_row.result = subst IsFinite (sym known.last_row.is) (of_nat_finite r few) in
-    let to_bottom : T (le known.max-top.result known.min-bottom.result) = subst T (sym known.if-not-top-bottom.is) tt in
-    let to_last : T (le known.min-bottom.result known.last_row.result) =
-      subst (λ v. T (le v known.last_row.result)) (sym known.min-bottom.ensures.value)
-        (least_le known.floor.result known.last_row.result (finite_no_nan _ lr)) in
+    let to_bottom : T (le known.max-top.result known.max-bottom.result) = subst T (sym known.if-not-top-bottom.is) tt in
+    let to_last : T (le known.max-bottom.result known.last_row.result) =
+      bottom_le known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is in
     let to_r : T (le known.max-top.result (round binary64 false r 1)) =
       subst (λ v. T (le known.max-top.result v)) known.last_row.is
-        (le_trans known.max-top.result known.min-bottom.result known.last_row.result to_bottom to_last) in
+        (le_trans known.max-top.result known.max-bottom.result known.last_row.result to_bottom to_last) in
     let z = Ieee.sub binary64 (Ieee.sub binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
     let (n, le_r, is) = top_whole z known.ceil.result r (omega (known.ranges.rows)) known.ceil.ensures.value
         (subst (λ v. T (le v (round binary64 false r 1))) known.max-top.ensures.value to_r) in
@@ -567,9 +569,9 @@ raster-impl-Tile-draw_all-not_nan_mul-far known =
     let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
     let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
     let z = Ieee.sub binary64 (Ieee.sub binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
-    let (tw, bw) = rows_within z known.ceil.result known.floor.result known.max-top.result known.min-bottom.result
+    let (tw, bw) = rows_within z known.ceil.result known.floor.result known.min.result known.max-top.result known.max-bottom.result
         known.last_row.result (known.args.rows - 1) (omega (known.ranges.rows)) known.ceil.ensures.value
-        known.max-top.ensures.value known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+        known.max-top.ensures.value known.max-bottom.ensures.value known.min.ensures.value known.last_row.is known.if-not-top-bottom.is in
     let mf : IsFinite known.max.result = subst IsFinite (sym known.max.ensures.value)
         (far_finite _ _ _ _ _ _ tw bw (sized_y _ fin) y0w known.abs-3.ensures.value known.abs-4.ensures.value) in
     let sf : IsFinite known.abs-2.result = subst IsFinite (sym known.abs-2.ensures.value) (abs_finite _ fin.2) in
@@ -585,9 +587,9 @@ raster-impl-Tile-draw_all-not_nan_add-far known =
     let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
     let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
     let z = Ieee.sub binary64 (Ieee.sub binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
-    let (tw, bw) = rows_within z known.ceil.result known.floor.result known.max-top.result known.min-bottom.result
+    let (tw, bw) = rows_within z known.ceil.result known.floor.result known.min.result known.max-top.result known.max-bottom.result
         known.last_row.result (known.args.rows - 1) (omega (known.ranges.rows)) known.ceil.ensures.value
-        known.max-top.ensures.value known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+        known.max-top.ensures.value known.max-bottom.ensures.value known.min.ensures.value known.last_row.is known.if-not-top-bottom.is in
     let mf : IsFinite known.max.result = subst IsFinite (sym known.max.ensures.value)
         (far_finite _ _ _ _ _ _ tw bw (sized_y _ fin) y0w known.abs-3.ensures.value known.abs-4.ensures.value) in
     let sf : IsFinite known.abs-2.result = subst IsFinite (sym known.abs-2.ensures.value) (abs_finite _ fin.2) in
@@ -612,33 +614,82 @@ raster-impl-Tile-draw_all-overflow_sub-below known = below_mask _ known.if-last-
 pub raster-impl-Tile-draw_all-overflow_mul-j {𝓁} : needs.raster-impl-Tile-draw_all-overflow_mul-j-goal {𝓁}
 raster-impl-Tile-draw_all-overflow_mul-j known =
     let r = known.args.rows - 1 in
-    let fl = first_le known.max-top.result known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
-    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    let fl = first_le known.max-top.result known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let ll = last_le known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is in
     omega (fl, ll, known.loop-first.invariant.1, known.requires.unnamed-1)
 
 pub raster-impl-Tile-draw_all-overflow_add-first {𝓁} : needs.raster-impl-Tile-draw_all-overflow_add-first-goal {𝓁}
 raster-impl-Tile-draw_all-overflow_add-first known =
     let r = known.args.rows - 1 in
-    let fl = first_le known.max-top.result known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
-    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    let fl = first_le known.max-top.result known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let ll = last_le known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is in
     omega (fl, ll, known.loop-first.invariant.1, known.requires.unnamed-1)
 
 pub raster-impl-Tile-draw_all-overflow_shl-reached {𝓁} : needs.raster-impl-Tile-draw_all-overflow_shl-reached-goal {𝓁}
 raster-impl-Tile-draw_all-overflow_shl-reached known =
     let r = known.args.rows - 1 in
-    let fl = first_le known.max-top.result known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
-    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    let fl = first_le known.max-top.result known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let ll = last_le known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is in
     omega (fl, ll, known.loop-first.invariant.1, known.requires.unnamed-1, known.loop-first-test.is)
 
 pub raster-impl-Tile-draw_all-index-requires {𝓁} : needs.raster-impl-Tile-draw_all-index-requires-goal {𝓁}
 raster-impl-Tile-draw_all-index-requires known =
     let r = known.args.rows - 1 in
-    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
-        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    let ll = last_le known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.max-bottom.ensures.value known.min.ensures.value known.last_row.is in
     omega (ll, known.requires.unnamed-1, known.loop-first-test.is, known.at.is, known.ranges-loop-first.lines-length)
+
+-- `bottom as u32`: `floor(w).min(last_row).max(0.0)` is a whole number of rows (`bottom_whole`).
+pub raster-impl-Tile-draw_all-cast-first-2 {𝓁} : needs.raster-impl-Tile-draw_all-cast-first-2-goal {𝓁}
+raster-impl-Tile-draw_all-cast-first-2 known =
+    let r = known.args.rows - 1 in
+    let w = Ieee.sub binary64 (Ieee.add binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
+    let (n, le_r, is) = bottom_whole w known.floor.result known.min.result known.max-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.floor.ensures.value known.max-bottom.ensures.value known.min.ensures.value
+        known.last_row.is in
+    let small : n < 2 ^ 32 = omega (le_r, known.ranges.rows) in
+    let cast = whole_cast n (omega (small)) in
+    rw is (subst T (sym cast.0) tt, rw cast.1 (grind only (integers, small)))
+
+-- No bit of a row is set yet.
+low_zeros : (f n : ℕ) → Low f (replicate n 0)
+unfolding replicate
+low_zeros f zero k x found = absurd (grind only found)
+low_zeros f (suc n) zero x found = let e : x ≡ 0 = grind only found in subst (λ y. y % 2 ^ f ≡ 0) (sym e) (omega)
+low_zeros f (suc n) (suc k) x found = low_zeros f n k x found
+
+-- The rows loop starts where `loop-i`'s step leaves the chunk, with j = 0.
+pub raster-impl-Tile-draw_all-loop-first-init {𝓁} : needs.raster-impl-Tile-draw_all-loop-first-init-goal {𝓁}
+raster-impl-Tile-draw_all-loop-first-init known =
+    let len = length known.args.list.now in
+    let lt : known.loop-i.i < len = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+    let ki = known.loop-i.invariant in
+    let e = known.if-next-eq0 in
+    let here : Keeps e.chunk e.next e.filled known.loop-i.i len × ¬ (e.next ≡ e.filled) =
+      elim e.branch [
+        | inl way ↦ elim way.if-next-filled.branch [
+            | inl w ↦
+                let m : w.min-filled.result ≡ min (len - known.loop-i.i) 128 =
+                  w.min-filled.ensures.value ∙ ap (λ l. min (l - known.loop-i.i) 128) w.len-then-next-filled.ensures.value in
+                let kj = w.loop-j.invariant in
+                let k0 = refilled w.loop-j.chunk w.min-filled.result known.loop-i.i len w.loop-j.j
+                  (kj.0, kj.1, kj.2, kj.3, kj.4, kj.5) m lt in
+                ( moved _ _ _ _ _ _ known.loop-i.i len (way.chunk-is ∙ w.chunk-is) (way.next-is ∙ w.next-is)
+                    (way.filled-is ∙ w.filled-is) k0
+                , λ q. nonempty w.min-filled.result known.loop-i.i len m lt
+                    (sym (way.next-is ∙ w.next-is) ∙ q ∙ way.filled-is ∙ w.filled-is) )
+            | inr w ↦
+                ( moved _ _ _ _ _ _ known.loop-i.i len (way.chunk-is ∙ w.chunk-is) (way.next-is ∙ w.next-is)
+                    (way.filled-is ∙ w.filled-is) ki
+                , λ q. w.if-next-filled.is (sym (way.next-is ∙ w.next-is) ∙ q ∙ way.filled-is ∙ w.filled-is) ) ]
+        | inr way ↦
+            ( moved _ _ _ _ _ _ known.loop-i.i len way.chunk-is way.next-is way.filled-is ki
+            , λ q. away _ _ _ _ _ ki way.if-next-eq0.is lt (sym way.next-is ∙ q ∙ way.filled-is) ) ] in
+    let keeps = stepped _ _ _ _ _ _ _ (keeps_next _ _ _ _ _ here.0 here.1 lt) known.next.is known.i.is in
+    (keeps, omega, low_zeros _ 2)

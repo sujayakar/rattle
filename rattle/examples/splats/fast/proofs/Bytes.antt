@@ -1,0 +1,631 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A lane of `develop`, from light to a byte in f32, against the spec's `develop`. This is the
+-- part of `develop`'s `pixels` that any repair of `Light` keeps (NOTES.md, seventh part).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes ⦃this_target : ThisTarget⦄ where
+use RattleIeee.Arithmetic as Ieee
+from RattleIeee.Float use canonicalize
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.lemmas.specs.Estimate as E
+from Rattle.lemmas.specs.Floats use real
+from Rattle.lemmas.specs.Near use Near, Near-self
+from Rattle.lemmas.specs.Pixels use as_byte
+from Rattle.lemmas.specs.Prelude use
+    Bool, Float, rat, ℕ, ◌//◌, abs, abs-≤, atom, cond, follows, fin, false, is_nan, linear, lt, max, max-eq_left,
+    max-eq_right, min, min-eq_left, min-eq_right, of_≡, refl, sym, true, whole, ℝ, ℝ_field,
+    ≤_of_not-≤, ≤±-mul, ≤_stable, ◌✕◌, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌||◌, ◌∙◌, ◌≤±◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.lemmas.specs.Floats use lt_false, lt_true
+from RattleFloats.Value use val
+from RattleIeee.Bits use of_bits
+from reals.Field.Size use ≡_stable, ≤_cases
+from Rattle.lemmas.specs.Reals use bit, by_margin
+from Rattle.lemmas.specs.Scalars use step
+from Rattle.model.specs.May use ◌∈◌
+from Rattle.model.specs.Picture use develop
+from Rattle.model.specs.Space use clamp
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use binary32
+from RattleIntegers.Integer use negsuc, pos
+from reals.Field.Size use ≤±_of_abs-≤
+from reals.Field.Strict use In-clamp, clamp-≤, clamp_lipschitz, ≤-clamp, clamp as strict_clamp
+from std.Path use ap, subst, sym, ◌≡◌
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Option use some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or-replicate, length-replicate, replicate
+from Prim.Native.Nat use suc, zero, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+use Rattle.fast.crate.needs
+use Prim.Native.Nat as Nat
+from native.Nat use div-eq_of_lt, mod-add-div', mul-add-div_right
+from Rattle.facts.specs.Blending use Shown, pixel_of, shown_end, shown_halt
+from Rattle.model.specs.Picture use blend
+from Rattle.model.specs.Space use Vec, rgb, ◌⊕◌, ◌⊛◌
+from Rattle.model.types use Camera, Color, Rgb, Scene
+from Rattle.fast.types use raster-Tile
+from Rattle.fast.specs.Tiles use Bounded, ChannelB, Channelled, Developed, Lane, LightB, ceiling, rules, ε
+from Rattle.fast.crate.invariants use Written
+from std.Logic use inl, inr, ◌⊎◌
+from reals.Field.FieldLaws use <_irrefl, <_of_<_of_≤
+from Rattle.fast.specs.Tiles use Channel, Ends, Faint, Fresh, Light, Thins, TileInput
+from Rattle.model.specs.Space use near
+from reals.Field.Size use abs-≤
+from Rattle.model.specs.Picture use Order, Rules
+from Rattle.model.specs.Tame use Tame
+from Rattle.facts.specs.Exists use projects
+from std.List use Mem, mem-cons_of_mem, mem-cons_self
+from native.List use get_or, get_or-mem
+from reals.Field.FieldLaws use <_of_≤_of_<
+from Rattle.facts.specs.Blending use shown_skip, shown_start
+from Rattle.model.specs.Space use black
+from Rattle.model.specs.Picture use gaussian
+from Rattle.model.specs.Splat use Splat, project
+from Rattle.model.specs.May use ◌>>=◌
+from std.Path use refl
+from std.Bool use true
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleFloats.Proofs.FloatOps use HasVal-of_HasValue, add_val
+from RattleFloats.Proofs.Compare use lt_iff
+from RattleFloats.Proofs.Bounds use true_of_T
+from RattleFloats.Proofs.RoundRat use fl-nat
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleSep.Proofs.Ieee.Exact use round_whole
+from RattleFloats.Value use HasVal, fl, largest
+use reals.Rational.RatLaws as QF
+use RattleFloats.Solve.Rat as QS
+use reals.Rational.Rat as Q
+use reals.Solver.Order as Ord
+from reals.Rational.RatLaws use ℚ_algebra
+from RattleIntegers.Integer use pos
+from RattleIeee.Float use fin, inf, nan
+from std.Path use subst₂
+from Rattle.fast.types use project-Splat
+
+-- ---- A lane of `develop`: from light to a byte, in f32
+
+-- The f32 literals of `levels`: 255.0 and 0.5.
+pub f32_255 : real (of_bits binary32 1132396544) ≡ whole 255
+unfolding val
+f32_255 = refl
+
+pub f32_half : real (of_bits binary32 1056964608) ≡ rat (1 // 2)
+unfolding val
+f32_half = refl
+
+abbrev lit : (b : ℕ) (x size : ℝ) → IsFinite (of_bits binary32 b) → real (of_bits binary32 b) ≡ x
+    → real (of_bits binary32 b) ≤± size → E.Estimate (of_bits binary32 b) x
+lit b x size finite is small = E.given (subst (λ y. Near size 𝟘 (of_bits binary32 b) y) is (Near-self size _ finite small))
+
+-- `255 c + 1/2` in two f32 steps and cast to u8, for c from 0 to 1, is within 1/2 + 2⁻¹² of 255 c.
+-- Plain's `blend-develop-returns` (in f64), at f32's precision, with each step as a lane gives it.
+pub lane_byte : {m p q : Float} {c : ℝ}
+    → IsFinite m → real m ≡ c → 𝟘 ≤ c → c ≤ 𝟙
+    → canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m
+    → canonicalize q ≡ Ieee.add binary32 p (of_bits binary32 1056964608)
+    → whole (float_as_unsigned 8 q) - whole 255 * c ≤± 𝟙 / 2 + bit 12
+unfolding follows
+lane_byte {m} {p} {q} {c} finite is low high product sum =
+    let near_c : Near 𝟙 𝟘 m c =
+      subst (λ y. Near 𝟙 𝟘 m y) is (Near-self 𝟙 m finite (linear (low & high & of_≡ is) (reify atom))) in
+    let own : E.Estimate m c = E.given near_c in
+    let it =
+      step q sum
+        (E.add binary32
+          (step p product (E.mul binary32 (lit 1132396544 (whole 255) (whole 256) tt f32_255 (linear (of_≡ f32_255) (reify atom))) own))
+          (lit 1056964608 (rat (1 // 2)) 𝟙 tt f32_half (linear (of_≡ f32_half) (reify atom)))) in
+    let h : Near (whole 256) (bit 12) q (whole 255 * c + rat (1 // 2)) =
+      E.check it (linear (low & high) (reify atom)) in
+    let byte = as_byte q h.0 (linear (h.1 & low & high) (reify atom)) in
+    linear (byte & h.1) (reify atom)
+
+-- The spec's v for a lane f: the light moved up to ε = 1/1000 toward the lane.
+abbrev pub choice : ℝ → Float → ℝ
+choice light f = clamp (light - 𝟙 / 1000) (light + 𝟙 / 1000) (real f)
+
+-- What `develop` asks of the byte, with a margin, for that v (a margin makes it stable, so that
+-- it can be shown by cases on the light).
+abbrev pub Good : ℕ → ℝ → Float → Type 0
+Good byte light f = abs (whole byte - whole 255 * clamp 𝟘 𝟙 (choice light f)) + bit 11 ≤ 𝟙
+
+-- A lane within 1/1000 + 1/512 of the light gives a byte that `develop` allows at ε = 1/1000:
+-- the spec's v is the light moved up to ε toward the lane, and clamping keeps the rest.
+pub lane_develop : {f m p q : Float} (light : ℝ)
+    → IsFinite f → abs (real f - light) ≤ 𝟙 / 1000 + 𝟙 / 512
+    → IsFinite m → real m ≡ clamp 𝟘 𝟙 (real f)
+    → canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m
+    → canonicalize q ≡ Ieee.add binary32 p (of_bits binary32 1056964608)
+    → Good (float_as_unsigned 8 q) light f
+unfolding follows strict_clamp
+lane_develop {f} {m} {p} {q} light _ close finite is product sum =
+    let x = real f in
+    let lo = light - 𝟙 / 1000 in
+    let hi = light + 𝟙 / 1000 in
+    let v = clamp lo hi x in
+    let d = ≤±_of_abs-≤ _ _ close in
+    let inside = In-clamp lo hi x (linear tt (reify atom)) in
+    let above : x - 𝟙 / 512 ≤ v = ≤-clamp lo hi x _ (linear d (reify atom)) (linear tt (reify atom)) in
+    let below : v ≤ x + 𝟙 / 512 = clamp-≤ lo hi x _ (linear d (reify atom)) (linear tt (reify atom)) in
+    let range = In-clamp 𝟘 𝟙 x (linear tt (reify atom)) in
+    let byte = lane_byte finite is range.0 range.1 product sum in
+    let moved : clamp 𝟘 𝟙 x - clamp 𝟘 𝟙 v ≤± 𝟙 / 512 =
+      clamp_lipschitz 𝟘 𝟙 x v _ (linear (above & below) (reify atom)) in
+    let far : whole (float_as_unsigned 8 q) - whole 255 * clamp 𝟘 𝟙 v ≤± 𝟙 - bit 10 =
+      linear (byte & moved) (reify atom) in
+    linear (abs-≤ _ _ far) (reify atom)
+
+-- ---- `levels`' clamp: `v.simd_max(0.0).simd_min(1.0)`, lane by lane `greatest` then `least`
+
+-- The steps below are plain's (`plain/proofs/Develop.antt`), for any format.
+pub record Is (a : Float) (x : ℝ) : Type 1 where
+  pub 0 : IsFinite a
+  pub 1 : real a ≡ x
+
+Is-choice : (test : Bool) (a b : Float) {x : ℝ}
+    → IsFinite a
+    → IsFinite b
+    → (test ≡ true → x ≡ real a)
+    → (test ≡ false → x ≡ real b)
+    → Is (cond (test || is_nan b) a b) x
+Is-choice true a b finite _ first _ = (finite, sym (first refl))
+Is-choice false a (fin _ _ _) _ _ _ second = (tt, sym (second refl))
+Is-choice false a _ _ never _ _ = absurd never
+
+mod _ {a b c : Float} {x y : ℝ} where
+  pub Is-max : c ≡ greatest a b → Is a x → Is b y → Is c (max x y)
+  Is-max is h k =
+      rw (is, ← h.1, ← k.1)
+        (Is-choice (lt b a) a b h.0 k.0
+          (λ test. max-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true b a k.0 h.0 test)))
+          λ test. max-eq_right ℝ _ _ (lt_false b a k.0 h.0 test))
+
+  pub Is-min : c ≡ least a b → Is a x → Is b y → Is c (min x y)
+  Is-min is h k =
+      rw (is, ← h.1, ← k.1)
+        (Is-choice (lt a b) a b h.0 k.0
+          (λ test. min-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true a b h.0 k.0 test)))
+          λ test. min-eq_right ℝ _ _ (lt_false a b h.0 k.0 test))
+
+-- The code clamps from below first, the spec from above first.
+pub clamp_swap : (x : ℝ) → min (max x 𝟘) 𝟙 ≡ clamp 𝟘 𝟙 x
+unfolding follows
+clamp_swap x =
+    ≤_cases x 𝟘 (≡_stable _ _)
+      (λ low.
+        let one : min 𝟙 x ≡ x = min-eq_right ℝ _ _ (linear low (reify atom)) in
+        rw (max-eq_right ℝ x 𝟘 low, min-eq_left ℝ 𝟘 𝟙 (linear tt (reify atom)), one,
+            max-eq_left ℝ 𝟘 x low) refl)
+      (λ high.
+        ≤_cases x 𝟙 (≡_stable _ _)
+          (λ inside.
+            rw (max-eq_left ℝ x 𝟘 high, min-eq_left ℝ x 𝟙 inside, min-eq_right ℝ 𝟙 x inside,
+                max-eq_right ℝ 𝟘 x high) refl)
+          (λ above.
+            rw (max-eq_left ℝ x 𝟘 high, min-eq_right ℝ x 𝟙 above, min-eq_left ℝ 𝟙 x above,
+                max-eq_right ℝ 𝟘 𝟙 (linear tt (reify atom))) refl))
+
+pub zero32_value : real (of_bits binary32 0) ≡ 𝟘
+unfolding val
+zero32_value = refl
+
+pub one32_value : real (of_bits binary32 1065353216) ≡ 𝟙
+unfolding val
+one32_value = refl
+
+-- A finite lane, clamped to [0, 1] in f32, is finite and stands for the spec's clamp.
+pub lane_clamp : {f a m : Float} → IsFinite f
+    → a ≡ greatest f (of_bits binary32 0) → m ≡ least a (of_bits binary32 1065353216)
+    → IsFinite m × (real m ≡ clamp 𝟘 𝟙 (real f))
+lane_clamp {f} finite a_is m_is =
+    let low = Is-max a_is (finite, refl) (tt, zero32_value) in
+    let clamped = Is-min m_is low (tt, one32_value) in
+    (clamped.0, clamped.1 ∙ clamp_swap (real f))
+
+-- ---- `levels`, lane by lane
+
+pub at_zip : {A B C : Type 0} (f : A → B → C) (a : List A) (b : List B) (k : ℕ) {x : A} {y : B}
+    → get_elem? a k ≡ some x → get_elem? b k ≡ some y → get_elem? (zip_with f a b) k ≡ some (f x y)
+unfolding zip_with
+at_zip f [] _ _ h _ = absurd (grind only h)
+at_zip f (_ ∷ _) [] _ _ h = absurd (grind only h)
+at_zip f (_ ∷ _) (_ ∷ _) zero h g = grind only (h, g)
+at_zip f (_ ∷ a) (_ ∷ b) (suc k) h g = at_zip f a b k h g
+
+pub at_map : {A B : Type 0} (g : A → B) (a : List A) (k : ℕ) {x : A}
+    → get_elem? a k ≡ some x → get_elem? (map g a) k ≡ some (g x)
+unfolding map
+at_map g [] _ h = absurd (grind only h)
+at_map g (_ ∷ _) zero h = grind only h
+at_map g (_ ∷ a) (suc k) h = at_map g a k h
+
+pub at_rep : {A : Type 0} (n k : ℕ) (c : A) → k < n → get_elem? (replicate n c) k ≡ some c
+at_rep n k c lt =
+    get_elem?-eq-get_or (replicate n c) c (omega only (lt, length-replicate n c))
+    ∙ ap some (get_or-replicate c c n lt)
+
+pub raster-levels-returns {𝓁} : needs.raster-levels-returns-goal {𝓁}
+raster-levels-returns known k x r hv hr =
+    let lt : k < 8 = omega only (at_bound _ k hv, known.ranges.v-length) in
+    let zero = subst (λ l. get_elem? l k ≡ some (of_bits binary32 0)) (sym known.splat.ensures.value) (at_rep 8 k _ lt) in
+    let one = subst (λ l. get_elem? l k ≡ some (of_bits binary32 1065353216)) (sym known.splat-2.ensures.value) (at_rep 8 k _ lt) in
+    let big = subst (λ l. get_elem? l k ≡ some (of_bits binary32 1132396544)) (sym known.splat-3.ensures.value) (at_rep 8 k _ lt) in
+    let half = subst (λ l. get_elem? l k ≡ some (of_bits binary32 1056964608)) (sym known.splat-4.ensures.value) (at_rep 8 k _ lt) in
+    let a = greatest x (of_bits binary32 0) in
+    let m = least a (of_bits binary32 1065353216) in
+    let ha : get_elem? known.simd_max.result k ≡ some a =
+      subst (λ l. get_elem? l k ≡ some a) (sym known.simd_max.ensures.value) (at_zip greatest _ _ k hv zero) in
+    let hm : get_elem? known.simd_min-clamped.result k ≡ some m =
+      subst (λ l. get_elem? l k ≡ some m) (sym known.simd_min-clamped.ensures.value) (at_zip least _ _ k ha one) in
+    let p = has_some known.mul.result k (omega only (lt, known.mul.range-length)) in
+    let lane_p = at_map canonicalize _ k p.1 in
+    let product = subst (λ l. get_elem? l k ≡ some (Ieee.mul binary32 (of_bits binary32 1132396544) m))
+      (sym known.mul.ensures.value) (at_zip (Ieee.mul binary32) _ _ k big hm) in
+    let hr' : get_elem? known.add.result k ≡ some r = subst (λ l. get_elem? l k ≡ some r) known.to_array.ensures.value hr in
+    let lane_r = at_map canonicalize _ k hr' in
+    let sum = subst (λ l. get_elem? l k ≡ some (Ieee.add binary32 p.0 (of_bits binary32 1056964608)))
+      (sym known.add.ensures.value) (at_zip (Ieee.add binary32) _ _ k p.1 half) in
+    (m, p.0, refl, grind only (lane_p, product), grind only (lane_r, sum))
+
+
+-- ---- From `Light` to a byte, where the light is at most 2 (the pixel does not saturate)
+
+-- A lane whose weight is within 1/16384 of T (from 0 to 1), whose colour is within 1/1024 of a
+-- light L from −1 to 2, against a background from 0 to 4: the byte `develop` makes is one the
+-- spec allows for L + b·T. (These are the bounds that a repaired `Light` would give; NOTES.md,
+-- seventh part.)
+pub lane_light : {w b x f m p q : Float} (T L : ℝ)
+    → IsFinite w → IsFinite b → IsFinite x
+    → real w - T ≤± 𝟙 / 16384 → 𝟘 ≤ T → T ≤ 𝟙
+    → 𝟘 ≤ real b → real b ≤ whole 4
+    → real x - L ≤± 𝟙 / 1024 → 𝟘 - 𝟙 ≤ L → L ≤ whole 2
+    → canonicalize f ≡ Ieee.mul_add binary32 w b x
+    → m ≡ least (greatest f (of_bits binary32 0)) (of_bits binary32 1065353216)
+    → canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m
+    → canonicalize q ≡ Ieee.add binary32 p (of_bits binary32 1056964608)
+    → Good (float_as_unsigned 8 q) (L + real b * T) f
+unfolding follows
+lane_light {w} {b} {x} {f} {m} {p} {q} T L fw fb fx wT T0 T1 b0 b4 xL L0 L2 fma m_is p_is q_is =
+    let ow : E.Estimate w (real w) = E.given (Near-self (whole 2) w fw (linear (wT & T0 & T1) (reify atom))) in
+    let ob : E.Estimate b (real b) = E.given (Near-self (whole 4) b fb (linear (b0 & b4) (reify atom))) in
+    let ox : E.Estimate x (real x) = E.given (Near-self (whole 4) x fx (linear (xL & L0 & L2) (reify atom))) in
+    let it = step f fma (E.mul_add binary32 ow ob ox) in
+    let h : Near (whole 16) (bit 16) f (real w * real b + real x) =
+      E.check it (linear (wT & T0 & T1 & b0 & b4 & xL & L0 & L2) (reify atom)) in
+    let bb : real b ≤± whole 4 = linear (b0 & b4) (reify atom) in
+    let prod : real b * (real w - T) ≤± whole 4 * (𝟙 / 16384) = ≤±-mul _ _ _ _ bb wT in
+    let close : real f - (L + real b * T) ≤± 𝟙 / 1000 + 𝟙 / 512 = linear (h.1 & prod & xL) (reify atom) in
+    let clamped = lane_clamp h.0 refl m_is in
+    lane_develop (L + real b * T) h.0 (abs-≤ _ _ close) clamped.0 clamped.1 p_is q_is
+
+-- ---- The same where the light is above 2: the pixel saturates
+
+-- A colour lane above 3/2 (and, as fast's sums are, below 2¹⁵) and a light above 2: both clamp to
+-- 1, and the byte is 255 or within 1/2 + 2⁻¹² of it.
+pub lane_saturated : {w b x f m p q : Float} (T L : ℝ)
+    → IsFinite w → IsFinite b → IsFinite x
+    → real w - T ≤± 𝟙 / 16384 → 𝟘 ≤ T → T ≤ 𝟙
+    → 𝟘 ≤ real b → real b ≤ whole 4
+    → whole 2 ≤ L → 𝟙 + 𝟙 / 2 ≤ real x → real x ≤± whole 32768
+    → canonicalize f ≡ Ieee.mul_add binary32 w b x
+    → m ≡ least (greatest f (of_bits binary32 0)) (of_bits binary32 1065353216)
+    → canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m
+    → canonicalize q ≡ Ieee.add binary32 p (of_bits binary32 1056964608)
+    → Good (float_as_unsigned 8 q) (L + real b * T) f
+unfolding follows strict_clamp
+lane_saturated {w} {b} {x} {f} {m} {p} {q} T L fw fb fx wT T0 T1 b0 b4 L2 x0 xs fma m_is p_is q_is =
+    let ow : E.Estimate w (real w) = E.given (Near-self (whole 2) w fw (linear (wT & T0 & T1) (reify atom))) in
+    let ob : E.Estimate b (real b) = E.given (Near-self (whole 4) b fb (linear (b0 & b4) (reify atom))) in
+    let ox : E.Estimate x (real x) = E.given (Near-self (whole 32768) x fx xs) in
+    let it = step f fma (E.mul_add binary32 ow ob ox) in
+    let h : Near (whole 32776) (bit 7) f (real w * real b + real x) =
+      E.check it (linear (wT & T0 & T1 & b0 & b4 & xs) (reify atom)) in
+    let bb : real b ≤± whole 4 = linear (b0 & b4) (reify atom) in
+    let prod : real b * (real w - T) ≤± whole 4 * (𝟙 / 16384) = ≤±-mul _ _ _ _ bb wT in
+    let bT = b0 ✕ T0 in
+    let big : 𝟙 ≤ real f = linear (h.1 & prod & bT & x0) (reify atom) in
+    let clamped = lane_clamp h.0 refl m_is in
+    let cf = In-clamp 𝟘 𝟙 (real f) (linear tt (reify atom)) in
+    let cf1 : 𝟙 ≤ clamp 𝟘 𝟙 (real f) = ≤-clamp 𝟘 𝟙 (real f) 𝟙 (linear tt (reify atom)) big in
+    let byte = lane_byte clamped.0 clamped.1 cf.0 cf.1 p_is q_is in
+    let light = L + real b * T in
+    let v = choice light f in
+    let v1 : 𝟙 ≤ v =
+      ≤-clamp (light - 𝟙 / 1000) (light + 𝟙 / 1000) (real f) 𝟙 (linear (L2 & bT) (reify atom)) big in
+    let cl = In-clamp 𝟘 𝟙 v (linear tt (reify atom)) in
+    let cl1 : 𝟙 ≤ clamp 𝟘 𝟙 v = ≤-clamp 𝟘 𝟙 v 𝟙 (linear tt (reify atom)) v1 in
+    let far : whole (float_as_unsigned 8 q) - whole 255 * clamp 𝟘 𝟙 v ≤± 𝟙 - bit 10 =
+      linear (byte & cf & cf1 & cl & cl1) (reify atom) in
+    linear (abs-≤ _ _ far) (reify atom)
+
+-- ---- A channel of `develop`: either side of light 2, by cases
+
+-- The bounds a repaired `Light` would give a channel lane (NOTES.md, seventh part): finite, within
+-- 1/1024 of a light from −1 to 2, or above 3/2 (and below 2¹⁵) where the light is 2 or more.
+pub channel_develop : {w b x f m p q : Float} (T L : ℝ)
+    → IsFinite w → IsFinite b → IsFinite x
+    → real w - T ≤± 𝟙 / 16384 → 𝟘 ≤ T → T ≤ 𝟙
+    → 𝟘 ≤ real b → real b ≤ whole 4
+    → (L ≤ whole 2 → (𝟘 - 𝟙 ≤ L) × (real x - L ≤± 𝟙 / 1024))
+    → (whole 2 ≤ L → (𝟙 + 𝟙 / 2 ≤ real x) × (real x ≤± whole 32768))
+    → canonicalize f ≡ Ieee.mul_add binary32 w b x
+    → m ≡ least (greatest f (of_bits binary32 0)) (of_bits binary32 1065353216)
+    → canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m
+    → canonicalize q ≡ Ieee.add binary32 p (of_bits binary32 1056964608)
+    → float_as_unsigned 8 q ∈ develop (𝟙 / 1000) (L + real b * T)
+unfolding develop follows strict_clamp
+channel_develop {w} {b} {x} {f} {m} {p} {q} T L fw fb fx wT T0 T1 b0 b4 low high fma m_is p_is q_is =
+    let light = L + real b * T in
+    let good : Good (float_as_unsigned 8 q) light f =
+      ≤_cases L (whole 2) (≤_stable _ _)
+        (λ under. let (l0, xl) = low under in
+          lane_light T L fw fb fx wT T0 T1 b0 b4 xl l0 under fma m_is p_is q_is)
+        (λ over. let (x0, xs) = high over in
+          lane_saturated T L fw fb fx wT T0 T1 b0 b4 over x0 xs fma m_is p_is q_is) in
+    let inside = In-clamp (light - 𝟙 / 1000) (light + 𝟙 / 1000) (real f) (linear tt (reify atom)) in
+    let near : choice light f - light ≤± 𝟙 / 1000 = linear inside (reify atom) in
+    (choice light f, abs-≤ _ _ near, by_margin 11 good)
+
+-- ---- `develop`'s pixels, from `LightB` (the proposed repair of `Light`)
+
+-- Where the spec's blend ends: nothing left, or a halt.
+ends_at : (scene : Scene) (camera : Camera) (px py : ℕ) (order : List ℕ) {T : ℝ} {L : Vec} (rest : List ℕ)
+    → Shown rules ε ceiling scene camera (whole px) (whole py) order T L rest
+    → (rest ≡ []) ⊎ rules.halt ε T
+    → (L ⊕ rgb camera.background ⊛ T) ∈ blend rules ε ceiling scene camera (whole px) (whole py) 𝟙 order
+ends_at scene camera px py order [] shown _ =
+    shown_end rules ε ceiling scene camera (whole px) (whole py) order shown
+ends_at scene camera px py order (_ ∷ _) _ (inl e) = absurd (grind only e)
+ends_at scene camera px py order (_ ∷ _) shown (inr halt) =
+    shown_halt rules ε ceiling scene camera (whole px) (whole py) order shown halt
+
+-- What `develop`'s loops leave (`Written`), with `LightB` and a `Bounded` background, is
+-- `Developed`: every pixel it writes is one the spec allows.
+pub developed_of : (scene : Scene) (camera : Camera) (order : List ℕ) (top : ℕ) (tile : raster-Tile)
+    (bg : Rgb) (out : List Color) (width x0 y0 columns rows : ℕ)
+    → camera.width ≡ width → camera.background ≡ bg → x0 Nat.+ columns Nat.≤ width → columns Nat.≤ 16
+    → Bounded bg
+    → LightB scene camera order x0 (top Nat.+ y0) columns rows tile.left tile.red tile.green tile.blue
+    → Written tile bg out width x0 y0 columns rows
+    → Developed scene camera order top x0 y0 columns rows out
+developed_of scene camera order top tile bg out width x0 y0 columns rows cw cb fits narrow bounded light written
+    c r hc hr color found =
+    let found' : get_elem? out ((y0 Nat.+ r) Nat.* width Nat.+ x0 Nat.+ c) ≡ some color =
+      subst (λ w. get_elem? out ((y0 Nat.+ r) Nat.* w Nat.+ x0 Nat.+ c) ≡ some color) cw found in
+    let made = written r c hr hc (omega only (hc, narrow)) color found' in
+    let (T, L, ends, T0, T1, lw, lr, lg, lb) = light c r hc hr in
+    let (rest, shown, stop) = ends in
+    let one : (ch : List (List Float)) (b : Float) (byte : ℕ) (Lc : ℝ)
+        → Channelled tile.left ch b (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) byte
+        → ((x : Float) → Lane ch (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB Lc x)
+        → IsFinite b → 𝟘 ≤ real b → real b ≤ whole 4
+        → byte ∈ develop (𝟙 / 1000) (Lc + real b * T) =
+      λ ch b byte Lc made_c cl fb b0 b4.
+        let (w, x, f, m, p, q, lw', lx', canon, m_is, p_is, q_is, is) = made_c in
+        let (fw, wT) = lw w lw' in
+        let (fx, low, high) = cl x lx' in
+        subst (λ n. n ∈ develop (𝟙 / 1000) (Lc + real b * T)) (sym is)
+          (channel_develop T Lc fw fb fx wT T0 T1 b0 b4 low high canon m_is p_is q_is) in
+    let (fr, r0, r4, fg, g0, g4, fbl, bl0, bl4) = bounded in
+    let (mr, mg, mb) = made in
+    let dr = one tile.red bg.red color.red L.x mr lr fr r0 r4 in
+    let dg = one tile.green bg.green color.green L.y mg lg fg g0 g4 in
+    let db = one tile.blue bg.blue color.blue L.z mb lb fbl bl0 bl4 in
+    let wide : 0 Nat.< camera.width = omega only (cw, fits, hc) in
+    let split : (top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c
+        ≡ (top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ (x0 Nat.+ c) = omega in
+    let small : x0 Nat.+ c Nat.< camera.width = omega only (cw, fits, hc) in
+    let row : ((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c) Nat./ camera.width ≡ top Nat.+ y0 Nat.+ r =
+      ap (λ n. n Nat./ camera.width) split
+      ∙ mul-add-div_right wide (top Nat.+ y0 Nat.+ r) (x0 Nat.+ c)
+      ∙ ap (λ n. top Nat.+ y0 Nat.+ r Nat.+ n) (div-eq_of_lt small)
+      ∙ omega in
+    let column : ((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c) Nat.% camera.width ≡ x0 Nat.+ c =
+      let n = (top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c in
+      let back : n Nat.% camera.width Nat.+ (top Nat.+ y0 Nat.+ r) Nat.* camera.width ≡ n =
+        subst (λ k. n Nat.% camera.width Nat.+ k Nat.* camera.width ≡ n) row (mod-add-div' n camera.width) in
+      omega only (back) in
+    let blended = ends_at scene camera (x0 Nat.+ c) (top Nat.+ y0 Nat.+ r) order rest shown stop in
+    let placed = subst (λ n. (L ⊕ rgb camera.background ⊛ T)
+        ∈ blend rules ε ceiling scene camera
+            (whole (((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c) Nat.% camera.width)) (whole n) 𝟙 order) (sym row)
+      (subst (λ n. (L ⊕ rgb camera.background ⊛ T)
+        ∈ blend rules ε ceiling scene camera (whole n) (whole (top Nat.+ y0 Nat.+ r)) 𝟙 order) (sym column) blended) in
+    let placed' = subst (λ g. (L ⊕ rgb g ⊛ T)
+        ∈ blend rules ε ceiling scene camera
+            (whole (((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c) Nat.% camera.width))
+            (whole (((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c) Nat./ camera.width)) 𝟙 order) cb placed in
+    pixel_of rules ε ceiling scene camera order ((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c)
+      (L ⊕ rgb bg ⊛ T) placed' color.red color.green color.blue dr dg db
+
+-- ---- `draw_all`'s `pixels` is false where `order` names a Gaussian that the scene does not
+-- have: `Thins` then calls it faint (there is no splat of it to be bright), but the spec's
+-- blend has no light at all for the pixel, so no `Ends`, and no `Light`, can hold.
+
+-- Every place in the order, with nothing left or a halt, has the background's light.
+lit_end : (scene : Scene) (camera : Camera) (px py : ℕ) (T : ℝ) (rest : List ℕ)
+    → (rest ≡ []) ⊎ rules.halt ε T
+    → (rgb camera.background ⊛ T) ∈ blend rules ε ceiling scene camera (whole px) (whole py) T rest
+unfolding blend
+lit_end scene camera px py T [] _ = refl
+lit_end scene camera px py T (_ ∷ _) (inl e) = absurd (grind only e)
+lit_end scene camera px py T (_ ∷ _) (inr halt) = inl (halt, refl)
+
+-- With no Gaussians, the order [0] has no light at any pixel: T = 1 does not halt.
+unlit : (scene : Scene) (camera : Camera) (px py : ℕ) → scene.gaussians ≡ []
+    → (w : Vec) → w ∈ blend rules ε ceiling scene camera (whole px) (whole py) 𝟙 (0 ∷ []) → ⊥
+unfolding blend follows
+unlit scene camera px py none w (inl (halt, _)) =
+    <_irrefl _ (<_of_<_of_≤ _ _ _ halt (linear tt (reify atom)))
+unlit scene camera px py none w (inr (s, (g, found, _), _)) =
+    grind only (ap (λ l. get_elem? l 0) (sym none) ∙ found)
+
+pub no_ends : (scene : Scene) (camera : Camera) (px py : ℕ) (T : ℝ) (L : Vec)
+    → scene.gaussians ≡ [] → Ends scene camera px py (0 ∷ []) T L → ⊥
+no_ends scene camera px py T L none (rest, shown, stop) =
+    unlit scene camera px py none _ (shown _ (lit_end scene camera px py T rest stop))
+
+-- So `draw_all` with an empty list cannot meet `pixels` for the order [0] of a scene with no
+-- Gaussians: its `TileInput` holds (nothing listed, and the missing Gaussian is "faint"), and no
+-- tile is `Light`.
+pub empty_list_false : (scene : Scene) (camera : Camera) (index : ℕ → ℕ) (splats : List project-Splat)
+    (x0 y0 columns rows : ℕ) (left red green blue : List (List Float))
+    → scene.gaussians ≡ [] → 0 Nat.< columns → 0 Nat.< rows
+    → (TileInput scene camera (0 ∷ []) index splats [] x0 y0 columns rows
+        → Light scene camera (0 ∷ []) x0 y0 columns rows left red green blue)
+    → ⊥
+empty_list_false scene camera index splats x0 y0 columns rows left red green blue none wide tall pixels =
+    let faint : (px py : ℕ) → Faint scene camera 0 px py =
+      λ px py sp member. let (g, found, _) = member in
+        absurd (grind only (ap (λ l. get_elem? l 0) (sym none) ∙ found)) in
+    let input : TileInput scene camera (0 ∷ []) index splats [] x0 y0 columns rows =
+      (λ k id h. absurd (grind only h), λ c r _ _. (faint (x0 Nat.+ c) (y0 Nat.+ r), tt)) in
+    let (T, L, ends, _, _, _, _) = pixels input 0 0 wide tall in
+    no_ends scene camera (x0 Nat.+ 0) (y0 Nat.+ 0) T L none ends
+
+-- ---- Toward `draw_all`'s `pixels`, under the repair: a pixel that the list leaves no splat
+-- of ends black with all of T to come, once each Gaussian of the order has a splat.
+
+-- Each Gaussian of the list has a splat (`projects` gives it for an `Order` of a tame scene).
+abbrev pub Seen : Scene → Camera → List ℕ → Type 1
+Seen _ _ [] = Unit {1}
+Seen scene camera (i ∷ rest) =
+    ((sp : Splat) × sp ∈ (gaussian scene i >>= project camera scene.sh_degree)) × Seen scene camera rest
+
+-- Faint Gaussians are skipped, one by one.
+pub skips : (scene : Scene) (camera : Camera) (px py : ℕ) (order : List ℕ) {T : ℝ} {L : Vec}
+    (rest : List ℕ)
+    → Shown rules ε ceiling scene camera (whole px) (whole py) order T L rest
+    → Thins scene camera px py rest [] → Seen scene camera rest
+    → Shown rules ε ceiling scene camera (whole px) (whole py) order T L []
+skips scene camera px py order [] shown _ _ = shown
+skips scene camera px py order (i ∷ rest) shown (faint, thin) ((sp, found), seen) =
+    skips scene camera px py order rest
+      (shown_skip rules ε ceiling scene camera (whole px) (whole py) order shown sp found (inl (faint sp found)))
+      thin seen
+
+-- So an empty list leaves each pixel `Ends` with T = 1 and no light yet.
+pub quiet_ends : (scene : Scene) (camera : Camera) (px py : ℕ) (order : List ℕ)
+    → Thins scene camera px py order [] → Seen scene camera order
+    → Ends scene camera px py order 𝟙 black
+quiet_ends scene camera px py order thin seen =
+    ([], skips scene camera px py order order
+      (shown_start rules ε ceiling scene camera (whole px) (whole py) order) thin seen, inl refl)
+
+
+-- ---- `start`'s lanes: a column number as an f32, and the test `lanes + first < columns`.
+
+-- A whole number up to 2²⁴ is an f32 exactly.
+pub whole32 : (n : ℕ) → n Nat.≤ 16777216 → HasVal (of_int binary32 (pos n)) (Q.nat n)
+whole32 n small = HasVal-of_HasValue _ false n 1 (omega only tt) (round_whole binary32 false n (omega only small))
+
+-- A whole number up to 2²⁴ is inside binary32's range.
+range32 : (s : ℕ) → s Nat.≤ 16777216 → RattleFloats.Proofs.FloatOps.InRange binary32 (Q.nat s)
+range32 s small =
+    let big : largest binary32 ≡ Q.nat 340282346638528859811704183484516925440 = refl in
+    let up : Q.◌≤◌ (Q.nat s) (largest binary32) =
+      subst (λ q. Q.◌≤◌ (Q.nat s) q) (sym big) (QF.nat_mono _ _ (omega only small)) in
+    let nn : Q.◌≤◌ (Q.nat 0) (Q.nat s) = QF.nat_mono _ _ (omega only tt) in
+    QS.lin (QS.◌&◌ up nn) (reify QS.atom) unfold QS.follows in tt
+
+-- A float whose canonical form is finite is that form.
+canon_back : (a : Float) → IsFinite (canonicalize a) → canonicalize a ≡ a
+canon_back (fin _ _ _) _ = refl
+canon_back (nan _ _ _) h = absurd h
+canon_back (inf _) h = absurd h
+
+-- The test of lane i of `lanes + first` (first = h, a multiple of 8) against `columns as f32`.
+pub inside_lane : {x first a col : Float} (i h n : ℕ)
+    → HasVal x (Q.nat i) → HasVal first (Q.nat h) → HasVal col (Q.nat n)
+    → canonicalize a ≡ Ieee.add binary32 x first
+    → i Nat.+ h Nat.< n → n Nat.≤ 16777216
+    → lt a col ≡ true
+inside_lane {x} {first} {a} {col} i h n (fx, vx) (ff, vf) (fc, vc) canon less small =
+    let sum : Q.◌+◌ (val x) (val first) ≡ Q.nat (i Nat.+ h) =
+      ap (λ q. Q.◌+◌ q (val first)) vx ∙ ap (λ q. Q.◌+◌ (Q.nat i) q) vf ∙ sym (QF.nat-add i (h)) in
+    let range = subst (λ q. RattleFloats.Proofs.FloatOps.InRange binary32 q) (sym sum)
+      (range32 _ (omega only (less, small))) in
+    let (fs, vs) = add_val binary32 x first fx ff range in
+    let exact : val (Ieee.add binary32 x first) ≡ Q.nat (i Nat.+ h) =
+      vs ∙ ap (fl binary32) sum ∙ fl-nat binary32 _ (omega only (less, small)) in
+    let fa : IsFinite (canonicalize a) = subst IsFinite (sym canon) fs in
+    let same : canonicalize a ≡ a = canon_back a fa in
+    let fa' : IsFinite a = subst IsFinite same fa in
+    let va : val a ≡ Q.nat (i Nat.+ h) = ap val (sym same) ∙ ap val canon ∙ exact in
+    let below : Q.◌<◌ (val a) (val col) =
+      subst₂ (λ p q. Q.◌<◌ p q) (sym va) (sym vc)
+        (λ k. absurd (omega only (QF.nat_reflects _ _ k, less))) in
+    true_of_T _ ((lt_iff a col fa' fc).1 below)
+
+-- `start`'s `lanes`, 0.0 to 7.0: lane i holds i.
+abbrev pub lane_numbers : List Float
+lane_numbers = of_bits binary32 0 ∷ of_bits binary32 1065353216 ∷ of_bits binary32 1073741824
+    ∷ of_bits binary32 1077936128 ∷ of_bits binary32 1082130432 ∷ of_bits binary32 1084227584
+    ∷ of_bits binary32 1086324736 ∷ of_bits binary32 1088421888 ∷ []
+
+lit_is : (b : ℕ) (n : ℕ) (x : Float) → of_bits binary32 b ≡ x → HasVal (of_bits binary32 b) (Q.nat n)
+    → HasVal x (Q.nat n)
+lit_is b n x e h = subst (λ y. HasVal y (Q.nat n)) e h
+
+pub lane_number : (i : ℕ) (x : Float) → get_elem? lane_numbers i ≡ some x → HasVal x (Q.nat i)
+unfolding val
+lane_number zero x h = lit_is 0 0 x (grind only h) (tt, refl)
+lane_number (suc zero) x h = lit_is 1065353216 1 x (grind only h) (tt, refl)
+lane_number (suc (suc zero)) x h = lit_is 1073741824 2 x (grind only h) (tt, refl)
+lane_number (suc (suc (suc zero))) x h = lit_is 1077936128 3 x (grind only h) (tt, refl)
+lane_number (suc (suc (suc (suc zero)))) x h = lit_is 1082130432 4 x (grind only h) (tt, refl)
+lane_number (suc (suc (suc (suc (suc zero))))) x h = lit_is 1084227584 5 x (grind only h) (tt, refl)
+lane_number (suc (suc (suc (suc (suc (suc zero)))))) x h = lit_is 1086324736 6 x (grind only h) (tt, refl)
+lane_number (suc (suc (suc (suc (suc (suc (suc zero))))))) x h = lit_is 1088421888 7 x (grind only h) (tt, refl)
+lane_number (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) x h = absurd (grind only h)
+
+-- `draw_all`'s early return (an empty list), under the repair: with `start`'s `Fresh` tile and
+-- every Gaussian of the order seen, the tile is `Light` with T = 1 and no light yet.
+pub quiet_light : (scene : Scene) (camera : Camera) (order : List ℕ) (index : ℕ → ℕ)
+    (splats : List project-Splat) (x0 y0 columns rows : ℕ) (left red green blue : List (List Float))
+    → Fresh columns rows left red green blue → rows Nat.≤ 64
+    → TileInput scene camera order index splats [] x0 y0 columns rows
+    → Seen scene camera order
+    → Light scene camera order x0 y0 columns rows left red green blue
+unfolding follows
+quiet_light scene camera order index splats x0 y0 columns rows left red green blue fresh small input seen
+    c r hc hr =
+    let one : (x : Float) → x ≡ of_bits binary32 1065353216
+        → near (𝟙 / 4096 + 𝟙 / 1099511627776) 𝟙 (real x) =
+      λ x e. subst (λ y. near (𝟙 / 4096 + 𝟙 / 1099511627776) 𝟙 (real y)) (sym e)
+        (abs-≤ _ _ (linear (of_≡ one32_value) (reify atom))) in
+    let dark : (x : Float) → x ≡ of_bits binary32 0 → Channel 𝟘 x =
+      λ x e. ( λ _. subst (λ y. near (𝟙 / 1024) 𝟘 (real y)) (sym e)
+                 (abs-≤ _ _ (linear (of_≡ zero32_value) (reify atom)))
+             , λ h. absurd (<_irrefl _ (<_of_<_of_≤ _ _ _ h (linear tt (reify atom)))) ) in
+    ( 𝟙, black, quiet_ends scene camera (x0 Nat.+ c) (y0 Nat.+ r) order (input.1 c r hc hr) seen
+    , λ x l. one x (fresh.0 c r hc hr (omega only (hr, small)) x l)
+    , λ x l. dark x (fresh.1 _ _ x l)
+    , λ x l. dark x (fresh.2 _ _ x l)
+    , λ x l. dark x (fresh.3 _ _ x l) )
+
+-- `render` can give `Seen`: every Gaussian of an `Order` of a tame scene, for an ε up to 2/10,
+-- lies past the camera (`Order`'s depth bound) and so has a splat (`facts`' `projects`).
+seen_of : (scene : Scene) (camera : Camera) (l : List ℕ)
+    → ((i : ℕ) → Mem i l → (sp : Splat) × sp ∈ (gaussian scene i >>= project camera scene.sh_degree))
+    → Seen scene camera l
+seen_of scene camera [] _ = tt
+seen_of scene camera (i ∷ l) f = (f i mem-cons_self, seen_of scene camera l (λ j m. f j (mem-cons_of_mem i m)))
+
+pub seen_order : (scene : Scene) (camera : Camera) (rules' : Rules) (ε' : ℝ) (order : List ℕ)
+    → Tame scene camera → ε' ≤ whole 2 / 10 → Order rules' ε' scene camera order
+    → Seen scene camera order
+unfolding Order follows
+seen_order scene camera rules' ε' order tame small (_, inside, deep) =
+    seen_of scene camera order (λ i m.
+      let (g, found) = has_some scene.gaussians i (inside i m) in
+      let lt = inside i m in
+      let same : get_or scene.gaussians i g ≡ g =
+        grind only (found, get_elem?-eq-get_or scene.gaussians g lt) in
+      let tg = tame.2 g (subst (λ x. Mem x scene.gaussians) same (get_or-mem scene.gaussians g lt)) in
+      let near_plane = (deep i g found).1 m in
+      let ahead = <_of_≤_of_< _ _ _ (linear small (reify atom)) near_plane in
+      let (s, proj) = projects camera scene.sh_degree g tame.3 tg ahead in
+      (s, (g, found, proj)))

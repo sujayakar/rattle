@@ -679,6 +679,8 @@ stage's `returns`. Nothing here was found false.
   1.4·10⁻⁴ of T and each channel within 4.3·10⁻⁴·L of L: `Light`'s bounds.
 - *develop*: if v (the f32 of colour + left·bg) is within 0.0019 of the light, then
   ⌊255·clamp(v, 0, 1) + 1/2⌋ ∈ `develop ε light`; `Light` and `Unsigned` give that bound.
+  (Superseded in the seventh part: they do not, since `Light` allows non-finite lanes and
+  `Unsigned` no upper bound; see "`develop` is false as stated" there.)
 
 ### Round five, third part: the frame's invariants between the stages
 
@@ -1232,11 +1234,12 @@ binary never makes such a splat: c ≥ 0.3, and `reach = 2 ln(255 o)` is +0.0 at
 is in what is stated, not in what runs. The way out is either a fact in `Finite` that `hy` isn't negative (`is_sign_negative hy ≡ false`, which
 `project` would have to show), or a source change: `.max(0.0)` after the `min`, which changes
 only −0.0 to +0.0. That would need the gate and the A/B, so it is left for a decision.
+(Done in the seventh part, below, with `.max(0.0)`.)
 
 `overflow_sub-r` (`row - first`) needs a bit-level invariant: the bits of `reached[v]` below
 `first` are clear. That has to hold through the `|=` of `hit << (first + 8 j)`, through
 `far_reached` (which would need its own `ensures`), and through the `&= below & live` and
-`m &= m − 1` steps. It is not done.
+`m &= m − 1` steps. (Done in the seventh part, below.)
 
 Goals after this part (`dev.sh`, whole crate): **29** `goal` lines, against 103 at the start of
 this part.
@@ -1259,6 +1262,290 @@ this part.
 and `Bins` gives neither the starts' exact length nor that they rise, nor that the listed ids
 are finite splats. So it needs `bin` to ensure more, and `Frame::sort` to carry the camera's
 size through `Binnable`.
+
+### Round five, seventh part: the plumbing goals, and `develop` found false
+
+**`bottom as u32` (`cast-first-2`): `.max(0.0)`.** The proof route was judged to be clearly more
+than an hour. That route puts "hy is not −0.0" (or y + hy − fy0 ≠ −0) into `Finite` and has
+`project` prove it. But `Finite` comes only from `project_all`'s `stage` ensures, which is open:
+`project_all` is the large f64x4 code and has no proof yet. The fact would also need IEEE
+sign-of-zero lemmas for add and sub and a no-underflow lemma for rounding, and the library has
+neither. In the binary, every kept lane has 255·o > 1, so reach > 0, c ≥ 0.3 and hy > 0. So the
+source changed instead, in `draw_all`:
+
+    let bottom = (splat.y + hy - fy0).floor().min(last_row).max(0.0);
+
+This turns only a −0.0 into +0.0. `facts/specs/Nans.antt` gains `value_le_in`, `bottom_le`,
+`floor_whole` and `bottom_whole`: `floor(w).min(L).max(+0)`, for L a whole r below 2⁵³, is
+`round(n)` for a whole n ≤ r. `rows_within`, `first_le` and `last_le` take the extra `max`.
+`cast-first-2` is proved in `proofs/Nan.antt`. `loop-first-init` now needs an explicit proof:
+the new invariant below holds of `[0; 2]` (`low_zeros`).
+
+**`row - first` (`overflow_sub-r`): the bits below `first`** (`proofs/Reached.antt`, new).
+`Low f words` (`proofs/Invariants.antt`) says that every word has its bits below f clear
+(w % 2^f ≡ 0). `draw_all`'s loops `loop-first`, `loop-v-2` and `loop-v-3` keep
+`Low first reached`, and `loop-m` keeps `m % 2^first ≡ 0`. `far_reached` gets a contract-only
+`ensures low` with the same statement, and its loops keep it. The lemmas:
+
+- `low_or` (the `|=` of `hit << (first + 8 j)`, with `low_shifted`: h·2^s cut to 64 bits has
+  no bit below f ≤ s);
+- `low_and` / `low_and_is` (`&= below & live`, and `m &= m − 1`);
+- `low_set` (a store);
+- `row_above`: a nonzero m with no bit below f has `trailing_zeros` ≥ f (`TrailingZeros`'
+  `below_one`).
+
+They rest on `native.Bits`' `test_bit` lemmas (`test_bit-bit_or`, `-bit_and`, `-mod-two-pow`,
+`-mul-two-pow`, `eq_of_test_bit-eq`).
+
+**`Frame::raster`'s stats: `wrapping_add`.** The stats sum in `Frame::raster` is now
+`self.stats[j].wrapping_add(...)`. The stats are measurements only: `COUNT` is a `const false`,
+so they stay 0 in this build. A sum past 2⁶⁴ should wrap, not stop the frame. This closes
+`overflow_add-stats`; no bound on the workers' stats is needed.
+
+**`bins::sort` with no visible keys** (`proofs/Sort.antt`). It returns `false` with nothing
+written. The visible keys are then `[]` (length 0, `nil_of_length`), and `take 0` of the keys
+is `[]`: `Perm.rfl` and an empty `Rising`. This closes `returns-then-visible-eq0-clause-stage`.
+
+**Checks of the source changes.** The `.max(0.0)` build is `fast-proof-scratch/demo.t1`; it is
+also the `far_reached` contract build, which has the same bytes. `demo.t2` adds `wrapping_add`.
+
+- Gate, CPUs 0–1, 1 and 2 threads: 52/52 within 1 level of the oracle, exit 0, for both.
+  `t2`'s 52 pictures are byte-identical to `t1`'s, and `t1`'s to those of the build before.
+- `cex.py check`: 0 misses for fast and 0 for plain, for both.
+- A/B at 1 thread (`abn.py`, 7 rounds, cameras 0 and 1, lower median per stage, ms):
+
+| scene | stage | `demo.s7final` | `t1` (`.max`) | `t2` (+ `wrapping_add`) |
+|---|---|---|---|---|
+| synth_big | total (run 1) | 298.56 | 297.37 | |
+| bicycle | total (run 1) | 215.19 | 215.19 | |
+| synth_big | raster (run 2) | 130.71 | 129.30 | 128.44 |
+| synth_big | total (run 2) | 311.47 | 307.74 | 301.70 |
+| bicycle | raster (run 2) | 127.02 | 125.86 | 126.89 |
+| bicycle | total (run 2) | 218.88 | 216.56 | 218.67 |
+
+  No change beyond noise.
+
+**What is left of A–C, and why** (each is one argument, not arithmetic):
+
+- `bins::bin`'s closure (`out[slot]`, `slot + 1`, twice): the band's walk over the places must
+  meet tile t no more often than `Counted` counted, so each tile's cursor stays below the next
+  start. That is the counting half of `Bins`, i.e. the same induction as `bin`'s `stage`.
+- `scatter`, `scatter_runs`, the histogram closure (`overflow_add-next`/`-histogram`,
+  `in_bounds-to`, `in_bounds-runs-2`, `bins::sort`'s `take` and `sum`): a digit's count is
+  exactly the number of keys with that digit, and the counts over all workers sum to
+  `visible ≤ length to`. The closures would have to ensure the histogram they built, and
+  `sort` sum them. `sum < 2³²` also needs `visible < 2³²`. `sort`'s requires imply it only
+  through `length keys`, below 2⁶³, so the closure needs a bound carried in from `Sortable`.
+  That is `Frame::sort`'s `requires`, not a public one. `sort`'s `requires` allow
+  visible = 2³² (2²¹ full chunks); with one worker and all keys equal, one u32 histogram entry
+  then reaches 2³², so the u32 counts (`overflow_add-histogram`, `-sum`, `-next`) cannot be
+  proved from `sort`'s `requires` as they stand. No run comes near it (Tame bounds the Gaussians
+  below 2³², and so the visible splats), so there is no scene witness. The repair, for a
+  decision: `Sortable` (and so `bins::sort`) also says visible < 2³², which `Frame::project`'s
+  open `ready` then has to show from Tame.
+- `overflow_sub-digit` (key ≥ base·2³², three functions): in the first pass the keys are the
+  visible ones and `Spans` gives low ≤ their top half. In later passes the keys are a
+  permutation of those, which is the `stage` argument.
+- `bins::sort`'s and `bins::bin`'s `stage`: the radix sort's permutation and stability, and the
+  tiles' lists. They are multi-hour inductions with no float in them.
+- **`bins::sort`'s `stage` is false as stated.** `Sorts` asks for `Rising` over the whole u64
+  keys, but the sort orders only by the top 32 bits (`top − base`, digit by digit) and keeps
+  the input order among equal tops. Nothing in `sort`'s `requires` says the input's slots (the
+  low 32 bits) rise. Witness: one worker (found, low = high = 5), counts = [2],
+  keys = [5·2³² + 1, 5·2³² + 0], spare of length 2, visible = 2. All five `requires` hold. Then
+  span = 0, bits = 0, one pass with mask 0 (all keys digit 0), and the stable scatter copies
+  the keys in order into `spare`. `sort` returns `true`, and `take 2 spare` = [5·2³² + 1,
+  5·2³²] is not `Rising`. No scene can reach it: `Projected` puts slot first + k at the k-th
+  key, so the visible keys' slots rise (the comment on `Sorts` relies on this). Repair, for a
+  decision: `bins::sort` (and so `Sortable`) also requires that the visible keys' slots rise
+  strictly, `slot a < slot b` for consecutive keys of `shown 0 counts keys`. `Frame::project`'s
+  open `ready` would then show it from `Projected`.
+- **`bins::bin`'s `stage` is false as stated.** For a place more than one tile wide and high,
+  `bin` walks tx from `range & 0xffff` to `range >> 16` without meeting it with `x0`, while
+  `meets` asks x0 ≤ tx too. `BoxedOne` bounds the range only above (`range / 2¹⁶ ≤ x1`).
+  Witness: 3 by 2 tiles, one worker, places [Q, P]. Q is the single tile (1, 0). P has
+  x0 = 1, x1 = 2, y0 = 0, y1 = 1, and its ranges rows are [0 | 2 << 16, 1 | 2 << 16]: row 0
+  starts at column 0, left of its box. `Boxed`, `Counted` (worker counts = the `listed`
+  lengths: tile (1, 0) has [Q, P], tiles (2, 0), (1, 1) and (2, 1) have [P], the rest []) and
+  the size hold. Then starts = [0, 0, 2, 3, 3, 4, 5]. Q writes out[0] = Q. P writes tile
+  (0, 0) at its cursor, starts[0] = 0, which is tile (1, 0)'s first place: out[0] = P. So tile
+  (1, 0) lists [P, P], not [Q, P]. No scene reaches it: `project`'s `columns` takes
+  `first = max(…, x0)`, so a stored range starts at x0 or later (or is 1, for none). Repair,
+  for a decision: `BoxedOne` also says `p.x0 ≤ range % 2¹⁶` (or `bin` starts at
+  `max(range & 0xffff, x0)`, a source change). The first is a `requires` that `project_all`'s
+  and `Frame::project`'s open goals would then have to show.
+- B (`Frame::bin`'s `drawable`, `Frame::project`'s `ready`): each needs its stage function
+  (`bin`, `project_all`) to ensure more, and those ensures sit on the open `stage` proofs.
+
+**D: the float refinement goals.** The plan, and what is false.
+
+*`develop` is false as stated.* `Light` holds of tiles that `develop` turns into bytes that the
+spec does not allow. There are two ways. Neither is a scene: `draw_all` makes neither tile, so
+`cex.py` has nothing to find. The fault is in the statement, which says too little about the
+lanes.
+
+1. *A non-finite lane.* `real` is `rat ∘ val`, and `val` is 0 for an infinity or a NaN. Take
+   an empty scene, background (0, 0, 0), one pixel, T = 1, L = 0, rest = [] (`shown_start`).
+   Let lane `left` be 1.0 and lane `red` be +∞. `Channel 0 (+∞)` holds, since real(+∞) = 0.
+   `develop` computes fma(1, 0, +∞) = +∞, clamped to 1, giving 255.5 and the byte 255. The
+   spec allows only 0 or 1.
+2. *A large background against `left`'s absolute 2⁻⁴⁰.* `Unsigned` bounds the background only
+   below. Take bg.red = 10¹⁰, T = 4·10⁻¹¹ (six opaque black splats), L = 0, and a `left` lane
+   of T + 2⁻⁴⁰. `Light` allows that lane. The light is 0.4, so the spec allows the bytes
+   101–103. `develop` computes 10¹⁰·(T + 9.1·10⁻¹³) = 0.409, and 255·0.409 + 0.5 gives 104.
+3. *More than 16 columns.* `develop`'s `requires` allows `columns` up to `width − x0`, but it
+   writes only the 16 columns of a tile's two vectors; pixels 16 and on keep whatever `out`
+   held, which `Developed` must then allow. `draw_all`'s call passes
+   `columns = min(width − x0, 16)`, so no run meets it.
+
+Proposed repair, for a decision (none made here):
+(a) `Light` says each lane is finite (`IsFinite x` in `Channel` and in `left`'s clause).
+(b) Background channels get an upper bound B. `declines` would also hand a background above B
+    to `plain`. That is a source change, but no test scene comes near it.
+(c) `left`'s clause becomes absolute, near (1/16384) T.
+(d) `develop` requires `columns ≤ 16`.
+
+The proof below also needs, of each pixel, 0 ≤ T ≤ 1, L ≥ −1 per channel where L ≤ 2, and a
+channel lane at most 2¹⁵ where L > 2. `draw_all` gives all three (T is a product of 1 − α
+factors, the colours are at least −1/2 by `Stands`, and the sums are bounded as "the sums"
+says). `specs/Tiles.antt` states the repair as `ChannelB`, `LightB` and `Bounded` (B = 4); no
+contract uses them yet.
+
+On (c): each draw rounds twice, `weight = α·left` and `left − weight`, a relative 2u, u = 2⁻²⁴.
+After n draws with α ≥ 1/255 − ε, the absolute error is at most
+2u·max_n n(1 − α)ⁿ ≤ 2u/(e·α) ≈ 1.5·10⁻⁵ < 1/16384, whatever n is.
+
+With (a)–(c) and B = 4, `develop`'s budget: it needs its f32 of `weight·bg + red`, before
+clamping, within 1/1000 + (1/2 − 2⁻¹⁷)/255 ≈ 2.96·10⁻³ of the light. The 1/1000 is the spec's ε
+(v may be moved toward the float). The (1/2 − 2⁻¹⁷)/255 is what ⌊255c + 1/2⌋ leaves of the
+spec's < 1, after the f32 rounding of 255c + 1/2. The error spent is:
+
+- `Channel`: 1/1024 ≈ 9.8·10⁻⁴;
+- B/16384: 2.4·10⁻⁴;
+- the FMA's rounding: 2⁻²⁴·3.
+
+That is about 1.2·10⁻³, so the margin is about 1.7·10⁻³. Where the light is above 2, `Channel`
+gives a lane above 3/2, so both clamp to 1. `left` ≥ −1/16384 keeps bg·left above −B/16384.
+
+*`draw_all`'s `left` and `Channel` may be false too (not shown).* "The sums" (above) bound a
+pixel at n ≲ 2377 draws, because a vector stops 32 splats after all its lanes fall below
+`STOP`. But one lane of a vector draws on for as long as another lane of it is bright, with no
+bound on n. With worst-case one-sided rounding, after n ≈ 5000 draws at α ≈ 1/255, `left`'s
+relative error bound n·2u ≈ 6·10⁻⁴ exceeds 1/4096 + 2⁻⁴⁰/T. A bright splat (c up to 16384)
+drawn at such a depth can likewise put a channel more than 1/1024 off, even with L ≤ 2. Ordinary
+rounding gives about √n·u and comes nowhere near either bound. No witness scene was built:
+it needs every rounding in one direction. Two ways out:
+
+- state the bounds per lane as above, absolute for `left`, and for a channel
+  Σₖ k·2u·wₖ·cₖ ≤ 2u·C/α;
+- or stop drawing a lane once its own `left < STOP`. `draw` already computes that mask for its
+  stats. This is a source change that bounds n per lane.
+
+*`draw_all`'s `pixels` is false as stated (proved).* `TileInput` lets `order` name a Gaussian
+with no splat: the scene may lack it, or its `project` may be empty (a camera with fx = 0, a
+Gaussian behind the camera). `Faint` holds of such a Gaussian vacuously, so `Thins` lets the
+list leave it out. But the spec's `blend` at T = 1 has no light at all through such a Gaussian
+(the strict rules halt only below 1/10000 + ε), so no `Ends`, and no `Light`, holds.
+`empty_list_false` (`proofs/Bytes.antt`) proves it for `draw_all`'s early return: a scene with
+no Gaussians, order [0], an empty list, any tile. `TileInput` holds, and `Light` cannot, for
+any `left`/`red`/`green`/`blue`. The call meets `draw_all`'s `requires` (1 ≤ rows ≤ 64,
+1 ≤ columns ≤ 16), so `returns-then-len-eq0-clause-pixels` is false. The main `returns-clause-pixels`
+falls the same way, with order [missing, g] and a list holding g's splat. `render` never makes
+such a call: its order is an `Order` of a `Tame` scene, and `facts/specs/Exists.antt`'s
+`projects` gives every Gaussian in it a splat (depth > 0.2 − ε > 0). Repair, for a decision:
+`TileInput` (or `Faint`) also says that every Gaussian of `order` has a splat,
+`(sp : Splat) × sp ∈ (gaussian scene i >>= project camera scene.sh_degree)`. That adds a premise
+to `pixels`, and `render`'s proof supplies it from `projects`. `seen_order`
+(`proofs/Bytes.antt`) proves that supply: an `Order` of a `Tame` scene, for any ε ≤ 2/10, is
+`Seen` (`Seen` is the repair's premise, stated over the order's list).
+
+*`draw_all`'s early return, under that repair (proved).* `start` gets a contract-only
+`ensures { Fresh columns rows self.new.left … }` (`specs/Tiles.antt`): at each pixel in the
+picture (rows below 64) `left` is 1.0, and every lane of every channel is 0.0. Its loop keeps
+`OnesBelow`/`ZerosBelow` (`proofs/Invariants.antt`); the proofs are in `proofs/Start.antt`. The
+mask `lanes + first < columns as f32` is true at a column c < columns because both sides are
+whole f32s below 2²⁴: `whole32` (an integer cast is exact), `lane_number` (`lanes` holds
+0.0…7.0), and `inside_lane` (the sum is exact by `add_val` and `fl-nat`, then `lt_iff`), in
+`proofs/Bytes.antt`. From `Fresh`, `quiet_light` gives `Light` for an empty list, given `Seen`
+(each Gaussian of the order has a splat): `skips` walks `shown_skip` along `Thins`, and
+`quiet_ends` ends at T = 1 and L = black. So with the repair, `returns-then-len-eq0-clause-pixels`
+is `quiet_light` applied to `start`'s `Fresh`.
+
+*What each goal needs, in order:*
+
+- `develop` (smallest; after the repair). Pieces:
+  - a lane lemma: plain's `blend-develop-returns` (`plain/proofs/Develop.antt`), ported to
+    binary32 (`plus`, `times`, `literal`, `check` and `as_byte` are format-generic), with the
+    input bound 2.96·10⁻³ instead of 1/1024;
+  - the lane meaning of `simd_max`/`simd_min`/`mul_add`/`to_array`;
+  - plain's `clamp_swap`, `clamp_between`, `clamp_near` and `Is-max`/`Is-min`. They are in
+    plain's crate, so they would be copied into `facts`;
+  - `pixel_of` (`facts/specs/Blending.antt`) with `shown_end`/`shown_halt` for the three
+    channels. `Ends` gives `rest ≡ []` (`shown_end`) or `halt` (`shown_halt`). The light is
+    then L ⊕ bg·T;
+  - loop invariants over `out`: rows below r and, in row r, columns below 8v are `Developed`;
+    the rest of `out` keeps its length. With `line` a `&mut` sub-slice, this is a prophecy
+    chain like `gather`'s.
+- `draw_all`'s `pixels` ×2:
+  - per lane, a `Shown` invariant through `draw`: `shown_skip` for a masked lane (`Thins` and
+    `Stands`' "reach ≤ fq → faint"); `shown_draw` with a = the lane's f32 α;
+  - α error: `Stands`' 10⁻⁶, the rows' 2.2·10⁻⁴, exp's 10⁻⁵ and the far route's 2·10⁻⁶,
+    together below 2.5·10⁻⁴ < ε. It needs FACT rows and exp as lemmas, and neither exists;
+  - colour: `Stands`;
+  - `settle`'s forgetting gives `halt` (FACT stop);
+  - plain's `channel_step`/`end_channel` (`plain/proofs/Pixel.antt`) are binary64 and per
+    pixel, a guide but not reusable as they are.
+  
+  This is the largest piece: the vector masks (`hit`, `reached`) must be tied to `fq < reach`
+  per lane.
+- `project_all`'s `stage` (`Projected`: `Stands`, `Finite`/`Sized`, the keys, places and
+  counts). It needs FACT centre (`facts/specs/Sums.antt` has the compensated sums), reach/ln,
+  direction (plain's `Hues`/`Shading` lemmas are the binary64 counterparts) and q-region
+  (`facts/specs/Footprint.antt`). It also has no loop invariants yet. This is the longest.
+- `render`/`render_capped`: composition, as listed under "render's proof" (round five). It needs
+  `Frame::project`'s `ready`, `Frame::bin`'s `drawable` and the two `stage`s of `bins`, plus
+  the lemma `picture (strict a) ⊆ picture (strict b)` for a ≤ b (`declines`, `wild`,
+  `crowded`). `render_capped` also needs the capped mode's standard order (absolute 2⁻¹⁰, Tame's
+  depth bound).
+
+*`develop`, done as far as the false statement allows.* Everything but the final step is
+proved, and the final step is proved under the repair:
+
+- `levels` gets a contract-only `ensures { Levels v result }`: per lane, the clamp by
+  `simd_max`/`simd_min`, then ·255 and +1/2, each rounded to f32 (`raster-levels-returns`,
+  `proofs/Bytes.antt`). `byte` gets `ensures { result ≡ float_as_unsigned 8 v }` (by `auto`).
+- `develop`'s loops (`loop-r`, `loop-v`, `loop-lane`) keep `Written` / `Lined`
+  (`proofs/Invariants.antt`): every pixel written so far, in a column below 16, is `Made` from
+  its lanes. `Made` is the lane's FMA, `Levels` and `as u8`, channel by channel
+  (`specs/Tiles.antt`). Proofs: `chan`, `lent_front`/`lent_part` (the `&mut` row as a
+  `LendsBetween` of `out`) and the two `preserved` goals in `proofs/Develop.antt`.
+- The lane lemma, binary32: `lane_byte`, `lane_clamp`, `lane_light` (light ≤ 2),
+  `lane_saturated` (light ≥ 2), joined by `≤_cases` in `channel_develop`: the byte is in
+  `develop (1/1000) (L + bg·T)` (`proofs/Bytes.antt`). It needs `crate`'s new dependency on
+  `//examples/ray_tracer/lemmas` (`Estimate`, `Near`, `Pixels.as_byte`, `Reals.bit`).
+- `developed_of` (`proofs/Bytes.antt`): `LightB`, `Bounded`, `Written`, `columns ≤ 16` and
+  `x0 + columns ≤ width` give `Developed`, via `shown_end`/`shown_halt` and `pixel_of`, and the
+  row and column of `out`'s index by `mul-add-div_right`.
+
+So with the repair, `returns-clause-pixels` is `developed_of` applied to the loop's last
+`Written`. Without it, the goal stays open: it is false (1–3 above).
+
+Goals after this part (`dev.sh`, whole crate): **24**, against 28 at its start. Count them as the
+`goal NAME, line …` lines. `grep -c '^ *goal '` gives one more (25, and 29 at the start, the
+figure the sixth part reported), because it also matches a hypothesis named `goal` in
+`bins::sort`'s goals, from its `let goal = total * (i + 1) / parts`.
+
+| function | goals | change |
+|---|---|---|
+| `draw_all` | 2 | −2 (`cast-first-2` by `.max(0.0)`, `overflow_sub-r` by `Low`); left: 2 `pixels`, both false as stated (`empty_list_false`) |
+| `bins::bin` | 5 | (4 counting in the closure; `stage`, false as stated: ranges not bounded below by x0) |
+| `bins::sort` | 3 | −1 (`stage` when nothing is visible); left: `take`, `sum` (needs visible < 2³², which `requires` allow), `stage` (false as stated: slots not rising) |
+| `scatter`, `scatter_runs` | 3, 3 | (key ≥ base; counting ×2: their `requires` say nothing yet of `base`, `next` or the output, which `sort`'s counting must supply) |
+| sort's histogram closure | 2 | (key ≥ base; counting, which needs visible < 2³²) |
+| `Frame::raster` | 0 | −1 (`overflow_add-stats`, by `wrapping_add`) |
+| `Frame::project`, `Frame::bin` | 1, 1 | (`ready`, `drawable`) |
+| `project_all`, `develop` | 1, 1 | (`stage`; `pixels`, false as stated: loops and lanes proved, and `developed_of` under the repair) |
+| `render`, `render_capped` | 1, 1 | |
 
 ## The spec, from a fast renderer's side
 

@@ -29,7 +29,7 @@ from reals.Field.Size use ≤±_of_abs-≤
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Bool use false≢true, ◌||◌
-from RattleIeee.Arithmetic use to_whole, toward_positive
+from RattleIeee.Arithmetic use to_whole, toward_negative, toward_positive
 from RattleIeee.Bits use of_bits
 from RattleIeee.Compare use le, lt
 from RattleIeee.Convert use to_signed, whole as is_whole
@@ -321,28 +321,6 @@ between_within a x b m ha hb ax xb =
     let hi = le_true x b fx hb.0 xb in
     (fx, abs-≤ _ _ (linear (≤±-abs (real a) & ha.1 & ≤±-abs (real b) & hb.1 & lo & hi) (reify atom)))
 
--- `top = ceil(z).max(0.0)` and `bottom = floor(w).min(L)`, with top ≤ bottom and L a u32 row:
--- both are of the size of a u32.
-pub rows_within : (z c f t b L : Float) (r : ℕ) → r < 2 Nat.^ 32
-    → canonicalize c ≡ to_whole toward_positive binary64 z
-    → t ≡ Plain.greatest c (of_bits binary64 0)
-    → b ≡ Plain.least f L
-    → L ≡ of_int binary64 (pos r)
-    → le t b ≡ true
-    → Within (2 Nat.^ 33) t × Within (2 Nat.^ 33) b
-rows_within z c f t b L r small canon t_is b_is L_is tb =
-    let lf : IsFinite L = subst IsFinite (sym L_is) (of_nat_finite r (omega (small))) in
-    let bl : T (le b L) = subst (λ v. T (le v L)) (sym b_is) (least_le f L (finite_no_nan L lf)) in
-    let tL : T (le t (round binary64 false r 1)) =
-      subst (λ v. T (le t v)) L_is (le_trans t b L (subst T (sym tb) tt) bl) in
-    let (n, le_r, is) = top_whole z c r (omega (small)) canon
-        (subst (λ v. T (le v (round binary64 false r 1))) t_is tL) in
-    let tw : Within (2 Nat.^ 33) t =
-      subst (λ v. Within (2 Nat.^ 33) v) (sym (t_is ∙ is)) (of_nat_within n (2 Nat.^ 33) (omega (le_r, small)) (omega)) in
-    let lw : Within (2 Nat.^ 33) L =
-      subst (λ v. Within (2 Nat.^ 33) v) (sym L_is) (of_nat_within r (2 Nat.^ 33) (omega (small)) (omega)) in
-    (tw, between_within t b L (2 Nat.^ 33) tw lw tb (to_true _ bl))
-
 pub abs_finite : (x : Float) → IsFinite x → IsFinite (with_sign false x)
 abs_finite (fin _ _ _) _ = tt
 abs_finite (nan _ _ _) never = absurd never
@@ -385,21 +363,111 @@ cast_below_value (fin false _ _) (nan _ _ _) _ never _ = absurd never
 cast_below_value (fin false _ _) (inf _) _ never _ = absurd never
 cast_below_value (fin false _ _) (fin true _ _) _ y_is _ = absurd (false≢true (sym y_is.0))
 
--- `bottom as u32`, for `bottom = floor(w).min(L)` with L a u32 row r, is at most r.
-pub last_le : (f b L : Float) (r : ℕ) → r < 2 Nat.^ 32
-    → b ≡ Plain.least f L → L ≡ of_int binary64 (pos r)
-    → positive_part (to_signed 64 b) Nat.≤ r
-last_le f b L r small b_is L_is =
-    let lf : IsFinite L = subst IsFinite (sym L_is) (of_nat_finite r (omega (small))) in
-    let bl : T (le b L) = subst (λ v. T (le v L)) (sym b_is) (least_le f L (finite_no_nan L lf)) in
-    cast_below_value b L r (subst (λ v. HasValue v false r 1) (sym L_is) (round_whole binary64 false r (omega (small)))) bl
+-- Two floats of whole values compare as the values (the other way).
+value_le_in : (x y : Float) (n r : ℕ) → HasValue x false n 1 → HasValue y false r 1 → n Nat.≤ r → T (le x y)
+value_le_in (fin false m e) (fin false k d) n r x_is y_is ordered =
+    let scaled = mul-le-mul_right (down e * down d) ordered in
+    le_in false m e false k d (omega only (scaled, ap (◌* down d) x_is.1, ap (◌* down e) y_is.1))
+value_le_in (nan _ _ _) _ _ _ never _ _ = absurd never
+value_le_in (inf _) _ _ _ never _ _ = absurd never
+value_le_in (fin true _ _) _ _ _ x_is _ _ = absurd (false≢true (sym x_is.0))
+value_le_in (fin false _ _) (nan _ _ _) _ _ _ never _ = absurd never
+value_le_in (fin false _ _) (inf _) _ _ _ never _ = absurd never
+value_le_in (fin false _ _) (fin true _ _) _ _ _ y_is _ = absurd (false≢true (sym y_is.0))
 
--- `top as u32`, for a top at most `bottom = floor(w).min(L)` with L a u32 row r, is at most r.
-pub first_le : (t f b L : Float) (r : ℕ) → r < 2 Nat.^ 32
-    → b ≡ Plain.least f L → L ≡ of_int binary64 (pos r) → le t b ≡ true
-    → positive_part (to_signed 64 t) Nat.≤ r
-first_le t f b L r small b_is L_is tb =
+-- `bottom = floor(w).min(L).max(0.0)` is at most L, a u32 row r.
+pub bottom_le : (f m b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → b ≡ Plain.greatest m (of_bits binary64 0) → m ≡ Plain.least f L → L ≡ of_int binary64 (pos r)
+    → T (le b L)
+bottom_le f m b L r small b_is m_is L_is =
     let lf : IsFinite L = subst IsFinite (sym L_is) (of_nat_finite r (omega (small))) in
-    let bl : T (le b L) = subst (λ v. T (le v L)) (sym b_is) (least_le f L (finite_no_nan L lf)) in
+    let ml : T (le m L) = subst (λ v. T (le v L)) (sym m_is) (least_le f L (finite_no_nan L lf)) in
+    let L_has : HasValue L false r 1 =
+      subst (λ v. HasValue v false r 1) (sym L_is) (round_whole binary64 false r (omega (small))) in
+    let zero_has : HasValue (of_bits binary64 0) false 0 1 =
+      subst (λ v. HasValue v false 0 1) (sym zero_is) (round_whole binary64 false 0 (omega)) in
+    elim (cond_cases (lt (of_bits binary64 0) m || is_nan (of_bits binary64 0)) m (of_bits binary64 0)) [
+      | inl picked ↦ subst (λ v. T (le v L)) (sym (b_is ∙ picked.0)) ml
+      | inr other ↦ subst (λ v. T (le v L)) (sym (b_is ∙ other)) (value_le_in (of_bits binary64 0) L 0 r zero_has L_has (omega))
+    ]
+
+-- `top = ceil(z).max(0.0)` and `bottom = floor(w).min(L).max(0.0)`, with top ≤ bottom and L a
+-- u32 row: both are of the size of a u32.
+pub rows_within : (z c f m t b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → canonicalize c ≡ to_whole toward_positive binary64 z
+    → t ≡ Plain.greatest c (of_bits binary64 0)
+    → b ≡ Plain.greatest m (of_bits binary64 0) → m ≡ Plain.least f L
+    → L ≡ of_int binary64 (pos r)
+    → le t b ≡ true
+    → Within (2 Nat.^ 33) t × Within (2 Nat.^ 33) b
+rows_within z c f m t b L r small canon t_is b_is m_is L_is tb =
+    let bl : T (le b L) = bottom_le f m b L r small b_is m_is L_is in
+    let tL : T (le t (round binary64 false r 1)) =
+      subst (λ v. T (le t v)) L_is (le_trans t b L (subst T (sym tb) tt) bl) in
+    let (n, le_r, is) = top_whole z c r (omega (small)) canon
+        (subst (λ v. T (le v (round binary64 false r 1))) t_is tL) in
+    let tw : Within (2 Nat.^ 33) t =
+      subst (λ v. Within (2 Nat.^ 33) v) (sym (t_is ∙ is)) (of_nat_within n (2 Nat.^ 33) (omega (le_r, small)) (omega)) in
+    let lw : Within (2 Nat.^ 33) L =
+      subst (λ v. Within (2 Nat.^ 33) v) (sym L_is) (of_nat_within r (2 Nat.^ 33) (omega (small)) (omega)) in
+    (tw, between_within t b L (2 Nat.^ 33) tw lw tb (to_true _ bl))
+
+-- `bottom as u32` is at most r.
+pub last_le : (f m b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → b ≡ Plain.greatest m (of_bits binary64 0) → m ≡ Plain.least f L → L ≡ of_int binary64 (pos r)
+    → positive_part (to_signed 64 b) Nat.≤ r
+last_le f m b L r small b_is m_is L_is =
+    cast_below_value b L r (subst (λ v. HasValue v false r 1) (sym L_is) (round_whole binary64 false r (omega (small))))
+      (bottom_le f m b L r small b_is m_is L_is)
+
+-- `top as u32`, for a top at most `bottom`, is at most r.
+pub first_le : (t f m b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → b ≡ Plain.greatest m (of_bits binary64 0) → m ≡ Plain.least f L → L ≡ of_int binary64 (pos r)
+    → le t b ≡ true
+    → positive_part (to_signed 64 t) Nat.≤ r
+first_le t f m b L r small b_is m_is L_is tb =
     cast_below_value t L r (subst (λ v. HasValue v false r 1) (sym L_is) (round_whole binary64 false r (omega (small))))
-      (le_trans t b L (subst T (sym tb) tt) bl)
+      (le_trans t b L (subst T (sym tb) tt) (bottom_le f m b L r small b_is m_is L_is))
+
+-- A floor above zero and at most r rounded is a whole n ≤ r.
+floor_whole : (w c : Float) (r : ℕ) → r < 2 Nat.^ 53
+    → canonicalize c ≡ to_whole toward_negative binary64 w
+    → T (le c (round binary64 false r 1))
+    → T (lt (of_bits binary64 0) c || is_nan (of_bits binary64 0))
+    → (n : ℕ) × (n Nat.≤ r) × (c ≡ round binary64 false n 1)
+floor_whole _ (nan _ _ _) _ _ _ _ above = let no : ⊥ = grind_qf in absurd no
+floor_whole _ (inf true) _ _ _ _ above = let no : ⊥ = grind_qf in absurd no
+floor_whole _ (inf false) r small _ passes _ =
+    absurd (inf_le _ r (round_whole binary64 false r (omega (small))) passes)
+floor_whole _ (fin true _ _) _ _ _ _ above = let no : ⊥ = grind_qf in absurd no
+floor_whole (nan _ _ _) (fin false _ _) _ _ canon _ _ = let no : ⊥ = grind_qf in absurd no
+floor_whole (inf _) (fin false _ _) _ _ canon _ _ = let no : ⊥ = grind_qf in absurd no
+floor_whole (fin true a b) (fin false m e) _ _ canon _ _ =
+    let q = (a * up b Nat.+ down b Nat.- 1) / down b in
+    absurd (signed m e (round binary64 true q 1) (canon ∙ sym (with_sign-round true binary64 true q 1)))
+floor_whole (fin false a b) (fin false m e) r small canon passes _ =
+    let n = a * up b / down b in
+    (n, wholes_le n r small (subst (λ v. T (le v (round binary64 false r 1))) canon passes), canon)
+
+-- `bottom = floor(w).min(L).max(0.0)`, for L a u32 row r, is a whole n ≤ r.
+pub bottom_whole : (w c m b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → canonicalize c ≡ to_whole toward_negative binary64 w
+    → b ≡ Plain.greatest m (of_bits binary64 0) → m ≡ Plain.least c L → L ≡ of_int binary64 (pos r)
+    → (n : ℕ) × (n Nat.≤ r) × (b ≡ round binary64 false n 1)
+bottom_whole w c m b L r small canon b_is m_is L_is =
+    let bl : T (le b L) = bottom_le c m b L r small b_is m_is L_is in
+    elim (cond_cases (lt (of_bits binary64 0) m || is_nan (of_bits binary64 0)) m (of_bits binary64 0)) [
+      | inl picked ↦
+          let ml : T (le m (round binary64 false r 1)) =
+            subst (λ v. T (le m v)) L_is (subst (λ v. T (le v L)) (b_is ∙ picked.0) bl) in
+          elim (cond_cases (lt c L || is_nan L) c L) [
+            | inl low ↦
+                let (n, le_r, is) = floor_whole w c r (omega (small)) canon
+                    (subst (λ v. T (le v (round binary64 false r 1))) (m_is ∙ low.0) ml)
+                    (subst (λ v. T (lt (of_bits binary64 0) v || is_nan (of_bits binary64 0))) (m_is ∙ low.0) picked.1) in
+                (n, le_r, b_is ∙ picked.0 ∙ m_is ∙ low.0 ∙ is)
+            | inr high ↦ (r, omega, b_is ∙ picked.0 ∙ m_is ∙ high ∙ L_is)
+          ]
+      | inr other ↦ (0, omega, b_is ∙ other ∙ zero_is)
+    ]
+

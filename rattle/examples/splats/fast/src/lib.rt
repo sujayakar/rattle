@@ -664,7 +664,8 @@ impl Frame {
         while i < self.workers.len() {
             let mut j = 0;
             while j < 4 {
-                self.stats[j] += self.workers[i].tile.stats[j];
+                // Measurements only (`COUNT`): a sum past 2^64 wraps rather than stops the frame.
+                self.stats[j] = self.stats[j].wrapping_add(self.workers[i].tile.stats[j]);
                 j += 1;
             }
             i += 1;

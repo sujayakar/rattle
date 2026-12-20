@@ -7,7 +7,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod Develop ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
-from native.Nat use mul-le-mul
+from native.Nat use add-mul, mul-le-mul
+from Prim.Native.Nat use ◌/◌, ◌%◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_set, at_set_same, at_take, has_some
+from Rattle.core.specs.Numbers.Simd use zip_with3
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.fast.specs.Tiles use Channelled, Levels, Made
+from Rattle.model.types use Color
+from Rattle.fast.crate.invariants use Lined, Written
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip
+from RattleIeee.Float use Float, binary32, canonicalize
+use RattleIeee.Arithmetic as Ieee
+from native.List use drop, get_elem?, length, length-append, length-take_of_le, replicate, set, take
+from std.List use List, map, ◌++◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
 pub raster-impl-Tile-develop-overflow_mul-at {𝓁} : needs.raster-impl-Tile-develop-overflow_mul-at-goal {𝓁}
 raster-impl-Tile-develop-overflow_mul-at known =
@@ -22,3 +37,140 @@ raster-impl-Tile-develop-overflow_add-at-2 known =
     let p : (known.args.y0 + known.loop-r.r) * known.args.width ≤ 32768 * 32768 =
         mul-le-mul {n₂ = 32768} {m₂ = 32768} (omega) (omega) in
     omega
+
+-- ---- `develop`'s loops: each pixel it writes is `Made` from the tile's lanes
+
+-- One channel of a pixel, from the vectors `develop` reads and the lanes `levels` gives.
+chan : (left channel : List (List Float)) (b : Float) (k lane : ℕ) {wv xv bs fv lv : List Float}
+    {q : Float} {byte : ℕ}
+    → lane < 8 → get_elem? left k ≡ some wv → get_elem? channel k ≡ some xv
+    → length wv ≡ 8 → length xv ≡ 8 → length fv ≡ 8 → bs ≡ replicate 8 b
+    → map canonicalize fv ≡ zip_with3 (Ieee.mul_add binary32) wv bs xv
+    → Levels fv lv → get_elem? lv lane ≡ some q → byte ≡ float_as_unsigned 8 q
+    → Channelled left channel b k lane byte
+chan left channel b k lane {wv} {xv} {bs} {fv} {lv} {q} lt hw hx lw lx lf hb fma levels hq byte =
+    let w = has_some wv lane (omega only (lt, lw)) in
+    let x = has_some xv lane (omega only (lt, lx)) in
+    let f = has_some fv lane (omega only (lt, lf)) in
+    let bl = subst (λ l. get_elem? l lane ≡ some b) (sym hb) (at_rep 8 lane b lt) in
+    let lanes = at_zip (λ (g : Float → Float) z. g z) _ _ lane (at_zip (Ieee.mul_add binary32) _ _ lane w.1 bl) x.1 in
+    let own = at_map canonicalize _ lane f.1 in
+    let canon : canonicalize f.0 ≡ Ieee.mul_add binary32 w.0 b x.0 =
+      grind only (own, subst (λ l. get_elem? l lane ≡ some (Ieee.mul_add binary32 w.0 b x.0)) (sym fma) lanes) in
+    let (m, p, m_is, p_is, q_is) = levels lane f.0 q f.1 hq in
+    (w.0, x.0, f.0, m, p, q, (wv, hw, w.1), (xv, hx, x.1), canon, m_is, p_is, q_is, byte)
+
+-- Lane `lane` of row r's vectors, with what `develop` read and computed for them.
+pub raster-impl-Tile-develop-loop-lane-preserved {𝓁} : needs.raster-impl-Tile-develop-loop-lane-preserved-goal {𝓁}
+raster-impl-Tile-develop-loop-lane-preserved known =
+    let inv = known.loop-lane.invariant in
+    let lt : known.loop-lane.lane < 8 = known.loop-lane-test.is in
+    let tile = known.args.self.now in
+    let bg = known.args.background in
+    let r = known.loop-r.r in
+    let length_kept : length known.if-column-columns.line ≡ known.args.columns =
+      known.if-column-columns.line-keeps_length ∙ inv.1 in
+    let lined : Lined tile bg known.if-column-columns.line r known.args.columns (8 * known.loop-v.v + known.lane.result) =
+     λ c below inside small color found.
+      elim known.if-column-columns.branch [
+        | inl way ↦
+            let found' = subst (λ l. get_elem? l c ≡ some color) way.line-is found in
+            elim (at_set known.loop-lane.line known.column.result c _ found') [
+              | inl same ↦
+                  let X : Color = record { red = way.byte.result; green = way.byte-then-column-columns.result;
+                        blue = way.byte-then-column-columns-2.result } in
+                  let base : Made tile.left tile.red tile.green tile.blue bg known.k.result known.loop-lane.lane X =
+                    (chan tile.left tile.red bg.red known.k.result known.loop-lane.lane lt
+                       known.element-self-left.is known.element-self-red.is known.ranges-weight.weight-length
+                       known.ranges-self-red.value-length known.mul_add.range-length known.splat.ensures.value
+                       known.mul_add.ensures.value known.levels-red.ensures.value way.element-red.is
+                       way.byte.ensures.value,
+                     chan tile.left tile.green bg.green known.k.result known.loop-lane.lane lt
+                       known.element-self-left.is known.element-self-green.is known.ranges-weight.weight-length
+                       known.ranges-self-green.value-length known.mul_add-2.range-length known.splat-2.ensures.value
+                       known.mul_add-2.ensures.value known.levels-green.ensures.value way.element-green.is
+                       way.byte-then-column-columns.ensures.value,
+                     chan tile.left tile.blue bg.blue known.k.result known.loop-lane.lane lt
+                       known.element-self-left.is known.element-self-blue.is known.ranges-weight.weight-length
+                       known.ranges-self-blue.value-length known.mul_add-3.range-length known.splat-3.ensures.value
+                       known.mul_add-3.ensures.value known.levels-blue.ensures.value way.element-blue.is
+                       way.byte-then-column-columns-2.ensures.value) in
+                  let ek : known.k.result ≡ 64 * (c / 8) + r = omega (known.k.is, known.column.is, same.0, lt) in
+                  let el : known.loop-lane.lane ≡ c % 8 = omega (known.column.is, same.0, lt) in
+                  let moved = subst (λ kk. Made tile.left tile.red tile.green tile.blue bg kk (c % 8) X) ek
+                    (subst (λ ll. Made tile.left tile.red tile.green tile.blue bg known.k.result ll X) el base) in
+                  subst (λ col. Made tile.left tile.red tile.green tile.blue bg (64 * (c / 8) + r) (c % 8) col)
+                    (sym same.1) moved
+              | inr other ↦
+                  inv.3 c (omega (below, known.lane.is, other.0, known.column.is)) inside small color other.1
+            ]
+        | inr way ↦
+            let found' = subst (λ l. get_elem? l c ≡ some color) way.line-is found in
+            inv.3 c (omega (below, known.lane.is, known.column.is, way.if-column-columns.is, inside)) inside small
+              color found'
+      ] in
+    (inv.0, length_kept, inv.2, lined)
+
+-- What a slice lent out between a and e puts back: the whole's own elements before a, and the
+-- part's from a on.
+lent_front : {A : Type 0} (l part : List A) (a e i : ℕ) → a ≤ e → e ≤ length l → i < a
+    → get_elem? ((take a (take e l) ++ part) ++ drop e l) i ≡ get_elem? l i
+lent_front l part a e i ae el ia =
+    let la : length (take a (take e l)) ≡ a =
+      length-take_of_le a (take e l) (omega only (ae, el, length-take_of_le e l el)) in
+    at_front (take a (take e l) ++ part) (drop e l) i (omega only (ia, la, length-append (take a (take e l)) part))
+    ∙ at_front (take a (take e l)) part i (omega only (ia, la))
+    ∙ at_take (take e l) a i ia
+    ∙ at_take l e i (omega only (ia, ae))
+
+lent_part : {A : Type 0} (l part : List A) (a e i j : ℕ) → a ≤ e → e ≤ length l → i ≡ a + j
+    → j < length part
+    → get_elem? ((take a (take e l) ++ part) ++ drop e l) i ≡ get_elem? part j
+lent_part l part a e i j ae el ij jp =
+    let la : length (take a (take e l)) ≡ a =
+      length-take_of_le a (take e l) (omega only (ae, el, length-take_of_le e l el)) in
+    at_front (take a (take e l) ++ part) (drop e l) i
+      (omega only (ij, jp, la, length-append (take a (take e l)) part))
+    ∙ at_back (take a (take e l)) part i j (omega only (ij, la))
+
+-- A row of the tile: the rows before it are where they were, and row r is the line.
+pub raster-impl-Tile-develop-loop-r-preserved {𝓁} : needs.raster-impl-Tile-develop-loop-r-preserved-goal {𝓁}
+raster-impl-Tile-develop-loop-r-preserved known =
+    let inv = known.loop-r.invariant in
+    let vinv = known.loop-v.invariant in
+    let fits = known.requires.fits in
+    let tile = known.args.self.now in
+    let bg = known.args.background in
+    let w = known.args.width in
+    let y0 = known.args.y0 in
+    let x0 = known.args.x0 in
+    let r = known.loop-r.r in
+    let out = known.loop-r.out in
+    let at = known.at.result in
+    let e = at + known.args.columns in
+    let line = known.loop-v.line in
+    let next : (y0 + r + 1) * w ≡ (y0 + r) * w + w = add-mul (y0 + r) 1 w ∙ omega in
+    let below : (y0 + r + 1) * w ≤ (y0 + known.args.rows) * w =
+      mul-le-mul {n₂ = y0 + known.args.rows} {m₂ = w} (omega (vinv.0)) (omega) in
+    let el : e ≤ length out = omega (known.at.is, next, below, fits, known.loop-r.out-keeps_length) in
+    let whole : known.borrow-index.new ≡ (take at (take e out) ++ line) ++ drop e out =
+      known.index-line.ensures.value.1 ∙ ap (λ L. (take at (take e out) ++ L) ++ drop e out) known.end-line in
+    let written : Written tile bg known.borrow-index.new w x0 y0 known.args.columns known.r.result =
+      λ r' c lt_r inside small color found.
+        let found' = subst (λ l. get_elem? l ((y0 + r') * w + x0 + c) ≡ some color) whole found in
+        let which : (r' < r) ⊎ (r' ≡ r) = omega (lt_r, known.r.is) in
+        elim which [
+          | inl before ↦
+              let step : (y0 + r' + 1) * w ≡ (y0 + r') * w + w = add-mul (y0 + r') 1 w ∙ omega in
+              let up : (y0 + r' + 1) * w ≤ (y0 + r) * w = mul-le-mul {n₂ = y0 + r} {m₂ = w} (omega (before)) (omega) in
+              let ahead : (y0 + r') * w + x0 + c < at = omega (step, up, known.at.is, fits, inside) in
+              inv.2 r' c before inside small color
+                (sym (lent_front out line at e _ (omega) el ahead) ∙ found')
+          | inr same ↦
+              let pos : (y0 + r') * w + x0 + c ≡ at + c = omega (known.at.is, ap (λ z. (y0 + z) * w) same) in
+              let in_line : get_elem? line c ≡ some color =
+                sym (lent_part out line at e _ c (omega) el pos (omega (vinv.1, inside))) ∙ found' in
+              let made = vinv.3 c (omega (known.loop-v-test.is, small)) inside small color in_line in
+              subst (λ z. Made tile.left tile.red tile.green tile.blue bg (64 * (c / 8) + z) (c % 8) color) (sym same) made
+        ] in
+    (omega (known.r.is, vinv.0), known.borrow-index.length ∙ known.loop-r.out-keeps_length, written)

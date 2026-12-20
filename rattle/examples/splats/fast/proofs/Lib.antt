@@ -11,8 +11,14 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 -- `threads::each` composes the parts' postconditions.
 pub mod Threads
 
--- `develop`'s offsets.
+-- A lane of `develop`, from light to a byte.
+pub mod Bytes
+
+-- `develop`'s offsets, and what its loops write.
 pub mod Develop
+
+-- `start`: a tile's first lights.
+pub mod Start
 
 -- `sort`'s digits.
 pub mod Sort
@@ -34,3 +40,7 @@ pub mod Project
 
 -- `Frame::raster` deals rows of tiles that its closure draws.
 pub mod Raster
+
+-- `draw_all`'s rows of `reached` start at `first`.
+pub mod Reached
+

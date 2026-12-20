@@ -19,12 +19,18 @@ from Rattle.model.specs.Space use
 from Rattle.model.specs.Splat use Splat, alpha, distance, project
 from Rattle.model.types use Camera, Color, Rgb, Scene
 from Rattle.fast.types use project-Splat
-from RattleIeee.Float use Float
+from RattleIeee.Float use Float, binary32, canonicalize
+use RattleIeee.Arithmetic as Ieee
+from RattleIeee.Bits use of_bits
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
+from Rattle.lemmas.specs.Prelude use ◌≤±◌
+from RattleFloats.Value use IsFinite
 
 -- The rules, tolerance and cap that `render` keeps (NOTES.md, The rules).
 abbrev pub rules : Rules
@@ -128,9 +134,75 @@ Light scene camera order x0 y0 columns rows left red green blue =
       × ((x : Float) → Lane green (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.y x)
       × ((x : Float) → Lane blue (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.z x)
 
+-- What `start` leaves: every pixel of the tile in the picture (in its 64 rows) has all of its
+-- light to come (`left` 1.0), and no channel has any light yet.
+abbrev pub Fresh : (columns rows : ℕ) → (left red green blue : List (List Float)) → Type 0
+Fresh columns rows left red green blue =
+    ((c r : ℕ) → c Nat.< columns → r Nat.< rows → r Nat.< 64 → (x : Float)
+        → Lane left (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → x ≡ of_bits binary32 1065353216)
+    × ((k lane : ℕ) (x : Float) → Lane red k lane x → x ≡ of_bits binary32 0)
+    × ((k lane : ℕ) (x : Float) → Lane green k lane x → x ≡ of_bits binary32 0)
+    × ((k lane : ℕ) (x : Float) → Lane blue k lane x → x ≡ of_bits binary32 0)
+
 -- A background that `render` draws itself: no channel below 0 (`declines` sends the others to plain).
 abbrev pub Unsigned : Rgb → Type 0
 Unsigned background = (𝟘 ≤ real background.red) × (𝟘 ≤ real background.green) × (𝟘 ≤ real background.blue)
+
+-- ---- The repair of `Light` that NOTES.md (seventh part) proposes; not yet any contract's
+
+-- A channel lane: finite, and within 1/1024 of a light from −1 to 2, or above 3/2 (and below 2¹⁵,
+-- as fast's sums are) where the light is 2 or more.
+abbrev pub ChannelB : ℝ → Float → Type 0
+ChannelB light x =
+    IsFinite x × (light ≤ whole 2 → (𝟘 - 𝟙 ≤ light) × (real x - light ≤± 𝟙 / 1024))
+    × (whole 2 ≤ light → (𝟙 + 𝟙 / 2 ≤ real x) × (real x ≤± whole 32768))
+
+-- `Light` with finite lanes, T from 0 to 1, `left` within an absolute 1/16384 of T, and
+-- `ChannelB` for the colours.
+abbrev pub LightB :
+    Scene → Camera → (order : List ℕ) → (x0 y0 columns rows : ℕ)
+    → (left red green blue : List (List Float)) → Type 1
+LightB scene camera order x0 y0 columns rows left red green blue =
+    (c r : ℕ) → c Nat.< columns → r Nat.< rows
+    → (T : ℝ) × (L : Vec) × Ends scene camera (x0 Nat.+ c) (y0 Nat.+ r) order T L × (𝟘 ≤ T) × (T ≤ 𝟙)
+      × ((x : Float) → Lane left (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x
+          → IsFinite x × (real x - T ≤± 𝟙 / 16384))
+      × ((x : Float) → Lane red (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB L.x x)
+      × ((x : Float) → Lane green (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB L.y x)
+      × ((x : Float) → Lane blue (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB L.z x)
+
+-- A background with finite channels from 0 to 4.
+abbrev pub Bounded : Rgb → Type 0
+Bounded background =
+    IsFinite background.red × (𝟘 ≤ real background.red) × (real background.red ≤ whole 4)
+    × IsFinite background.green × (𝟘 ≤ real background.green) × (real background.green ≤ whole 4)
+    × IsFinite background.blue × (𝟘 ≤ real background.blue) × (real background.blue ≤ whole 4)
+
+-- What `levels` makes of a vector, lane by lane: clamped to [0, 1] (`simd_max`, then `simd_min`),
+-- times 255 and plus 1/2, each step rounded to f32.
+abbrev pub Levels : List Float → List Float → Type 0
+Levels v out = (k : ℕ) (x r : Float) → get_elem? v k ≡ some x → get_elem? out k ≡ some r
+    → (m p : Float) × (m ≡ least (greatest x (of_bits binary32 0)) (of_bits binary32 1065353216))
+      × (canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m)
+      × (canonicalize r ≡ Ieee.add binary32 p (of_bits binary32 1056964608))
+
+-- A byte as `develop` makes it from lane `lane` of the tile's k-th vectors: the weight w of
+-- `left`, the channel's x and the background's b in one f32 FMA, then `Levels`, then `as u8`.
+abbrev pub Channelled : (left channel : List (List Float)) (b : Float) (k lane byte : ℕ) → Type 0
+Channelled left channel b k lane byte =
+    (w x f m p q : Float) × Lane left k lane w × Lane channel k lane x
+    × (canonicalize f ≡ Ieee.mul_add binary32 w b x)
+    × (m ≡ least (greatest f (of_bits binary32 0)) (of_bits binary32 1065353216))
+    × (canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m)
+    × (canonicalize q ≡ Ieee.add binary32 p (of_bits binary32 1056964608))
+    × (byte ≡ float_as_unsigned 8 q)
+
+-- The pixel `develop` makes from lane `lane` of the k-th vectors, channel by channel.
+abbrev pub Made : (left red green blue : List (List Float)) → Rgb → (k lane : ℕ) → Color → Type 0
+Made left red green blue background k lane color =
+    Channelled left red background.red k lane color.red
+    × Channelled left green background.green k lane color.green
+    × Channelled left blue background.blue k lane color.blue
 
 -- What `develop` gives: pixel (x0 + c, top + y0 + r) of the picture, at its place in `out`
 -- (whose first row is the picture's row `top`), is one that the spec's pixel allows.

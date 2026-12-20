@@ -1,0 +1,125 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `start`: the tile's pixels in the picture get `left` 1.0, and every channel 0.0 (`Fresh`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Start ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
+from Rattle.fast.crate.invariants use OnesBelow, ZerosBelow
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip, inside_lane, lane_number, lane_numbers, whole32
+from Rattle.fast.specs.Tiles use Fresh, Lane
+from RattleIeee.Float use Float, binary32, canonicalize
+from RattleIeee.Bits use of_bits
+use RattleIeee.Arithmetic as Ieee
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use pos
+from RattleOwnership.Slice.Masks use select_lanes
+from native.List use get_elem?, length, length-replicate, replicate, set
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Bool use Bool, cond, true
+from RattleFloats.Value use HasVal
+use reals.Rational.Rat as Q
+from Rattle.core.specs.Numbers.Simd use bools
+
+-- Every lane of a splat is its value.
+rep_value : {A : Type 0} (n lane : ℕ) (c x : A) → get_elem? (replicate n c) lane ≡ some x → x ≡ c
+rep_value n lane c x h =
+    let b = at_bound _ lane h in
+    grind only (h, at_rep n lane c (omega only (b, length-replicate n c)))
+
+-- A lane of `select`: from the first vector where the mask is set, else from the second.
+sel_at : (mask : List Bool) (a b : List Float) (i : ℕ) {x : Float}
+    → get_elem? (select_lanes mask a b) i ≡ some x
+    → (m : Bool) × (y : Float) × (z : Float) × (get_elem? mask i ≡ some m)
+      × (get_elem? a i ≡ some y) × (get_elem? b i ≡ some z) × (x ≡ cond m y z)
+unfolding select_lanes
+sel_at [] _ _ _ h = absurd (grind only h)
+sel_at (_ ∷ _) [] _ _ h = absurd (grind only h)
+sel_at (_ ∷ _) (_ ∷ _) [] _ h = absurd (grind only h)
+sel_at (m ∷ _) (y ∷ _) (z ∷ _) zero h = (m, y, z, refl, refl, refl, grind only h)
+sel_at (_ ∷ mask) (_ ∷ a) (_ ∷ b) (suc i) h = sel_at mask a b i h
+
+-- Storing 0.0 in every lane of vector k keeps the channel 0.0 below k + 1.
+zeros_step : (vs : List (List Float)) (k K : ℕ) (z : List Float) → K ≡ k + 1
+    → z ≡ replicate 8 (of_bits binary32 0)
+    → ZerosBelow k vs → ZerosBelow K (set vs k z)
+zeros_step vs k K z hK hz below j lane x lt (v, hv, hx) = elim (at_set vs k j z hv) [
+    | inl same ↦ rep_value 8 lane _ x (subst (λ l. get_elem? l lane ≡ some x) (same.1 ∙ hz) hx)
+    | inr other ↦ below j lane x (omega only (lt, hK, other.0)) (v, other.1, hx) ]
+
+pub raster-impl-Tile-start-loop-k-preserved {𝓁} : needs.raster-impl-Tile-start-loop-k-preserved-goal {𝓁}
+raster-impl-Tile-start-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let columns = known.args.columns in
+    let zero_is : known.splat-zero.result ≡ replicate 8 (of_bits binary32 0) = known.splat-zero.ensures.value in
+    let one_is : known.splat-3.result ≡ replicate 8 (of_bits binary32 1065353216) = known.splat-3.ensures.value in
+    let ones : OnesBelow columns known.args.rows known.k.result (set known.loop-k.self-left k known.select-left.result) =
+      λ c r hc hr h64 hk x lane. let (v, hv, hx) = lane in
+        elim (at_set known.loop-k.self-left k (64 * (c / 8) + r) known.select-left.result hv) [
+          | inl same ↦
+              let at : get_elem? known.select-left.result (c % 8) ≡ some x =
+                subst (λ l. get_elem? l (c % 8) ≡ some x) same.1 hx in
+              let i8 : c % 8 < 8 = omega only tt in
+              let row : known.row.result ≡ r = omega only (known.row.is, same.0, h64) in
+              let live : known.if-row-rows.live ≡ known.simd_lt-inside.result = elim known.if-row-rows.branch [
+                | inl way ↦ way.live-is
+                | inr way ↦ absurd (omega only (way.if-row-rows.is, row, hr)) ] in
+              let picked = sel_at (bools known.if-row-rows.live) known.splat-3.result known.splat-zero.result (c % 8)
+                (subst (λ l. get_elem? l (c % 8) ≡ some x) known.select-left.ensures.value at) in
+              let (m, y, z, hm, hy, hz, xe) = picked in
+              let y_one : y ≡ of_bits binary32 1065353216 =
+                rep_value 8 (c % 8) _ y (subst (λ l. get_elem? l (c % 8) ≡ some y) one_is hy) in
+              let added = has_some known.add.result (c % 8) (omega only (i8, known.add.range-length)) in
+              let lit = has_some known.from_array-lanes.result (c % 8) (omega only (i8, known.from_array-lanes.range-length)) in
+              let first_lane : get_elem? known.splat.result (c % 8) ≡ some known.first.result =
+                subst (λ l. get_elem? l (c % 8) ≡ some known.first.result) (sym known.splat.ensures.value)
+                  (at_rep 8 (c % 8) known.first.result i8) in
+              let sums = at_zip (Ieee.add binary32) _ _ (c % 8) lit.1 first_lane in
+              let own = at_map canonicalize _ (c % 8) added.1 in
+              let canon : canonicalize added.0 ≡ Ieee.add binary32 lit.0 known.first.result =
+                grind only (own, subst (λ l. get_elem? l (c % 8) ≡ some (Ieee.add binary32 lit.0 known.first.result))
+                  (sym known.add.ensures.value) sums) in
+              let col_lane : get_elem? known.splat-2.result (c % 8) ≡ some (of_int binary32 (pos columns)) =
+                subst (λ l. get_elem? l (c % 8) ≡ some (of_int binary32 (pos columns))) (sym known.splat-2.ensures.value)
+                  (at_rep 8 (c % 8) (of_int binary32 (pos columns)) i8) in
+              let tests = at_zip lt _ _ (c % 8) added.1 col_lane in
+              let mask_is : bools known.if-row-rows.live ≡ zip_with lt known.add.result known.splat-2.result =
+                ap bools live ∙ known.simd_lt-inside.ensures.value in
+              let m_is : m ≡ lt added.0 (of_int binary32 (pos columns)) =
+                grind only (hm, subst (λ l. get_elem? l (c % 8) ≡ some (lt added.0 (of_int binary32 (pos columns))))
+                  (sym mask_is) tests) in
+              let number = lane_number (c % 8) lit.0
+                (subst (λ l. get_elem? l (c % 8) ≡ some lit.0) known.from_array-lanes.ensures.value lit.1) in
+              let first : HasVal known.first.result (Q.nat ((k / 64) * 8)) =
+                subst (λ f. HasVal f (Q.nat ((k / 64) * 8))) (sym known.first.is)
+                  (whole32 ((k / 64) * 8) (omega only (known.loop-k-test.is))) in
+              let below : lt added.0 (of_int binary32 (pos columns)) ≡ true =
+                inside_lane (c % 8) ((k / 64) * 8) columns number first
+                  (whole32 columns (omega only (known.requires, hc))) canon
+                  (omega only (same.0, h64, hc)) (omega only (known.requires)) in
+              xe ∙ ap (λ b. cond b y z) (m_is ∙ below) ∙ y_one
+          | inr other ↦ inv.1 c r hc hr h64 (omega only (hk, known.k.is, other.0)) x (v, other.1, hx) ] in
+    (omega only (inv.0, known.loop-k-test.is, known.k.is), ones,
+      zeros_step _ k _ _ known.k.is zero_is inv.2, zeros_step _ k _ _ known.k.is zero_is inv.3,
+      zeros_step _ k _ _ known.k.is zero_is inv.4)
+
+pub raster-impl-Tile-start-returns {𝓁} : needs.raster-impl-Tile-start-returns-goal {𝓁}
+raster-impl-Tile-start-returns known =
+    let inv = known.loop-k.invariant in
+    let r = known.ranges-loop-k in
+    let k128 : known.loop-k.k ≡ 128 = omega only (inv.0, known.loop-k-test.is) in
+    let fresh : Fresh known.args.columns known.args.rows known.loop-k.self-left known.loop-k.self-red
+        known.loop-k.self-green known.loop-k.self-blue =
+      ( λ c row hc hr h64 x lane. inv.1 c row hc hr h64 (omega only (k128, hc, h64, known.requires)) x lane
+      , λ j lane x l. inv.2 j lane x (omega only (k128, at_bound _ j l.1, r.self-red-length)) l
+      , λ j lane x l. inv.3 j lane x (omega only (k128, at_bound _ j l.1, r.self-green-length)) l
+      , λ j lane x l. inv.4 j lane x (omega only (k128, at_bound _ j l.1, r.self-blue-length)) l ) in
+    subst (λ s. Fresh known.args.columns known.args.rows s.left s.red s.green s.blue) (sym known.end-self) fresh
