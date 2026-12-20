@@ -10,7 +10,8 @@ use model::{Camera, Color, Scene};
 
 ghost { from Rattle.model.specs.May use ◌∈◌ };
 ghost { use Rattle.model.specs.Picture as spec };
-ghost { from Rattle.plain.specs.Refines use AllShadow, Approx, ceiling, indices, ε };
+ghost { from Rattle.plain.specs.Refines use AllShadow, Approx, ceiling, indices, ε, WideSplit, Dot2Ready, Dot2 };
+ghost { from Rattle.model.specs.Tame use Within };
 ghost { from Rattle.model.specs.Tame use Tame };
 
 /// Pixel `at`, counting row by row from the top left.
@@ -38,8 +39,11 @@ where
         if across < s.x0 || s.x1 <= across || down < s.y0 || s.y1 <= down {
             continue;
         }
-        let (dx, dy) = (x - s.x, y - s.y);
-        let (along, aside) = (dx * s.ax + dy * s.ay, dy * s.ax - dx * s.ay);
+        // The centre may be 2³¹ pixels off, where a rounding of x - s.x, or of a product of it,
+        // is 2⁻²² of a pixel: keep what each loses, so that q is good to a relative 2⁻⁴⁹.
+        let (dx, ex) = split_sum(x, -s.x);
+        let (dy, ey) = split_sum(y, -s.y);
+        let (along, aside) = (dot2(dx, ex, s.ax, dy, ey, s.ay), dot2(dy, ey, s.ax, dx, ex, -s.ay));
         let q = along * along * s.along + aside * aside * s.across;
         let alpha = (s.opacity * (-0.5 * q).exp()).min(0.99);
         if alpha < 1.0 / 255.0 {
@@ -58,6 +62,35 @@ where
         green: develop(light[1] + left * background.green as f64),
         blue: develop(light[2] + left * background.blue as f64),
     }
+}
+
+/// a + b, rounded, and what the rounding lost (Knuth's TwoSum), for terms up to 2⁴⁰.
+fn split_sum<level l>(a: f64, b: f64) -> (f64, f64)
+where
+    l >= 1,
+    logic l
+    requires { Within 1099511627776 a × Within 1099511627776 b }
+    ensures { WideSplit a b result.0 result.1 }
+{
+    let s = a + b;
+    let b_part = s - a;
+    (s, (a - (s - b_part)) + (b - b_part))
+}
+
+/// (a + ea) b + (c + ec) d, nearly exactly: each product's rounding error found by a fused
+/// multiply-add, and the small parts summed apart from the large.
+fn dot2<level l>(a: f64, ea: f64, b: f64, c: f64, ec: f64, d: f64) -> f64
+where
+    l >= 1,
+    logic l
+    requires { Dot2Ready a ea b c ec d }
+    ensures { Dot2 a ea b c ec d result }
+{
+    let p = a * b;
+    let r = a.mul_add(b, -p);
+    let q = c * d;
+    let t = c.mul_add(d, -q);
+    (p + q) + ((r + t) + (ea * b + ec * d))
 }
 
 fn develop<level l>(light: f64) -> u8

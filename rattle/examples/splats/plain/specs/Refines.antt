@@ -112,6 +112,29 @@ abbrev pub Split : (a b s e : Float) → Type 1
 Split a b s e =
     IsFinite s × IsFinite e × (real s + real e ≡ real a + real b) × (abs (real e) ≤ 𝟙 / 1073741824)
 
+-- TwoSum, for terms up to 2⁴⁰: s + e is a + b exactly, and e is at most 2⁻¹¹ (half an ulp of
+-- |s| ≤ 2⁴¹).
+abbrev pub WideSplit : (a b s e : Float) → Type 1
+WideSplit a b s e =
+    IsFinite s × IsFinite e × (real s + real e ≡ real a + real b) × (abs (real e) ≤ 𝟙 / 2048)
+
+-- What `dot2` takes: a, c up to 2⁴¹, b, d up to 2, and the parts ea, ec that TwoSum kept.
+abbrev pub Dot2Ready : (a ea b c ec d : Float) → Type 0
+Dot2Ready a ea b c ec d =
+    IsFinite a × IsFinite ea × IsFinite b × IsFinite c × IsFinite ec × IsFinite d
+    × (abs (real a) ≤ whole 2199023255552) × (abs (real ea) ≤ 𝟙 / 2048) × (abs (real b) ≤ whole 2)
+    × (abs (real c) ≤ whole 2199023255552) × (abs (real ec) ≤ 𝟙 / 2048) × (abs (real d) ≤ whole 2)
+
+-- (a + ea) b + (c + ec) d, within a relative 2⁻⁵¹ of itself, 2⁻⁹⁷ of |a b| + |c d| (the products'
+-- own errors, found by fma, rounded once more) and 2⁻⁵⁸ in all for the small parts.
+abbrev pub Dot2 : (a ea b c ec d r : Float) → Type 0
+Dot2 a ea b c ec d r =
+    let X = (real a + real ea) * real b + (real c + real ec) * real d in
+    IsFinite r
+    × near (abs X / 2251799813685248
+        + (abs (real a) * abs (real b) + abs (real c) * abs (real d)) / 158456325028528675187087900672
+        + 𝟙 / 288230376151711744) X (real r)
+
 -- A row of the camera times a point, plus a shift, by compensated sums: within half an ulp of
 -- itself, a relative 2⁻⁵³, and 2⁻⁷⁸ for the sum of the errors. (The products of two f32s are
 -- exact in f64, and s₃ + e₁ + e₂ + e₃ is their sum and t exactly, by TwoSum.)
@@ -208,12 +231,13 @@ abbrev pub Centre : Float → ℝ → Type 0
 Centre a x = IsFinite a × near (whole 2) x (real a)
 
 -- 2⁻²⁰, the most `pixel` can take: the distance as found moves α by at most α qslack (1 + q) / 2,
--- at most 0.6065 qslack (at q = 1, α ≤ 1), and `pixel`'s own rounding of the distance from the
--- splat's fields adds about 2.83 · 10⁻⁷ (plain/NOTES.md, Round 9), so α is within 5.8 · 10⁻⁷ + 2.8 · 10⁻⁷ < ε with no excess put
--- into `Approx`; the largest that fits is about 1.22 · 10⁻⁶. Under today's `Tame` this clause is
--- false at 2⁻²⁰: a round splat whose centre is 2.29 · 10⁹ pixels off, where f64 loses 2⁻²⁰·⁵ in x,
--- misses it by 1.30 times (plain/NOTES.md, "Round 8, last part"), and the bounds on `Tame` that
--- would make it true are in plain/NOTES.md, "What `Tame` would need for `form`".
+-- at most 0.6065 qslack (at q = 1, α ≤ 1). `pixel`'s own rounding of the distance from the splat's
+-- fields is relative since round 11 (TwoSum for the centre's difference, `dot2` for along and
+-- aside): 10⁻¹⁴ q + 10⁻¹³, so α is within 5.8 · 10⁻⁷ + 10⁻¹⁴ < ε with no excess put into `Approx`
+-- (`alpha_close` takes 1/1050000 in all); the largest that fits is about 1.6 · 10⁻⁶. Under today's
+-- `Tame` this clause is false at 2⁻²⁰: a round splat whose centre is 2.29 · 10⁹ pixels off, where
+-- f64 loses 2⁻²⁰·⁵ in x, misses it by 1.30 times (plain/NOTES.md, "Round 8, last part"), and the
+-- bounds on `Tame` that would make it true are in plain/NOTES.md, "What `Tame` would need for `form`".
 abbrev pub qslack : ℝ
 qslack = 𝟙 / 1048576
 
@@ -250,9 +274,10 @@ Faint s px py = alpha ceiling s (distance s (whole px) (whole py)) < 𝟙 / 255 
 
 -- The long axis as found has length 1 to within 2⁻⁵⁰ (about 6 roundings of 2⁻⁵³); or, where a = c
 -- and b² is subnormal (b near 10⁻¹⁶¹, from a Gaussian with subnormal scales), to within 1/2 (it is
--- off by up to 1/4 there, plain/NOTES.md, round 9), and then the splat is nearly round. `pixel`
+-- off by up to 1/4 there, plain/NOTES.md, round 9), and then the splat is nearly round (since round
+-- 11 `project` takes (1, 0) there, norm ≤ 2⁻⁶⁰, and meets the first everywhere). `pixel`
 -- needs it to keep its q finite and its rounding relative: `form` alone allows the axis scaled by
--- t and the weights by 1/t², and its own error grows with |axis| √(across / along).
+-- t and the weights by 1/t², and its own error grows with |axis| (the 2⁻⁹⁷ term of `Dot2`).
 abbrev pub UnitAxis : project-Splat → Type 0
 UnitAxis splat =
     let n = real splat.ax * real splat.ax + real splat.ay * real splat.ay in
@@ -260,16 +285,18 @@ UnitAxis splat =
     × (near (𝟙 / 1125899906842624) 𝟙 n
        ⊎ (near (𝟙 / 2) 𝟙 n × (real splat.across ≤ whole 2 * real splat.along)))
 
--- The weights along and across the axis, 1/λ₁ and 1/λ₂: λ₁ ≤ a + c < 4 · 10¹⁸ < 2⁶² under Tame
--- (scale 4096, |J's rows|² ≤ (fx² + (13 w / 20)²) / 0.2²), and λ₂ ≥ 0.3, with det good to a
--- relative 2⁻²². `pixel`'s own rounding of q moves α by about 0.37 · 2u · √(across / along), so it
--- needs both ends. along / across = det / long² ≤ 1 but for rounding (it is 1 at most in every
--- search, plain/NOTES.md, round 9), and `pixel` needs it bounded too: its rounding of q grows with
--- √(along / across) as well.
+-- The weights along and across the axis, 1/λ₁ and 1/λ₂. λ₁ ≤ a + c, and each row of J is at most
+-- (fx² + (13 w / 20)²) / 0.2² = 700 fx² in size (w ≤ 8 fx, the clamp 13 w / (20 fx) ≤ 5.2), so
+-- |aᵢ|² ≤ 4096² · 700 · 65536² (1 + 2⁻⁸) < 5.1 · 10¹⁹ and a + c < 1.03 · 10²⁰ < 2⁶⁷ under Tame:
+-- along ≥ 2⁻⁶⁷ (a ball of scale 4096 at the near plane beside a picture 8 fx wide gives 2⁻⁶⁶·⁴³,
+-- plain/NOTES.md, round 11). λ₂ ≥ 0.3, with det good to a relative 2⁻²². along / across =
+-- det / long² ≤ 1 but for rounding (1 at most in every search, plain/NOTES.md, round 9). `pixel`
+-- takes across / along ≤ 2⁷⁰ and along ≤ 2 across, to keep its own (relative) rounding of q
+-- relative.
 abbrev pub Weights : project-Splat → Type 0
 Weights splat =
     IsFinite splat.along × IsFinite splat.across
-    × (𝟙 / 4611686018427387904 ≤ real splat.along) × (real splat.along ≤ whole 4)
+    × (𝟙 / 147573952589676412928 ≤ real splat.along) × (real splat.along ≤ whole 4)
     × (real splat.along ≤ whole 2 * real splat.across) × (real splat.across ≤ (whole 10 / 3) * (𝟙 + 𝟙 / 1048576))
 
 -- What `project` promises of a splat against the spec's. The bounds are those that f64 meets for

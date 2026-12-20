@@ -3,6 +3,143 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## Round 11, `form_given` (19:09–19:13): `form` as a conditional lemma; goal still open
+
+In `proofs/Weights.antt`, used by no answer (the `form` goal is not answered with assumed bounds,
+and no contract gained a bound):
+- `form_given`: `QNear splat s px py` from two shares as explicit hypotheses: the **conic share**
+  η, |L (d · e)² + C (d × e)² − q| ≤ η q at the spec's centre (L, C, e the float along, across
+  and axis, q the spec's distance), and the **centre share** ε, L (σ · e)² + C (σ × e)² ≤ ε² for σ
+  the centre's error, with η + ε (1 + η) + ε² ≤ qslack (`shift_near` for the move).
+- `centre_share`: ε = 4 δ from |x − s.x|, |y − s.y| ≤ δ, weights ≤ 4 and |e|² ≤ 3/2.
+- `form_of_bounds`: the two with `Weights` and `UnitAxis` (both proved now) supplying the
+  weights and the axis: left to prove of `form` are η and a δ, as parameters, with
+  η + 4 δ (1 + η) + 16 δ² ≤ qslack. `Centre`'s δ = 2 is far too coarse; f64 meets δ = 2⁻²⁴ out to
+  about 10⁸ pixels (round-8 count), and the round-8 miss (2.29 · 10⁹ pixels) is outside that.
+
+## Round 11, weights (18:45–19:09): `returns-clause-weights` proved; **goals 1** (`form`)
+
+All six clauses of `Weights`, against the Gram matrix of the rows a₁, a₂ **as the code finds
+them** (A = |a₁|², C = |a₂|², B = a₁ · a₂, exact reals of the floats; B² ≤ A C by Lagrange's
+identity), so the rows' own error (1/32 each, `row_close`) enters only through the size bound
+A, C ≤ 5.3 · 10¹⁹ (`row_norm`, `near_square`, `clamp_size`; k ≤ 1/0.1999, fx k ≤ 327845, the
+clamp ≤ 26/5). Lemmas (`proofs/Axes.antt`, `proofs/Weights.antt`, answer in `Weights.antt`):
+- `long_ceiling` (clauses 1–4): long between 0.28 and 1.4 · 10²⁰ and within a relative 2⁻⁴⁸ of
+  (a + c)/2 + root, along between 2⁻⁶⁷ and 4.
+- `root_tight`: root ≤ (A + C)/2 (1 + 2⁻⁴¹) + 2⁻⁴¹ (the exact half² + B² ≤ ((A + C)/2)²).
+- `dot_wide`: a `Dotted` sum within 2⁻⁵⁰ of half the squares, up to 2²⁰⁰ (wide rounding).
+- `cross_coord`: a float cross coordinate r has r² ≤ (3/2) X² + 2⁻⁹⁹ (U² + V²) for X = U − V exact.
+- `det_bounds`: 0.3 (A + C) + 0.09 ≤ (1 + 2⁻⁴⁴) det and det ≤ (1 + 2⁻⁴⁴)((3/2) A C + 0.3 (A + C)
+  + 0.09), all sums wide (A C reaches 10³⁹).
+- `weights_tail` (clauses 5, 6): long ≤ (10/3)(1 + 2⁻²¹) det gives across ≤ (10/3)(1 + 2⁻²⁰);
+  det ≤ 2 (1 − 2⁻³⁰) long² (as long ≥ (A + C)/2 + 0.3 less 2⁻⁴⁶, and (A + C)² ≥ 4 A C) gives
+  1/long ≤ 2 (1 − 2⁻³⁰) long/det, so along ≤ 2 across.
+- Uses `Forms`' `row_trace_tight` (so `Weights` sits after `Forms` in `Lib.antt`). `Forms` has
+  its own `dot_close` and `cross_close` (relative range, absolute form), kept as they are.
+
+Note for the coordinator: `pixel` uses only across ≤ 4 of clause 6; (10/3)(1 + 2⁻²⁰) is proved
+as stated anyway.
+
+## Round 11, axis (18:15–18:30): `returns-clause-axis` proved; **goals 2**
+
+`project`'s axis test is now `norm > 2⁻⁶⁰` (was `norm > 0`): below it a = c (otherwise
+|a − c| ≥ 2⁻⁵⁴, both being floats ≥ 0.3), |b| < 2⁻⁶⁰, the splat is round and (1, 0) serves; it
+is where b² could be subnormal and (ex, ey) / norm off unit length by a quarter (round 9), which
+`UnitAxis`'s second disjunct allowed for, but proving that disjunct needs `det` against a and c.
+With the test, the first disjunct (within 2⁻⁵⁰) always holds. Pictures: synth_small 0–4
+byte-identical to the round-11 binary; `cex.py check` 0 misses.
+
+The proof (`proofs/Axes.antt`, answer in `proofs/Skips.antt` after `skips`, sharing its rows):
+- `facts`: `wide_relative` (one f64 rounding up to 2¹⁰⁰⁰, underflow charged at its true 2⁻¹⁰⁷⁵,
+  not `relative`'s 2⁻¹⁷⁶), and from it `product_wide`, `sum_wide`, `difference_wide`,
+  `quotient_wide`, `root_wide`: half² and b² reach 2¹³⁴ for a tame input (2²⁰⁶ by the crude row
+  bounds used here), past `relative`'s 2¹²¹.
+- `product_nonneg_wide`, `sum_nonneg_wide`, `square_wide`: signs kept, up to 2¹⁰⁰⁰.
+- `dotted_size` (b ≤ 2⁹⁴ from rows ≤ 2⁴⁵), `eigen_root` (half, root finite, ≤ 2¹⁰², 2²¹⁰),
+  `norm_finite`, `half_lit`, `limit60_lit`.
+- `unit_of`: for |ex|, |ey| ≤ 2⁴⁰⁰ and norm ≥ 2⁻⁶⁰, |ax² + ay² − 1| ≤ 2⁻⁵⁰ (S found to
+  (2⁻⁵² + 2⁻¹⁰⁵) S, norm² to (2⁻⁵¹ + 2⁻⁵⁶) S, each quotient 2⁻⁵² of its square; about
+  6.1 · 2⁻⁵³ in all). Negative test: at 2⁻⁵² it fails.
+
+## Round 11, second part (17:45–18:15): q by TwoSum and `dot2`; `Weights` at 2⁻⁶⁷; `pixel` re-proved
+
+The decision on the false 2⁻⁶² (section below): change plain's arithmetic for q, restate the bound
+as what is true, keep `Tame` and `qslack`. Done; **goals 3** (`project`'s `form`, `axis`,
+`weights`), `blend-pixel` proved again against the true bound.
+
+**The arithmetic** (`src/blend.rt`): `dx, ex = split_sum(x, −s.x)` (TwoSum: dx + ex = x − s.x
+exactly) and likewise dy; along = `dot2(dx, ex, ax, dy, ey, ay)` and aside =
+`dot2(dy, ey, ax, dx, ex, −ay)`, where `dot2` finds each product's rounding error by fma
+(`p = a b`, `r = fma(a, b, −p)`) and adds p + q, then r + t, then the small terms ea b + ec d.
+The rest of q (the squares, the weights, the sum) is as before. Contracts (in `Refines.antt`):
+`split_sum` requires both terms within 2⁴⁰ and ensures `WideSplit` (dx + ex exact, |ex| ≤ 2⁻¹¹);
+`dot2` requires `Dot2Ready` (|a|, |c| ≤ 2⁴¹, |ea|, |ec| ≤ 2⁻¹¹, |b|, |d| ≤ 2) and ensures `Dot2`:
+within 2⁻⁵¹ |X| + 2⁻⁹⁷ (|a b| + |c d|) + 2⁻⁵⁸ of the exact X = (a + ea) b + (c + ec) d. Both
+proved (`proofs/Dots.antt`, with `facts`' new `fma_relative` and the `fma_pair` lemma); the helpers'
+contracts were written and proved first, as asked.
+
+**The new budget line** (`qslack`'s comment): pixel's own share of q's error is now
+10⁻¹⁴ q + 10⁻¹³ (`q_tight2`, `q_float2`), against 871 · 10⁻⁹ q + 9 · 10⁻¹³ before; α is within
+0.6065 qslack + 10⁻¹⁴ ≈ 5.8 · 10⁻⁷ of the spec's from q, and `alpha_close` still takes
+k ≤ 88 · 10⁻⁸, t ≤ 10⁻¹² (the new bound is weakened to the old form for it, so the rest of
+pixel's proof is unchanged). The bound needs only across ≤ (2³⁵)² along (from 2⁻⁶⁷ ≤ along and
+across ≤ 4): the 2⁻⁹⁷ term of `Dot2` times 2³⁵ is still below 2⁻⁶⁰. No √(across / along) cap
+is left in the argument (`q_tight`, `q_float`, `pair_tight` are removed).
+
+**`Weights`** now says 2⁻⁶⁷ ≤ along (the witness below gives 2⁻⁶⁶·⁴³); its comment in
+`Refines.antt` has the corrected derivation (rows of J up to 700 fx² for w ≤ 8 fx, a + c <
+1.03 · 10²⁰ < 2⁶⁷). The rest of `Weights` unchanged.
+
+**Checks** (`/home/user/splat-work/proof-scratch/round11/`, `newalpha.py` the Python model of
+the new arithmetic, `bin/demo_new` the new binary):
+- synth_small cameras 0–4: **0 pixels changed** against the old plain (byte-identical), and within
+  1 level of `refsplat --double --ideal` (3, 2, 2, 3, 1 pixels differ by 1, none by more).
+- `cex.py check bin/demo_new plain`: 0 misses.
+- `clampneedle.py` (seed 2): worst 0.433 of a miss (0.546 with the old arithmetic); `climb.py`
+  0.506 (0.58). Round 9's `needle_q` (random and climb): 0.205 (record 0.275).
+- At the worst pixel (`decompose.py`) pixel's own error is now 0.0 of qslack; what is left
+  (0.84 qslack) is `form`'s, i.e. `project`'s share.
+- saint-germain-villas camera 0: the old and new binaries' renders (`proof-scratch/round11`,
+  `pics/sgv_old.ppm`, `pics/sgv_new.ppm`) were still running at 19:14 after about 80 minutes; not
+  compared yet.
+
+## `Weights`' 2⁻⁶² ≤ along is false for a tame input, and `pixel`'s proof leans on it (round 11, 17:43)
+
+**Witness** (`/home/user/splat-work/proof-scratch/round11/witness.py`, plain's replica `oracle.py`):
+camera identity (right, down, ahead the axes, shift 0), fx = fy = 65536, 524288 × 524288 pixels
+(width = 8 fx, which `TameCamera` allows), cx = cy = 65536; one Gaussian at pos = (−4096, −4096,
+0x3E4CCCD4 = 0.2000001), scale (4096, 4096, 4096), rot (1, 0, 0, 0). Its centre is beyond both
+clamps (u, v ≈ −2 · 10⁴ against limits ±5.2), so each row of J is fx k (1, 0, 5.2) and
+fy k (0, 1, 5.2), |a1|² ≈ |a2|² ≈ 4096² (5 fx)² · 28.04 ≈ 5.05 · 10¹⁹, a + c = 1.0102 · 10²⁰ and
+plain finds **along = 1.0078 · 10⁻²⁰ = 2⁻⁶⁶·⁴³** < 2⁻⁶² (across = 5.55 · 10⁻¹⁹, so the other
+clauses of `Weights` hold here). The comment in `Refines.antt` bounds |J's rows|² by
+(fx² + (13 w / 20)²) / 0.2² but then evaluates it as if w were near fx; with w = 8 fx it is
+28 fx² / 0.04, and λ₁ ≤ a + c ≈ 1.02 · 10²⁰ < 2⁶⁷ (Tame's 1/1024 slack included). What is true:
+**2⁻⁶⁷ ≤ along**, the rest of `Weights` as it is (not yet proved).
+
+**Why it matters.** `pixel`'s proof uses `2⁻⁶² ≤ along` only through `weights_facts`: across ≤
+3921000000² · along, i.e. √(across / along) ≤ 3.93 · 10⁹, which bounds q's own rounding
+(`q_tight`'s 871 · 10⁻⁹ q, and α's share 3.26 · 10⁻⁷ of the 1/1050000 budget). With 2⁻⁶⁷,
+√R ≤ 2.2 · 10¹⁰ and that share is 1.85 · 10⁻⁶, past ε alone. The other route, through |d|
+(q's own error is about 2u |d| |aside| across; Tame gives |centre| ≤ fx · 8192 / 0.2 + 65536 ≈
+2³¹·³ per coordinate), gives α's share about 4.4 · 10⁻⁷, which with `form`'s 5.83 · 10⁻⁷ is
+1.02 · 10⁻⁶, still past 1/1050000 = 9.5 · 10⁻⁷. So `pixel` cannot simply be re-proved against the
+true bound: one of `Tame` (e.g. w ≤ fx, or scale · fx smaller), the error budget (`qslack`), or
+plain's arithmetic for q (dx, dy and aside with less error) has to give. (Resolved by the last:
+section above.)
+
+**No `render` counterexample found.** Needles along a row of J at the clamp of a wide picture
+(`round11/clampneedle.py`, `climb.py`; 8000 random, 2 climbs of 7 minutes) reach Δα = 7.2 · 10⁻⁷,
+score **0.58** of a miss (the round 9 record for plain was 0.275, with narrow pictures): the bound is
+not reached because Tame's |pos|, |shift| ≤ 4096 keep the pixel within about 2.7 · 10⁹ pixels of
+the centre while σ along the needle is up to 7 · 10⁹.
+
+**`UnitAxis`**: believed true (where half ≠ 0, |half| ≥ 2⁻⁵⁵ and every step of the norm is
+relative; where half = 0 and b² is subnormal, ex = fl(√fl(b²)) makes fl(ex²) = fl(b²), so
+ax² + ay² is within about 1/4 of 1, and a = c makes across ≈ along). Not proved: the facts'
+relative lemmas allow results only up to 2¹⁰⁰ (a + c reaches 2⁶⁶·⁵, ex² 2¹³³) and take an
+absolute 2⁻¹⁷⁶ for underflow, so the subnormal case needs finer rounding lemmas than exist.
+
 ## fast's `render` is false for a tame input: a far-off needle crossing the picture (round 9, 15:20)
 
 **fast, not plain.** A side-on needle whose centre is 4.1 · 10⁷ pixels left of the picture and
@@ -161,12 +298,12 @@ Proved in `proofs/Pixel.antt` (each negative-tested by loosening a constant):
 | `cross_bound`, `square3` | C a b ≤ s (L a² + C b²)/2 when C ≤ s² L; (a+b+c)² ≤ 3(a²+b²+c²) |
 | `own_q` | q's own float error relative to q, from per-term errors v (products) and w (axis) |
 | `cauchy_pair` | the exact Cauchy identity for the axis pair (any axis) |
-| `pair_tight` | a rounded u v ± u' v' within u|…| + (bit 52 + bit 100)(|U||v| + |U'||v'|) + tiny |
-| `q_tight` | q' − q ≤± qslack (1 + q) + 871·10⁻⁹ q + 9·10⁻¹³ |
+| `q_tight2`, `dot2_tight` | q' − q ≤± qslack (1 + q) + 10⁻¹⁴ q + 10⁻¹³ from `Dot2`'s along, aside (round 11; replaced `pair_tight`, `q_tight`) |
 | `rounds_beside`, `exp_close` | a Near64 exp of x ≤ 0 is finite and within bit 50 of e^x |
 | `ninety_nine_value`, `min_swap` | the 0.99 constant's value; min commutes |
 | `alpha_float` | the float α (`least m c`) is finite and within 1/1050000 of min(0.99, O e^(−q/2)) |
-| `q_float` | all of q's float steps (centre, axis, products, conic) to `q_tight`'s conclusion |
+| `q_float2` | all of q's float steps (`split_sum`, `dot2`, products, conic) to `q_tight2`'s conclusion (round 11; replaced `q_float`) |
+| `pixel_within`, `pixel_ready` | `split_sum`'s and `dot2`'s `requires` (round 11) |
 | `left_float`, `left_update` | `left` stays ≥ 0, finite, within bit 41 ρ (1 − a/8) + (N + tiny) of T (1 − a) |
 | `product_nonneg`, `difference_nonneg` | rounding keeps the sign of a product / difference of nonnegatives |
 | `channel_step` | a channel after a drawn splat: within Kl (1 − ρ(1 − a/8)) + H (1 − T(1 − a)) + Nl + 2τ |
@@ -535,8 +672,8 @@ are closed and are not counted below.
 | `arrange` | 16 | 0 | a, b | two loop invariants, the sort, `Order` from the bit order of f64s |
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
-| `blend-pixel` | 1 | 1 | b, c | open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file); false from `Shadows` until round 9 added `axis` and `weights` (top), and from its `requires` until `Tame` was added (15:48); lemmas in `proofs/Pixel.antt` |
-| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal |
+| `blend-pixel` | 1 | 0 | b, c | proved (round 9, 17:23), re-proved at round 11 (18:10) with q by TwoSum and `dot2` against `Weights`' true 2⁻⁶⁷; before that open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file); false from `Shadows` until round 9 added `axis` and `weights` (top), and from its `requires` until `Tame` was added (15:48); lemmas in `proofs/Pixel.antt` |
+| `project-project` | 1 | 1 → 4 → 3 → 2 → 1 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal; **round 11: `axis` proved (3 → 2)**, `weights` restated (2⁻⁶⁷ ≤ along) and **proved (2 → 1)**, 19:09 |
 
 **Now (round 2, 13:00): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`,
 `skips`. Of these, `blend-pixel` cannot be proved (`render` is false) and `form` is false; `colour`
@@ -1470,3 +1607,8 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - Round 9, pixel lemmas: 15:38 `quartic_room` … `sum_close` committed; 15:47 `exp_half_one`, `peak_q`, `peak_form`, `exp_shift`; 15:48 `Weights` gets along ≤ 2 across (`ratio.py`: 1.0 at most) in place of 0 < across, and `pixel` requires `Tame`; `.dev` still 4 goals, `cex.py check plain` 0 misses.
 - Round 9, pixel float lemmas: 15:55 `min_close`, `alpha_close`; 16:00 `cross_bound`, `own_q`; 16:05 `cauchy_pair`, `pair_tight`, `q_tight`; 16:10 `exp_close`, `alpha_float`; 16:15 `q_float`, `left_float`; 16:20 `channel_step`, `end_close`; 16:29 `left_update` with left ≥ 0; `.dev` still 4 goals.
 - Round 9, pixel answers (commit times): 16:35 `product_nonpos`, `half_step`; 16:43 `splat_count`; 16:44 N, Nl bounds for 2³² splats; 16:51 `PixelLoop` invariant (`.dev` 8 goals: 4 new from the invariant), `init`, tile skip; 16:54 `returns`, `end_channel`; 16:57 `quad_nonneg`; 17:00 `centre_spec`; 17:04 `q_nonneg`; 17:06 `alpha_found`; 17:10 α skip answered (`.dev` 5 goals); 17:15 `colour_spec`; 17:23 `draw_channel`, `draw_keeps`, the draw answered: `blend-pixel` proved, **3 goals** (`project`'s `form`, `axis`, `weights`); `plain` and `facts` build with `proved = False`.
+- Round 11 (from 17:25 UTC, on merged-11): 17:28 `Weights`' along bound checked against the widest tame picture; 17:30 `along.py`: along = 2⁻⁶⁶·⁴³ (false); 17:33 `clampneedle.py` (score 0.55); 17:40 climbs (0.58, no miss); 17:43 `witness.py` and this section. Goals still 3.
+- Round 11, arithmetic: 17:50 `split_sum`, `dot2` in `blend.rt` with contracts; pictures (synth_small 0–4 byte-identical, within 1 of refsplat), `cex.py` 0 misses, `clampneedle`/`climb`/`needle_q` reruns (0.433, 0.506, 0.205); 17:58 `fma_relative` (facts), `Dots.antt` (both helpers proved); 18:03 `q_tight2`, `dot2_tight`, `q_float2`; 18:08 `Weights` at 2⁻⁶⁷, `alpha_found` re-proved; 18:12 `pixel_within`, `pixel_ready`, `Blend.antt` answers: `blend-pixel` proved, **3 goals**.
+- Round 11, axis: 18:16 axis test `norm > 2⁻⁶⁰` (pictures byte-identical, `cex.py` 0 misses); 18:20 `facts`' `wide_relative` and the `_wide` lemmas; 18:22 `unit_of` (negative-tested); 18:26 `dotted_size`, `eigen_root`; 18:30 the axis answer: **2 goals** (`form`, `weights`).
+- Round 11, weights: 18:41 `facts`' `turn_norm`, `frame_norm` (committed); 18:46 `long_ceiling`, `clamp_size`, `near_square`, `row_norm`, `root_tight` (committed); 18:55 `dot_wide`, `cross_coord`; 19:00 `det_bounds`; 19:04 `weights_tail`; 19:08 the weights answer: **1 goal** (`form`).
+- Round 11, form: 19:11 `form_given`, `centre_share`; 19:12 `form_of_bounds` (all proved, used by no answer). Goals 1 (`form`).

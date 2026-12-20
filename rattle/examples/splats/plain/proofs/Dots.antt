@@ -1,0 +1,197 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `blend`'s helpers for q: TwoSum for terms up to 2⁴⁰ (`split_sum`), and a sum of two products
+-- whose rounding errors are found by fma (`dot2`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Dots ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ, ◌^◌
+use Rattle.plain.crate.needs
+from Rattle.lemmas.specs.Prelude use abs-≤, atom, follows, linear, of_≡, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌-◌, ◌+◌
+from Rattle.lemmas.specs.Prelude use ≤_trans, whole_mono
+from Rattle.model.specs.Space use abs, whole, 𝟙, ◌/◌
+from RattleFloats.Rounds use real
+from reals.Field.Size use ≤±_of_abs-≤
+from Rattle.facts.specs.Sums use two_sum_real, sum_relative
+from Rattle.lemmas.specs.Prelude use ≤±-abs, ≤±-mul, ap, sym, refl
+from Rattle.facts.specs.Sums use product_relative, fma_relative
+from Rattle.plain.crate.proofs.Skips use negated_value
+from RattleFloats.Proofs.ErrorFree use Good-neg
+from Rattle.core.specs.Numbers.F64.Operators use IsProduct, IsSum
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.lemmas.specs.Floats use tiny, IsFinite
+from reals.Rational.Dec use T
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleIeee.Float use Float, binary64
+from RattleFloats.Ieee use canonicalize
+use RattleFloats.Ieee as F
+use RattleIeee.Float as Flt
+from std.Path use subst, ◌∙◌
+from Rattle.model.specs.Space use neg
+from RattleFloats.Proofs.ErrorFree use Good
+from reals.Solver.Order use abs_nonneg
+from RattleFloats.Proofs.Real use ℝ_algebra
+
+-- TwoSum: s + e is a + b exactly, and e is what rounding a + b lost, at most 2⁻⁵³ |a + b|.
+pub blend-split_sum-returns {𝓁} : needs.blend-split_sum-returns-goal {𝓁}
+unfolding follows
+blend-split_sum-returns known =
+    let (ha, hb) = known.requires in
+    let ra : abs (real known.args.a) ≤ whole (2 ^ 1000) =
+      ≤_trans _ _ _ ha.1 (whole_mono ℝ 1099511627776 (2 ^ 1000) omega) in
+    let rb : abs (real known.args.b) ≤ whole (2 ^ 1000) =
+      ≤_trans _ _ _ hb.1 (whole_mono ℝ 1099511627776 (2 ^ 1000) omega) in
+    let Ga : Good known.args.a = (ha.0, known.ranges.a.0) in
+    let Gb : Good known.args.b = (hb.0, known.ranges.b.0) in
+    let (S, E, sum) =
+      two_sum_real known.args.a known.args.b _ _ _ _ _ _ Ga Gb
+        ra rb known.add-s.ensures.value known.sub-b_part.ensures.value known.sub.ensures.value
+        known.sub-2.ensures.value known.sub-3.ensures.value known.add.ensures.value in
+    let sz : abs (real known.args.a + real known.args.b) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ ha.1 & ≤±_of_abs-≤ _ _ hb.1) (reify atom)) in
+    let sz2 : abs (real known.args.a + real known.args.b) ≤ whole 2199023255552 =
+      abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ ha.1 & ≤±_of_abs-≤ _ _ hb.1) (reify atom)) in
+    let r = sum_relative known.args.a known.args.b known.add-s.result Ga Gb known.add-s.ensures.value sz in
+    (S.0, E.0, sum,
+      abs-≤ _ _ (linear (r.1 & of_≡ sum & sz2 & abs_nonneg ℝ_algebra (real known.args.a + real known.args.b)) (reify atom)))
+
+-- One product and its error by fma: p within u (|a b| + τ) of a b, and r within u (u (|a b| + τ) + τ)
+-- of a b - p.
+pub fma_pair : (a b p n r : Float) → Good a → Good b → T (fits binary64 p) → T (fits binary64 r)
+    → abs (real a) ≤ whole 2199023255552 → abs (real b) ≤ whole 2
+    → IsProduct binary64 a b p → n ≡ Flt.neg p → canonicalize r ≡ F.mul_add binary64 a b n
+    → IsFinite p × IsFinite r × (abs (real a * real b) ≤ abs (real a) * abs (real b))
+      × (real p - real a * real b ≤± bit 53 * (abs (real a * real b) + tiny / 8))
+      × (real r - (real a * real b - real p)
+        ≤± bit 53 * (bit 53 * (abs (real a * real b) + tiny / 8) + tiny / 8))
+unfolding follows
+fma_pair a b p n r Ga Gb fp fr ba bb ip isn ir =
+    let A = real a in
+    let B = real b in
+    let pab : A * B ≤± whole 2199023255552 * whole 2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ ba) (≤±_of_abs-≤ _ _ bb) in
+    let mab : A * B ≤± abs A * abs B = ≤±-mul _ _ _ _ (≤±-abs A) (≤±-abs B) in
+    let sab : abs (A * B) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear pab (reify atom)) in
+    let hp = product_relative a b p Ga Gb ip sab in
+    let Gp : Good p = (hp.0, fp) in
+    let Gn = Good-neg p Gp in
+    let Gn' : Good n = subst Good (sym isn) Gn.0 in
+    let nv : real n ≡ neg (real p) = ap real isn ∙ (negated_value p hp.0).1 in
+    let zr : A * B + real n ≤± bit 53 * (abs (A * B) + tiny / 8) = linear (hp.1 & of_≡ nv) (reify atom) in
+    let sr : abs (A * B + real n) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (zr & sab & abs_nonneg ℝ_algebra (A * B)) (reify atom)) in
+    let ar : abs (A * B + real n) ≤ bit 53 * (abs (A * B) + tiny / 8) = abs-≤ _ _ zr in
+    let hr = fma_relative a b n r Ga Gb Gn' ir sr in
+    (hp.0, hr.0, abs-≤ _ _ mab, hp.1, linear (hr.1 & ar & of_≡ nv) (reify atom))
+
+-- (a + ea) b + (c + ec) d: the large products and the small parts summed apart, the error of each
+-- product kept by fma. With X the exact value, AB = |a b| and CD = |c d|, each step's operand is
+-- bounded first and its rounding then follows.
+pub blend-dot2-returns {𝓁} : needs.blend-dot2-returns-goal {𝓁}
+unfolding follows
+blend-dot2-returns known =
+    let (fa, fea, fb, fc, fec, fd, ba, bea, bb, bc, bec, bd) = known.requires in
+    let Ga : Good known.args.a = (fa, known.ranges.a.0) in
+    let Gea : Good known.args.ea = (fea, known.ranges.ea.0) in
+    let Gb : Good known.args.b = (fb, known.ranges.b.0) in
+    let Gc : Good known.args.c = (fc, known.ranges.c.0) in
+    let Gec : Good known.args.ec = (fec, known.ranges.ec.0) in
+    let Gd : Good known.args.d = (fd, known.ranges.d.0) in
+    let A = real known.args.a in
+    let EA = real known.args.ea in
+    let B = real known.args.b in
+    let C = real known.args.c in
+    let EC = real known.args.ec in
+    let D = real known.args.d in
+    let u = bit 53 in
+    let τ = tiny / 8 in
+    let AB = abs (A * B) in
+    let CD = abs (C * D) in
+    let X = (A + EA) * B + (C + EC) * D in
+    let P1 = fma_pair known.args.a known.args.b known.mul-p.result _ known.mul_add-r.result Ga Gb
+      known.mul-p.range.0 known.mul_add-r.range.0 ba bb known.mul-p.ensures.value refl known.mul_add-r.ensures.value in
+    let P2 = fma_pair known.args.c known.args.d known.mul-q.result _ known.mul_add-t.result Gc Gd
+      known.mul-q.range.0 known.mul_add-t.range.0 bc bd known.mul-q.ensures.value refl known.mul_add-t.ensures.value in
+    let p = real known.mul-p.result in
+    let q = real known.mul-q.result in
+    let r = real known.mul_add-r.result in
+    let t = real known.mul_add-t.result in
+    let ab0 = abs_nonneg ℝ_algebra (A * B) in
+    let cd0 = abs_nonneg ℝ_algebra (C * D) in
+    let x0 = abs_nonneg ℝ_algebra X in
+    let pab : A * B ≤± whole 2199023255552 * whole 2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ ba) (≤±_of_abs-≤ _ _ bb) in
+    let pcd : C * D ≤± whole 2199023255552 * whole 2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ bc) (≤±_of_abs-≤ _ _ bd) in
+    let AB1 : AB ≤ whole 4398046511104 = abs-≤ _ _ (linear pab (reify atom)) in
+    let CD1 : CD ≤ whole 4398046511104 = abs-≤ _ _ (linear pcd (reify atom)) in
+    let peb : EA * B ≤± 𝟙 / 2048 * whole 2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ bea) (≤±_of_abs-≤ _ _ bb) in
+    let ped : EC * D ≤± 𝟙 / 2048 * whole 2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ bec) (≤±_of_abs-≤ _ _ bd) in
+    let X1 : abs X ≤ whole 17592186044416 = abs-≤ _ _ (linear (pab & pcd & peb & ped) (reify atom)) in
+    let EB = abs (EA * B) in
+    let ED = abs (EC * D) in
+    let EB1 : EB ≤ 𝟙 / 1024 = abs-≤ _ _ (linear peb (reify atom)) in
+    let ED1 : ED ≤ 𝟙 / 1024 = abs-≤ _ _ (linear ped (reify atom)) in
+    let eb0 = abs_nonneg ℝ_algebra (EA * B) in
+    let ed0 = abs_nonneg ℝ_algebra (EC * D) in
+    let GP : Good known.mul-p.result = (P1.0, known.mul-p.range.0) in
+    let GQ : Good known.mul-q.result = (P2.0, known.mul-q.range.0) in
+    let GR : Good known.mul_add-r.result = (P1.1, known.mul_add-r.range.0) in
+    let GT : Good known.mul_add-t.result = (P2.1, known.mul_add-t.range.0) in
+    -- s₁ = p + q, within |X| + |ea b| + |ec d| + u (AB + CD + 2τ) of nothing.
+    let z1 : p + q ≤± abs X + EB + ED + u * (AB + τ) + u * (CD + τ) =
+      linear (P1.3 & P2.3 & ≤±-abs X & ≤±-abs (EA * B) & ≤±-abs (EC * D)) (reify atom) in
+    let a1 : abs (p + q) ≤ abs X + EB + ED + u * (AB + τ) + u * (CD + τ) = abs-≤ _ _ z1 in
+    let S1 = sum_relative _ _ known.add.result GP GQ known.add.ensures.value
+      (abs-≤ _ _ (linear (P1.3 & P2.3 & pab & pcd & AB1 & CD1 & ab0 & cd0) (reify atom))) in
+    -- s₂ = r + t
+    let z2 : r + t ≤± u * (AB + τ) + u * (u * (AB + τ) + τ) + u * (CD + τ) + u * (u * (CD + τ) + τ) =
+      linear (P1.3 & P1.4 & P2.3 & P2.4 & ab0 & cd0) (reify atom) in
+    let a2 = abs-≤ _ _ z2 in
+    let S2 = sum_relative _ _ known.add-2.result GR GT known.add-2.ensures.value
+      (abs-≤ _ _ (linear (z2 & AB1 & CD1 & ab0 & cd0) (reify atom))) in
+    -- m₁ = ea b, m₂ = ec d, s₃ = m₁ + m₂
+    let M1 = product_relative _ _ known.mul.result Gea Gb known.mul.ensures.value
+      (abs-≤ _ _ (linear peb (reify atom))) in
+    let M2 = product_relative _ _ known.mul-2.result Gec Gd known.mul-2.ensures.value
+      (abs-≤ _ _ (linear ped (reify atom))) in
+    let GM1 : Good known.mul.result = (M1.0, known.mul.range.0) in
+    let GM2 : Good known.mul-2.result = (M2.0, known.mul-2.range.0) in
+    let m1 = real known.mul.result in
+    let m2 = real known.mul-2.result in
+    let z3 : m1 + m2 ≤± EB + ED + u * (EB + τ) + u * (ED + τ) =
+      linear (M1.1 & M2.1 & ≤±-abs (EA * B) & ≤±-abs (EC * D) & eb0 & ed0) (reify atom) in
+    let a3 = abs-≤ _ _ z3 in
+    let S3 = sum_relative _ _ known.add-3.result GM1 GM2 known.add-3.ensures.value
+      (abs-≤ _ _ (linear (z3 & EB1 & ED1 & eb0 & ed0) (reify atom))) in
+    let GS2 : Good known.add-2.result = (S2.0, known.add-2.range.0) in
+    let GS3 : Good known.add-3.result = (S3.0, known.add-3.range.0) in
+    let s2 = real known.add-2.result in
+    let s3 = real known.add-3.result in
+    let n2 = abs_nonneg ℝ_algebra (r + t) in
+    let n3 = abs_nonneg ℝ_algebra (m1 + m2) in
+    -- s₄ = s₂ + s₃
+    let z4 : s2 + s3 ≤± abs (r + t) + abs (m1 + m2) + u * (abs (r + t) + τ) + u * (abs (m1 + m2) + τ) =
+      linear (S2.1 & S3.1 & ≤±-abs (r + t) & ≤±-abs (m1 + m2) & n2 & n3) (reify atom) in
+    let S4 = sum_relative _ _ known.add-4.result GS2 GS3 known.add-4.ensures.value
+      (abs-≤ _ _ (linear (z4 & a2 & a3 & AB1 & CD1 & EB1 & ED1 & ab0 & cd0 & eb0 & ed0 & n2 & n3) (reify atom))) in
+    let GS1 : Good known.add.result = (S1.0, known.add.range.0) in
+    let GS4 : Good known.add-4.result = (S4.0, known.add-4.range.0) in
+    let s1 = real known.add.result in
+    let s4 = real known.add-4.result in
+    let n1 = abs_nonneg ℝ_algebra (p + q) in
+    let n4 = abs_nonneg ℝ_algebra (s2 + s3) in
+    let a4 = abs-≤ _ _ z4 in
+    -- the last: s₁ + s₄ against X
+    let z5 : s1 + s4 - X ≤± u * (abs (p + q) + τ) + u * (abs (s2 + s3) + τ) + u * (abs (r + t) + τ)
+        + u * (abs (m1 + m2) + τ) + u * (EB + τ) + u * (ED + τ)
+        + u * (u * (AB + τ) + τ) + u * (u * (CD + τ) + τ) =
+      linear (S1.1 & S4.1 & S2.1 & S3.1 & M1.1 & M2.1 & P1.4 & P2.4) (reify atom) in
+    let z6 : s1 + s4 ≤± abs X + (u * (abs (p + q) + τ) + u * (abs (s2 + s3) + τ) + u * (abs (r + t) + τ)
+        + u * (abs (m1 + m2) + τ) + u * (EB + τ) + u * (ED + τ)
+        + u * (u * (AB + τ) + τ) + u * (u * (CD + τ) + τ)) = linear (z5 & ≤±-abs X) (reify atom) in
+    let S5 = sum_relative _ _ known.add-5.result GS1 GS4 known.add-5.ensures.value
+      (abs-≤ _ _ (linear (z6 & z1 & a1 & a2 & a3 & a4 & AB1 & CD1 & EB1 & ED1 & ab0 & cd0 & eb0 & ed0 & n1 & n2 & n3 & n4
+        & ≤±-abs X & x0 & X1) (reify atom))) in
+    let n5 = abs_nonneg ℝ_algebra (s1 + s4) in
+    let a6 = abs-≤ _ _ z6 in
+    (S5.0, abs-≤ _ _ (linear (S5.1 & z5 & a1 & a2 & a3 & a4 & a6 & EB1 & ED1 & P1.2 & P2.2 & ab0 & cd0 & eb0 & ed0
+      & n1 & n2 & n3 & n4 & n5 & x0) (reify atom)))

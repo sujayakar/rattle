@@ -18,7 +18,7 @@ from reals.Field.Size use ≡_stable, ≤_cases, ≤±_stable
 from reals.Field.Stable use Stable
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
-from reals.Solver.Order use abs-mul, abs-neg, abs_of_nonneg
+from reals.Solver.Order use abs-mul, abs-neg, abs_of_nonneg, abs-square, abs_nonneg
 from Rattle.lemmas.specs.Prelude use sym, ℝ_algebra
 from reals.Field.FieldLaws use <_of_<_of_≤, <_of_≤_of_<, mul-lt-mul, ≤_of_<
 from Rattle.lemmas.specs.Reals use bit, by_margin, by_squares
@@ -309,6 +309,57 @@ turn_bound q v near =
     , row (two * (x * z + w * y)) (two * (y * z - w * x)) (𝟙 - two * (x * x + y * y)) x y
         (linear (square x & square y) (reify atom)) (linear (square w & square z) (reify atom))
         (to_≡ (linear tt (reify atom))) )
+
+-- The whole stretch of `unturn q v`, not a coordinate at a time: its matrix is n Q + (1 - n) I,
+-- n = |q|² and Q a rotation (the first part stretches every v by exactly n), so |u| ≤ (n + |1 - n|) |v|,
+-- counted here as |u|² ≤ (1 + 5/1024) |v|².
+pub turn_norm : (q : Quaternion) (v : Vec)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → let u = unturn q v in
+      u · u ≤ (𝟙 + whole 5 / 1024) * (v · v)
+unfolding follows
+turn_norm q v near =
+    let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+    let u = unturn q v in
+    let m = 𝟙 - n in
+    let hx = u.x - m * v.x in
+    let hy = u.y - m * v.y in
+    let hz = u.z - m * v.z in
+    let vv = v · v in
+    let same : hx * hx + hy * hy + hz * hz ≡ n * n * vv = to_≡ (linear tt (reify atom)) in
+    let c1 = square (v.x - hx) & square (v.y - hy) & square (v.z - hz) in
+    let c2 = square (v.x + hx) & square (v.y + hy) & square (v.z + hz) in
+    let vh : v.x * hx + v.y * hy + v.z * hz ≤± 𝟙 / 2 * ((𝟙 + n * n) * vv) =
+      linear (c1 & c2 & of_≡ same) (reify atom) in
+    let v0 : 𝟘 ≤ vv = linear (square v.x & square v.y & square v.z) (reify atom) in
+    let mb : m ≤± 𝟙 / 1024 = linear near (reify atom) in
+    let p1 = ≤±-mul _ _ _ _ mb vh in
+    let nb : n ≤± 𝟙 + 𝟙 / 1024 = linear (near & square (real q.w) & square (real q.x) & square (real q.y) & square (real q.z)) (reify atom) in
+    let nn = ≤±-mul _ _ _ _ nb nb in
+    let vb : vv ≤± vv = linear v0 (reify atom) in
+    let p2 = ≤±-mul _ _ _ _ nn vb in
+    let p3 = ≤±-mul _ _ _ _ (≤±-mul _ _ _ _ mb mb) vb in
+    let split : u · u ≡ n * n * vv + whole 2 * m * (v.x * hx + v.y * hy + v.z * hz) + m * m * vv =
+      to_≡ (linear (of_≡ same) (reify atom)) in
+    linear (of_≡ split & p1 & p2 & p3 & v0) (reify atom)
+
+-- The camera's turn Rᵀ v = r v.x + d v.y + a v.z, for rows that are unit and orthogonal only to
+-- within 1/1024 each: |Rᵀ v|² ≤ (1 + 3/1024) |v|².
+pub frame_norm : (r d a v : Vec)
+    → r · r - 𝟙 ≤± 𝟙 / 1024 → d · d - 𝟙 ≤± 𝟙 / 1024 → a · a - 𝟙 ≤± 𝟙 / 1024
+    → r · d ≤± 𝟙 / 1024 → r · a ≤± 𝟙 / 1024 → d · a ≤± 𝟙 / 1024
+    → let w = r ⊛ v.x ⊕ d ⊛ v.y ⊕ a ⊛ v.z in
+      w · w ≤ (𝟙 + whole 3 / 1024) * (v · v)
+unfolding follows
+frame_norm r d a v rr dd aa rd ra da =
+    let sq : (t : ℝ) → t * t ≤± t * t = λ t. linear (square t) (reify atom) in
+    let ab = λ (s t : ℝ). ≤±-mul _ _ _ _ (≤±-abs s) (≤±-abs t) in
+    let am = λ (s t : ℝ). square (abs s - abs t) & of_≡ (abs-square ℝ_algebra s) & of_≡ (abs-square ℝ_algebra t) in
+    let all = ≤±-mul _ _ _ _ rr (sq v.x) & ≤±-mul _ _ _ _ dd (sq v.y) & ≤±-mul _ _ _ _ aa (sq v.z)
+      & ≤±-mul _ _ _ _ rd (ab v.x v.y) & ≤±-mul _ _ _ _ ra (ab v.x v.z) & ≤±-mul _ _ _ _ da (ab v.y v.z)
+      & am v.x v.y & am v.x v.z & am v.y v.z & square v.x & square v.y & square v.z in
+    linear all (reify atom)
 
 -- With each coordinate of q within 2, as Tame says, each entry of the matrix is within 17, so each
 -- coordinate of `unturn q v` is within 17 (|v.x| + |v.y| + |v.z|), and it moves by at most 17 e

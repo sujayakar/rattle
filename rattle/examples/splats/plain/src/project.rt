@@ -361,7 +361,14 @@ where
     // The long axis is (long - c, b), or (b, long - a), whichever subtracts nothing.
     let (ex, ey) = if half >= 0.0 { (half + root, b) } else { (b, root - half) };
     let norm = (ex * ex + ey * ey).sqrt();
-    let (ax, ay) = if norm > 0.0 { (ex / norm, ey / norm) } else { (1.0, 0.0) };
+    // Past 2⁻⁶⁰ every rounding here is relative. Below it a = c (otherwise |a - c| ≥ 2⁻⁵⁴, as
+    // both are at least 0.3) and |b| < 2⁻⁶⁰: the splat is round, any unit axis will do, and b²
+    // may be subnormal, which would leave (ex, ey) / norm off unit length by up to a quarter.
+    let (ax, ay) = if norm > 0.000000000000000000867361737988403547205962240695953369140625 {
+        (ex / norm, ey / norm)
+    } else {
+        (1.0, 0.0)
+    };
 
     let x = fx * u + camera.cx as f64 - 0.5;
     let y = fy * v + camera.cy as f64 - 0.5;

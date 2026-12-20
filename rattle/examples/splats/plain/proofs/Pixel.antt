@@ -83,7 +83,8 @@ from Rattle.model.specs.Splat use depth, seen
 from Rattle.model.specs.Picture use Order, strict
 from Rattle.model.types use Camera, Scene
 from Rattle.plain.specs.Refines use ε
-from Rattle.plain.specs.Refines use UnitAxis, Weights, Shadows, form, AllShadow
+from Rattle.plain.specs.Refines use UnitAxis, Weights, Shadows, form, AllShadow, WideSplit, Dot2, Dot2Ready, Centre
+from reals.Solver.Order use abs-neg
 from Rattle.core.specs.Numbers.F64.Operators use IsQuotient
 from Rattle.facts.specs.Sums use quotient_relative
 from Rattle.lemmas.specs.Floats use lt_true, lt_false
@@ -426,7 +427,7 @@ min_close a b c d e ac bd =
         (λ dc. linear (bd & of_≡ (min-eq_right ℝ a b ba) & of_≡ (min-eq_right ℝ c d dc)) (reify atom)))
 
 -- α as `blend` finds it, min(0.99, o' e'), against the spec's min(99/100, o e^(−q/2)), where q' is
--- within qslack (1 + q) + k q + t of q (`form`'s part and blend's own, k = 2u √(C/L) ≤ 8.8 · 10⁻⁷, and
+-- within qslack (1 + q) + k q + t of q (`form`'s part and blend's own, k ≤ 8.8 · 10⁻⁷ (since round 11 blend's own is 10⁻¹⁴), and
 -- t ≤ 10⁻¹² for the floors of the roundings), the
 -- opacity within δ, and exp, the product and 0.99 each within 2⁻⁵⁰: within 9.52 · 10⁻⁷. Where q ≤ 64
 -- that is 0.6115 qslack + 0.3739 k (`peak_form`, `peak_q`) and little more; past 64 both are
@@ -487,7 +488,7 @@ alpha_close q q' k t o o' e' m c' q0 k0 k1 t0 t1 hq o0 o1 ho he hm hc =
     in
     min_close c' m ceiling (o * E) (𝟙 / 1050000) (linear hc (reify atom)) close
 
--- ---- q as `blend` finds it, against `form`: the AM-GM step that keeps the cost at 2u √(C/L).
+-- ---- q as `blend` finds it, against `form`: the AM-GM step that keeps the cost at s u, C ≤ s² L.
 
 -- C a b ≤ (s/2)(L a² + C b²) where C ≤ s² L: (L a² + C b²)² ≥ 4 L C a² b².
 pub cross_bound : (a b L C s : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ L → 𝟘 ≤ C → 𝟘 ≤ s → C ≤ s * s * L
@@ -629,103 +630,6 @@ cauchy_pair dx dy ax ay =
     let p4 : abs dy * abs dy * (abs ax * abs ax) ≡ dy * dy * (ax * ax) = ap₂ (λ x y. x * y) (sq dy) (sq ax) in
     linear (of_≡ p1 & of_≡ p2 & of_≡ p3 & of_≡ p4 & square (abs dx * abs ay - abs dy * abs ax)) (reify atom)
 
--- `blend`'s along and aside, U v ± U' v' with u, u' found from U, U' by one rounding each: within
--- u of the result and 2u of |U v| + |U' v'| (`own_q`'s v and w), twice as tight as `pair_close`.
-pub pair_tight : (u v u' v' p q r : Float) (U U' : ℝ)
-    → Good u → Good v → Good u' → Good v' → T (fits binary64 p) → T (fits binary64 q)
-    → real u - U ≤± bit 53 * (abs U + tiny / 8) → real u' - U' ≤± bit 53 * (abs U' + tiny / 8)
-    → abs U ≤ whole (2 ^ 40) → abs U' ≤ whole (2 ^ 40) → abs (real v) ≤ whole 2 → abs (real v') ≤ whole 2
-    → IsProduct binary64 u v p → IsProduct binary64 u' v' q
-    → (IsSum binary64 p q r → IsFinite r × (real r - (U * real v + U' * real v')
-        ≤± bit 53 * abs (U * real v + U' * real v')
-          + (bit 52 + bit 100) * (abs U * abs (real v) + abs U' * abs (real v')) + tiny))
-      × (IsDifference binary64 p q r → IsFinite r × (real r - (U * real v - U' * real v')
-        ≤± bit 53 * abs (U * real v - U' * real v')
-          + (bit 52 + bit 100) * (abs U * abs (real v) + abs U' * abs (real v')) + tiny))
-unfolding follows
-pair_tight u v u' v' p q r U U' Gu Gv Gu' Gv' fp fq hu hu' bU bU' bv bv' ip iq =
-    let V = real v in
-    let V' = real v' in
-    let one : (x : Float) (X : ℝ) (y : Float) (z : Float) → Good x → Good y → T (fits binary64 z)
-        → real x - X ≤± bit 53 * (abs X + tiny / 8) → abs X ≤ whole (2 ^ 40) → abs (real y) ≤ whole 2
-        → IsProduct binary64 x y z
-        → IsFinite z × (real z - X * real y ≤± (bit 52 + bit 104) * (abs X * abs (real y)) + bit 51 * tiny)
-      = λ x X y z Gx Gy fz hx bX by iz.
-        let Y = real y in
-        let ay : Y ≤± abs Y = ≤±-abs Y in
-        let xb : real x ≤± whole (2 ^ 41) = linear (hx & ≤±-abs X & bX) (reify atom) in
-        let yb : Y ≤± whole 2 = linear (ay & by) (reify atom) in
-        let xy : abs (real x * Y) ≤ whole (2 ^ 100) =
-          abs-≤ _ _ (linear (≤±-mul _ _ _ _ xb yb) (reify atom)) in
-        let hz = product_relative x y z Gx Gy iz xy in
-        let mx : (real x - X) * Y ≤± bit 53 * (abs X + tiny / 8) * abs Y = ≤±-mul _ _ _ _ hx ay in
-        let XY : X * Y ≤± abs X * abs Y = ≤±-mul _ _ _ _ (≤±-abs X) ay in
-        let axy : abs (real x * Y) ≤ abs X * abs Y + bit 53 * (abs X + tiny / 8) * abs Y =
-          abs-≤ _ _ (linear (mx & XY) (reify atom)) in
-        let ax0 : 𝟘 ≤ abs X * abs Y = linear ((abs_nonneg ℝ_algebra X) ✕ (abs_nonneg ℝ_algebra Y)) (reify atom) in
-        (hz.0, linear (hz.1 & mx & axy & ax0 & by & abs_nonneg ℝ_algebra Y) (reify atom)) in
-    let hp = one u U v p Gu Gv fp hu bU bv ip in
-    let hq = one u' U' v' q Gu' Gv' fq hu' bU' bv' iq in
-    let P : Good p = (hp.0, fp) in
-    let Q : Good q = (hq.0, fq) in
-    let a1 : 𝟘 ≤ abs U * abs V = linear ((abs_nonneg ℝ_algebra U) ✕ (abs_nonneg ℝ_algebra V)) (reify atom) in
-    let a2 : 𝟘 ≤ abs U' * abs V' = linear ((abs_nonneg ℝ_algebra U') ✕ (abs_nonneg ℝ_algebra V')) (reify atom) in
-    let gU : 𝟘 ≤ whole (2 ^ 40) - abs U = linear bU (reify atom) in
-    let gU' : 𝟘 ≤ whole (2 ^ 40) - abs U' = linear bU' (reify atom) in
-    let m1 : 𝟘 ≤ (whole (2 ^ 40) - abs U) * abs V = linear (gU ✕ abs_nonneg ℝ_algebra V) (reify atom) in
-    let m2 : 𝟘 ≤ (whole (2 ^ 40) - abs U') * abs V' = linear (gU' ✕ abs_nonneg ℝ_algebra V') (reify atom) in
-    let s1 : U * V ≤± abs U * abs V = ≤±-mul _ _ _ _ (≤±-abs U) (≤±-abs V) in
-    let s2 : U' * V' ≤± abs U' * abs V' = ≤±-mul _ _ _ _ (≤±-abs U') (≤±-abs V') in
-    let base = hp.1 & hq.1 & a1 & a2 & m1 & m2 & s1 & s2 & bv & bv' in
-    ((λ is.
-       let S = U * V + U' * V' in
-       let bs : abs (real p + real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
-       let aps : abs (real p + real q)
-           ≤ abs S + (bit 52 + bit 104) * (abs U * abs V + abs U' * abs V') + bit 50 * tiny =
-         abs-≤ _ _ (linear (base & ≤±-abs S) (reify atom)) in
-       let hr = sum_relative p q r P Q is bs in
-       (hr.0, linear (hr.1 & aps & base) (reify atom))),
-     (λ id.
-       let S = U * V - U' * V' in
-       let bs : abs (real p - real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
-       let aps : abs (real p - real q)
-           ≤ abs S + (bit 52 + bit 104) * (abs U * abs V + abs U' * abs V') + bit 50 * tiny =
-         abs-≤ _ _ (linear (base & ≤±-abs S) (reify atom)) in
-       let hr = difference_relative p q r P Q id bs in
-       (hr.0, linear (hr.1 & aps & base) (reify atom))))
-
--- blend's q against the spec's, from `pair_tight` (along a', aside b'), `weighted_squares` (q') and
--- `form`: within qslack (1 + q) + 8.71 · 10⁻⁷ q + 9 · 10⁻¹³, as `alpha_float` takes it. The weights need
--- only C ≤ s² L with s = 3.921 · 10⁹ (across ≤ (10/3)(1 + 2⁻²⁰), along ≥ 2⁻⁶²) and L ≤ 2C, and the
--- axis nothing: Cauchy's inequality holds for any (ax, ay).
-pub q_tight : (X Y ax ay a' b' L C q' q : ℝ)
-    → 𝟘 ≤ L → L ≤ whole 4 → 𝟘 ≤ C → C ≤ whole 4
-    → C ≤ whole 3921000000 * whole 3921000000 * L → L ≤ whole 2 * C → 𝟘 ≤ q
-    → a' - (X * ax + Y * ay) ≤± bit 53 * abs (X * ax + Y * ay)
-        + (bit 52 + bit 100) * (abs X * abs ax + abs Y * abs ay) + tiny
-    → b' - (Y * ax - X * ay) ≤± bit 53 * abs (Y * ax - X * ay)
-        + (bit 52 + bit 100) * (abs Y * abs ax + abs X * abs ay) + tiny
-    → q' - (a' * a' * L + b' * b' * C) ≤± bit 51 * (a' * a' * L + b' * b' * C) + whole 16 * tiny
-    → (X * ax + Y * ay) * (X * ax + Y * ay) * L + (Y * ax - X * ay) * (Y * ax - X * ay) * C - q
-      ≤± qslack * (𝟙 + q)
-    → q' - q ≤± qslack * (𝟙 + q) + whole 871 / 1000000000 * q + whole 9 / 10000000000000
-unfolding follows
-q_tight X Y ax ay a' b' L C q' q L0 L4 C0 C4 cs lc q0 ha hb hq hf =
-    let A = X * ax + Y * ay in
-    let B = Y * ax - X * ay in
-    let Sa = abs X * abs ax + abs Y * abs ay in
-    let Sb = abs Y * abs ax + abs X * abs ay in
-    let n = λ (x : ℝ). abs_nonneg ℝ_algebra x in
-    let Sa0 : 𝟘 ≤ Sa = linear ((n X ✕ n ax) & (n Y ✕ n ay)) (reify atom) in
-    let Sb0 : 𝟘 ≤ Sb = linear ((n Y ✕ n ax) & (n X ✕ n ay)) (reify atom) in
-    let sa : Sa * Sa ≤ A * A + B * B = linear (cauchy_pair X Y ax ay) (reify atom) in
-    let sb : Sb * Sb ≤ A * A + B * B = linear (cauchy_pair Y X ax ay) (reify atom) in
-    let own = own_q A B a' b' L C Sa Sb (whole 3921000000) (bit 53) (bit 52 + bit 100) tiny
-      L0 L4 C0 C4 (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) Sa0 Sb0
-      (linear tt (reify atom)) cs lc sa sb ha hb in
-    let Q0 : 𝟘 ≤ L * (A * A) + C * (B * B) = linear ((L0 ✕ square A) & (C0 ✕ square B)) (reify atom) in
-    linear (own & hq & hf & Q0 & q0) (reify atom)
-
 -- ---- exp as `f64::exp` gives it (`Near64`), after the ray tracer's `rounds_beside` (its Sines).
 
 -- It gives the rounding of some rational that is beside the value.
@@ -779,7 +683,7 @@ min_swap a b =
       (λ ab. linear (of_≡ (min-eq_left ℝ a b ab) & of_≡ (min-eq_right ℝ b a ab)) (reify atom))
       (λ ba. linear (of_≡ (min-eq_right ℝ a b ba) & of_≡ (min-eq_left ℝ b a ba)) (reify atom))
 
--- From q as found (`q_tight`), −q/2 (h), its exp (e), the opacity and their product (m), and the min
+-- From q as found (`q_float2`), −q/2 (h), its exp (e), the opacity and their product (m), and the min
 -- with 0.99: the α that `blend` compares with 1/255 and draws with, within 9.52 · 10⁻⁷ of the spec's.
 pub alpha_float : (qf h e o m c a : Float) (q O : ℝ)
     → 𝟘 ≤ q
@@ -824,42 +728,95 @@ alpha_float qf h e o m c a q O q0 hq fh hneg hh he fe Go ho O0 O1 fm im cc ia =
     let isa : Is a (min (real m) (real c)) = Is-min ia im' ic in
     (isa.0, linear (ac & min_swap (real m) (real c) & of_≡ isa.1) (reify atom))
 
--- ---- q from `blend`'s floats: dx, dy, along, aside and the weighted squares, against `form`.
-pub q_float : (x sx y sy dx dy ax ay p₁ q₁ al p₂ q₂ sd L C pa ra pb rb qf : Float) (q : ℝ)
-    → Good x → Good sx → Good y → Good sy → Good ax → Good ay → Good L → Good C
-    → T (fits binary64 dx) → T (fits binary64 dy) → T (fits binary64 p₁) → T (fits binary64 q₁)
-    → T (fits binary64 al) → T (fits binary64 p₂) → T (fits binary64 q₂) → T (fits binary64 sd)
-    → T (fits binary64 pa) → T (fits binary64 ra) → T (fits binary64 pb) → T (fits binary64 rb)
-    → abs (real x - real sx) ≤ whole (2 ^ 37) → abs (real y - real sy) ≤ whole (2 ^ 37)
-    → abs (real ax) ≤ whole 2 → abs (real ay) ≤ whole 2
-    → 𝟘 ≤ real L → real L ≤ whole 4 → 𝟘 ≤ real C → real C ≤ whole 4
-    → real C ≤ whole 3921000000 * whole 3921000000 * real L → real L ≤ whole 2 * real C → 𝟘 ≤ q
-    → ((real x - real sx) * real ax + (real y - real sy) * real ay)
-        * ((real x - real sx) * real ax + (real y - real sy) * real ay) * real L
-      + ((real y - real sy) * real ax - (real x - real sx) * real ay)
-        * ((real y - real sy) * real ax - (real x - real sx) * real ay) * real C - q
+-- ---- q as `blend` finds it since round 11: the centre's difference kept by TwoSum (`split_sum`)
+-- and each of along, aside by `dot2`, so that their errors are relative but for 2⁻⁹⁷ of the
+-- products' sizes: q's own share is then 10⁻¹⁴ q, and no bound on across / along beyond 2⁷⁰.
+pub q_tight2 : (X Y ax ay a' b' L C q' q : ℝ)
+    → 𝟘 ≤ L → L ≤ whole 4 → 𝟘 ≤ C → C ≤ whole 4
+    → C ≤ whole 34359738368 * whole 34359738368 * L → L ≤ whole 2 * C → 𝟘 ≤ q
+    → a' - (X * ax + Y * ay) ≤± bit 51 * abs (X * ax + Y * ay)
+        + bit 97 * (abs X * abs ax + abs Y * abs ay) + bit 56
+    → b' - (Y * ax - X * ay) ≤± bit 51 * abs (Y * ax - X * ay)
+        + bit 97 * (abs Y * abs ax + abs X * abs ay) + bit 56
+    → q' - (a' * a' * L + b' * b' * C) ≤± bit 51 * (a' * a' * L + b' * b' * C) + whole 16 * tiny
+    → (X * ax + Y * ay) * (X * ax + Y * ay) * L + (Y * ax - X * ay) * (Y * ax - X * ay) * C - q
       ≤± qslack * (𝟙 + q)
-    → IsDifference binary64 x sx dx → IsDifference binary64 y sy dy
-    → IsProduct binary64 dx ax p₁ → IsProduct binary64 dy ay q₁ → IsSum binary64 p₁ q₁ al
-    → IsProduct binary64 dy ax p₂ → IsProduct binary64 dx ay q₂ → IsDifference binary64 p₂ q₂ sd
+    → q' - q ≤± qslack * (𝟙 + q) + whole 1 / 100000000000000 * q + whole 1 / 10000000000000
+unfolding follows
+q_tight2 X Y ax ay a' b' L C q' q L0 L4 C0 C4 cs lc q0 ha hb hq hf =
+    let A = X * ax + Y * ay in
+    let B = Y * ax - X * ay in
+    let Sa = abs X * abs ax + abs Y * abs ay in
+    let Sb = abs Y * abs ax + abs X * abs ay in
+    let n = λ (x : ℝ). abs_nonneg ℝ_algebra x in
+    let Sa0 : 𝟘 ≤ Sa = linear ((n X ✕ n ax) & (n Y ✕ n ay)) (reify atom) in
+    let Sb0 : 𝟘 ≤ Sb = linear ((n Y ✕ n ax) & (n X ✕ n ay)) (reify atom) in
+    let sa : Sa * Sa ≤ A * A + B * B = linear (cauchy_pair X Y ax ay) (reify atom) in
+    let sb : Sb * Sb ≤ A * A + B * B = linear (cauchy_pair Y X ax ay) (reify atom) in
+    let own = own_q A B a' b' L C Sa Sb (whole 34359738368) (bit 51) (bit 97) (bit 56)
+      L0 L4 C0 C4 (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) Sa0 Sb0
+      (linear tt (reify atom)) cs lc sa sb ha hb in
+    let Q0 : 𝟘 ≤ L * (A * A) + C * (B * B) = linear ((L0 ✕ square A) & (C0 ✕ square B)) (reify atom) in
+    linear (own & hq & hf & Q0 & q0) (reify atom)
+
+-- A `dot2` of the TwoSum pairs: (dx + ex) b + (dy + ey) d is X b + Y d, and |dx| ≤ |X| + 2⁻¹¹.
+pub dot2_tight : (dx ex dy ey b d r : Float) (X Y : ℝ)
+    → real dx + real ex ≡ X → real dy + real ey ≡ Y
+    → abs (real ex) ≤ 𝟙 / 2048 → abs (real ey) ≤ 𝟙 / 2048 → abs (real b) ≤ whole 2 → abs (real d) ≤ whole 2
+    → Dot2 dx ex b dy ey d r
+    → real r - (X * real b + Y * real d) ≤± bit 51 * abs (X * real b + Y * real d)
+        + bit 97 * (abs X * abs (real b) + abs Y * abs (real d)) + bit 56
+unfolding follows
+dot2_tight dx ex dy ey b d r X Y sx sy bex bey bb bd dt =
+    let n = λ (x : ℝ). abs_nonneg ℝ_algebra x in
+    let ax : abs (real dx) ≤ abs X + 𝟙 / 2048 =
+      abs-≤ _ _ (linear (of_≡ sx & ≤±-abs X & ≤±_of_abs-≤ _ _ bex) (reify atom)) in
+    let ay : abs (real dy) ≤ abs Y + 𝟙 / 2048 =
+      abs-≤ _ _ (linear (of_≡ sy & ≤±-abs Y & ≤±_of_abs-≤ _ _ bey) (reify atom)) in
+    let gx : 𝟘 ≤ abs X + 𝟙 / 2048 - abs (real dx) = linear ax (reify atom) in
+    let gy : 𝟘 ≤ abs Y + 𝟙 / 2048 - abs (real dy) = linear ay (reify atom) in
+    let E : (real dx + real ex) * real b + (real dy + real ey) * real d ≡ X * real b + Y * real d =
+      ap₂ (λ u v. u * real b + v * real d) sx sy in
+    let h = ≤±_of_abs-≤ _ _ dt.1 in
+    let aE = ap abs E in
+    linear (h & of_≡ E & of_≡ aE & (gx ✕ n (real b)) & (gy ✕ n (real d)) & bb & bd & n (real b) & n (real d)) (reify atom)
+
+pub q_float2 : (x nsx y nsy dx ex dy ey ax ay nay al sd L C pa ra pb rb qf : Float) (sx sy q : ℝ)
+    → Good ax → Good ay → Good L → Good C
+    → T (fits binary64 al) → T (fits binary64 sd)
+    → T (fits binary64 pa) → T (fits binary64 ra) → T (fits binary64 pb) → T (fits binary64 rb)
+    → WideSplit x nsx dx ex → real nsx ≡ neg sx → WideSplit y nsy dy ey → real nsy ≡ neg sy
+    → abs (real x - sx) ≤ whole (2 ^ 37) → abs (real y - sy) ≤ whole (2 ^ 37)
+    → abs (real ax) ≤ whole 2 → abs (real ay) ≤ whole 2 → real nay ≡ neg (real ay)
+    → 𝟘 ≤ real L → real L ≤ whole 4 → 𝟘 ≤ real C → real C ≤ whole 4
+    → real C ≤ whole 34359738368 * whole 34359738368 * real L → real L ≤ whole 2 * real C → 𝟘 ≤ q
+    → ((real x - sx) * real ax + (real y - sy) * real ay)
+        * ((real x - sx) * real ax + (real y - sy) * real ay) * real L
+      + ((real y - sy) * real ax - (real x - sx) * real ay)
+        * ((real y - sy) * real ax - (real x - sx) * real ay) * real C - q
+      ≤± qslack * (𝟙 + q)
+    → Dot2 dx ex ax dy ey ay al → Dot2 dy ey ax dx ex nay sd
     → IsProduct binary64 al al pa → IsProduct binary64 pa L ra → IsProduct binary64 sd sd pb
     → IsProduct binary64 pb C rb → IsSum binary64 ra rb qf
-    → IsFinite qf × (real qf - q ≤± qslack * (𝟙 + q) + whole 871 / 1000000000 * q + whole 9 / 10000000000000)
+    → IsFinite qf × (real qf - q ≤± qslack * (𝟙 + q) + whole 1 / 100000000000000 * q + whole 1 / 10000000000000)
       × Good al × Good sd × (abs (real al) ≤ whole 1099511627776) × (abs (real sd) ≤ whole 1099511627776)
 unfolding follows
-q_float x sx y sy dx dy ax ay p₁ q₁ al p₂ q₂ sd L C pa ra pb rb qf q
-    Gx Gsx Gy Gsy Gax Gay GL GC fdx fdy fp₁ fq₁ fal fp₂ fq₂ fas fpa fra fpb frb
-    bx by bax bay L0 L4 C0 C4 cs lc q0 hf idx idy ip₁ iq₁ ial ip₂ iq₂ ias ipa ira ipb irb iqf =
-    let X = real x - real sx in
-    let Y = real y - real sy in
-    let hx = difference_relative x sx dx Gx Gsx idx (linear bx (reify atom)) in
-    let hy = difference_relative y sy dy Gy Gsy idy (linear by (reify atom)) in
-    let Dx : Good dx = (hx.0, fdx) in
-    let Dy : Good dy = (hy.0, fdy) in
-    let bX : abs X ≤ whole (2 ^ 40) = linear bx (reify atom) in
-    let bY : abs Y ≤ whole (2 ^ 40) = linear by (reify atom) in
-    let hal = (pair_tight dx ax dy ay p₁ q₁ al X Y Dx Gax Dy Gay fp₁ fq₁ hx.1 hy.1 bX bY bax bay ip₁ iq₁).0 ial in
-    let has = (pair_tight dy ax dx ay p₂ q₂ sd Y X Dy Gax Dx Gay fp₂ fq₂ hy.1 hx.1 bY bX bax bay ip₂ iq₂).1 ias in
+q_float2 x nsx y nsy dx ex dy ey ax ay nay al sd L C pa ra pb rb qf sx sy q
+    Gax Gay GL GC fal fas fpa fra fpb frb wx nx wy ny bx by bax bay nv
+    L0 L4 C0 C4 cs lc q0 hf dal das ipa ira ipb irb iqf =
+    let X = real x - sx in
+    let Y = real y - sy in
+    let sX : real dx + real ex ≡ X = to_≡ (linear (of_≡ wx.2 & of_≡ nx) (reify atom)) in
+    let sY : real dy + real ey ≡ Y = to_≡ (linear (of_≡ wy.2 & of_≡ ny) (reify atom)) in
+    let ban : abs (real nay) ≤ whole 2 = abs-≤ _ _ (linear (of_≡ nv & ≤±_of_abs-≤ _ _ bay) (reify atom)) in
+    let hal = dot2_tight dx ex dy ey ax ay al X Y sX sY wx.3 wy.3 bax bay dal in
+    let has0 = dot2_tight dy ey dx ex ax nay sd Y X sY sX wy.3 wx.3 bax ban das in
+    let an : abs (real nay) ≡ abs (real ay) = ap abs nv ∙ abs-neg ℝ_algebra (real ay) in
+    let has : real sd - (Y * real ax - X * real ay) ≤± bit 51 * abs (Y * real ax - X * real ay)
+        + bit 97 * (abs Y * abs (real ax) + abs X * abs (real ay)) + bit 56 =
+      let e1 : Y * real ax + X * real nay ≡ Y * real ax - X * real ay =
+        ap (λ z. Y * real ax + X * z) nv ∙ to_≡ (linear tt (reify atom)) in
+      linear (has0 & of_≡ e1 & of_≡ (ap abs e1) & of_≡ (ap (λ z. abs X * z) an)) (reify atom) in
     let n = λ (z : ℝ). abs_nonneg ℝ_algebra z in
     let gX : 𝟘 ≤ whole (2 ^ 37) - abs X = linear bx (reify atom) in
     let gY : 𝟘 ≤ whole (2 ^ 37) - abs Y = linear by (reify atom) in
@@ -876,12 +833,14 @@ q_float x sx y sy dx dy ax ay p₁ q₁ al p₂ q₂ sd L C pa ra pb rb qf q
         (reify atom) in
     let aA : abs (X * real ax + Y * real ay) ≤ abs X * abs (real ax) + abs Y * abs (real ay) = abs-≤ _ _ A1 in
     let aB : abs (Y * real ax - X * real ay) ≤ abs Y * abs (real ax) + abs X * abs (real ay) = abs-≤ _ _ B1 in
-    let bal : abs (real al) ≤ whole 1099511627776 = abs-≤ _ _ (linear (hal.1 & aA & A1 & sizes & bax & bay & bx & by) (reify atom)) in
-    let bas : abs (real sd) ≤ whole 1099511627776 = abs-≤ _ _ (linear (has.1 & aB & B1 & sizes & bax & bay & bx & by) (reify atom)) in
-    let hq = weighted_squares al sd L C pa ra pb rb qf (hal.0, fal) (has.0, fas) GL GC fpa fra fpb frb
+    let bal : abs (real al) ≤ whole 1099511627776 = abs-≤ _ _ (linear (hal & aA & A1 & sizes & bax & bay & bx & by) (reify atom)) in
+    let bas : abs (real sd) ≤ whole 1099511627776 = abs-≤ _ _ (linear (has & aB & B1 & sizes & bax & bay & bx & by) (reify atom)) in
+    let Gal : Good al = (dal.0, fal) in
+    let Gas : Good sd = (das.0, fas) in
+    let hq = weighted_squares al sd L C pa ra pb rb qf Gal Gas GL GC fpa fra fpb frb
       bal bas L0 L4 C0 C4 ipa ira ipb irb iqf in
-    (hq.0, q_tight X Y (real ax) (real ay) (real al) (real sd) (real L) (real C) (real qf) q
-      L0 L4 C0 C4 cs lc q0 hal.1 has.1 hq.1 hf, (hal.0, fal), (has.0, fas), bal, bas)
+    (hq.0, q_tight2 X Y (real ax) (real ay) (real al) (real sd) (real L) (real C) (real qf) q
+      L0 L4 C0 C4 cs lc q0 hal has hq.1 hf, Gal, Gas, bal, bas)
 
 -- ---- `left` and a channel as `blend` steps them.
 
@@ -1352,10 +1311,10 @@ axis_small sp ua =
     (one (real sp.ax) (linear (nb & square (real sp.ay)) (reify atom)),
      one (real sp.ay) (linear (nb & square (real sp.ax)) (reify atom)))
 
--- The weights as `q_float` takes them.
+-- The weights as `q_float2` takes them.
 pub weights_facts : (sp : project-Splat) → Weights sp
     → (𝟘 ≤ real sp.along) × (real sp.along ≤ whole 4) × (𝟘 ≤ real sp.across) × (real sp.across ≤ whole 4)
-      × (real sp.across ≤ whole 3921000000 * whole 3921000000 * real sp.along)
+      × (real sp.across ≤ whole 34359738368 * whole 34359738368 * real sp.along)
       × (real sp.along ≤ whole 2 * real sp.across)
 unfolding follows
 weights_facts sp w =
@@ -1402,21 +1361,59 @@ q_nonneg al sd L C pa ra pb rb qf Gal Gsd GL GC fpa fra fpb frb bal bsd L0 L4 C0
     (sum_nonneg ra rb qf A.0 B.0 iqf sz (linear (A.1 & B.1) (reify atom)), linear (hs.1 & az & A.1 & A.2 & B.1 & B.2) (reify atom))
 
 -- ---- α as `blend` finds it, from the splat's fields, against the spec's α at the pixel.
+-- What `split_sum` and `dot2` need: x and −s.x within 2³⁶ (x ≤ 32768, |s.x| ≤ 2³⁵ + 2), so the
+-- differences dx are within 2³⁷ and their lost parts within 2⁻¹¹.
+pub pixel_within : (x n a : Float) (c : ℕ) (S : ℝ)
+    → IsFinite x → real x ≡ whole c → whole {R = ℝ} c ≤ whole 32768
+    → Centre a S → abs S ≤ whole (2 ^ 35) → IsFinite n → real n ≡ neg (real a)
+    → (Within 1099511627776 x × Within 1099511627776 n)
+      × (abs (real x) ≤ whole (2 ^ 36)) × (abs (real n) ≤ whole (2 ^ 36))
+unfolding follows
+pixel_within x n a c S fx xv xb ca sb fn nv =
+    let ce = ≤±_of_abs-≤ _ _ ca.1 in
+    let bx : abs (real x) ≤ whole (2 ^ 36) =
+      abs-≤ _ _ (linear (of_≡ xv & xb & whole_nonneg ℝ c) (reify atom)) in
+    let bn : abs (real n) ≤ whole (2 ^ 36) =
+      abs-≤ _ _ (linear (of_≡ nv & ce & ≤±_of_abs-≤ _ _ sb) (reify atom)) in
+    let wx : Within 1099511627776 x = (fx, linear bx (reify atom)) in
+    let wn : Within 1099511627776 n = (fn, linear bn (reify atom)) in
+    ((wx, wn), bx, bn)
+
+pub pixel_ready : (x nsx y nsy dx ex dy ey ax ay nay : Float)
+    → abs (real x) ≤ whole (2 ^ 36) → abs (real nsx) ≤ whole (2 ^ 36)
+    → abs (real y) ≤ whole (2 ^ 36) → abs (real nsy) ≤ whole (2 ^ 36)
+    → WideSplit x nsx dx ex → WideSplit y nsy dy ey
+    → IsFinite ax → IsFinite ay → abs (real ax) ≤ whole 2 → abs (real ay) ≤ whole 2
+    → IsFinite nay → real nay ≡ neg (real ay)
+    → Dot2Ready dx ex ax dy ey ay × Dot2Ready dy ey ax dx ex nay
+unfolding follows
+pixel_ready x nsx y nsy dx ex dy ey ax ay nay bx bnx by bny wx wy fax fay bax bay fn nv =
+    let b = λ (z : ℝ) (h : abs z ≤ whole (2 ^ 36)). ≤±_of_abs-≤ _ _ h in
+    let edx = ≤±_of_abs-≤ _ _ wx.3 in
+    let edy = ≤±_of_abs-≤ _ _ wy.3 in
+    let bdx : abs (real dx) ≤ whole 2199023255552 =
+      abs-≤ _ _ (linear (of_≡ wx.2 & edx & b _ bx & b _ bnx) (reify atom)) in
+    let bdy : abs (real dy) ≤ whole 2199023255552 =
+      abs-≤ _ _ (linear (of_≡ wy.2 & edy & b _ by & b _ bny) (reify atom)) in
+    let bn : abs (real nay) ≤ whole 2 =
+      abs-≤ _ _ (linear (of_≡ nv & ≤±_of_abs-≤ _ _ bay) (reify atom)) in
+    ((wx.0, wx.1, fax, wy.0, wy.1, fay, bdx, wx.3, bax, bdy, wy.3, bay),
+     (wy.0, wy.1, fax, wx.0, wx.1, fn, bdy, wy.3, bax, bdx, wx.3, bn))
+
 pub alpha_found : (camera : Camera) (sp : project-Splat) (s : Splat) (column row : ℕ)
-    (x y dx dy p₁ q₁ al p₂ q₂ sd pa ra pb rb qf m h e om c a : Float)
+    (x y nsx nsy dx ex dy ey nay al sd pa ra pb rb qf m h e om c a : Float)
     → Shadows camera sp s → 𝟘 ≤ distance s (whole column) (whole row)
-    → Good x → real x ≡ whole column → whole {R = ℝ} column ≤ whole 32768
-    → Good y → real y ≡ whole row → whole {R = ℝ} row ≤ whole 32768
+    → real x ≡ whole column → whole {R = ℝ} column ≤ whole 32768
+    → real y ≡ whole row → whole {R = ℝ} row ≤ whole 32768
     → abs s.x ≤ whole (2 ^ 35) → abs s.y ≤ whole (2 ^ 35) → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
-    → T (fits binary64 sp.x) → T (fits binary64 sp.y) → T (fits binary64 sp.ax) → T (fits binary64 sp.ay)
+    → T (fits binary64 sp.ax) → T (fits binary64 sp.ay)
     → T (fits binary64 sp.along) → T (fits binary64 sp.across) → T (fits binary64 sp.opacity)
-    → T (fits binary64 dx) → T (fits binary64 dy) → T (fits binary64 p₁) → T (fits binary64 q₁)
-    → T (fits binary64 al) → T (fits binary64 p₂) → T (fits binary64 q₂) → T (fits binary64 sd)
+    → T (fits binary64 al) → T (fits binary64 sd)
     → T (fits binary64 pa) → T (fits binary64 ra) → T (fits binary64 pb) → T (fits binary64 rb)
     → T (fits binary64 qf) → T (fits binary64 h) → T (fits binary64 e) → T (fits binary64 om)
-    → IsDifference binary64 x sp.x dx → IsDifference binary64 y sp.y dy
-    → IsProduct binary64 dx sp.ax p₁ → IsProduct binary64 dy sp.ay q₁ → IsSum binary64 p₁ q₁ al
-    → IsProduct binary64 dy sp.ax p₂ → IsProduct binary64 dx sp.ay q₂ → IsDifference binary64 p₂ q₂ sd
+    → WideSplit x nsx dx ex → real nsx ≡ neg (real sp.x) → WideSplit y nsy dy ey → real nsy ≡ neg (real sp.y)
+    → real nay ≡ neg (real sp.ay)
+    → Dot2 dx ex sp.ax dy ey sp.ay al → Dot2 dy ey sp.ax dx ex nay sd
     → IsProduct binary64 al al pa → IsProduct binary64 pa sp.along ra → IsProduct binary64 sd sd pb
     → IsProduct binary64 pb sp.across rb → IsSum binary64 ra rb qf
     → m ≡ of_bits binary64 13826050856027422720 → IsProduct binary64 m qf h
@@ -1424,13 +1421,11 @@ pub alpha_found : (camera : Camera) (sp : project-Splat) (s : Splat) (column row
     → c ≡ of_bits binary64 4607092346807469998 → a ≡ least om c
     → IsFinite a × (real a - alpha ceiling s (distance s (whole column) (whole row)) ≤± 𝟙 / 1050000)
 unfolding follows
-alpha_found camera sp s column row x y dx dy p₁ q₁ al p₂ q₂ sd pa ra pb rb qf m h e om c a
-    sh q0 Gx xv xb Gy yv yb sxb syb O0 O1 fsx fsy fax fay fL fC fo
-    fdx fdy fp₁ fq₁ fal fp₂ fq₂ fsd fpa fra fpb frb fqf fh fe fom
-    idx idy ip₁ iq₁ ial ip₂ iq₂ isd ipa ira ipb irb iqf ism ih he iom icc ia =
+alpha_found camera sp s column row x y nsx nsy dx ex dy ey nay al sd pa ra pb rb qf m h e om c a
+    sh q0 xv xb yv yb sxb syb O0 O1 fax fay fL fC fo
+    fal fsd fpa fra fpb frb fqf fh fe fom
+    wx nx wy ny nv dal das ipa ira ipb irb iqf ism ih he iom icc ia =
     let q = distance s (whole column) (whole row) in
-    let Gsx : Good sp.x = (sh.x.0, fsx) in
-    let Gsy : Good sp.y = (sh.y.0, fsy) in
     let Gax : Good sp.ax = (sh.axis.0, fax) in
     let Gay : Good sp.ay = (sh.axis.1, fay) in
     let GL : Good sp.along = (sh.weights.0, fL) in
@@ -1446,13 +1441,15 @@ alpha_found camera sp s column row x y dx dy p₁ q₁ al p₂ q₂ sd pa ra pb 
     let wf = weights_facts sp sh.weights in
     let fxy : form sp (real x) (real y) ≡ form sp (whole column) (whole row) = ap₂ (λ u v. form sp u v) xv yv in
     let hf = linear (≤±_of_abs-≤ _ _ (sh.form (whole column) (whole row)) & of_≡ fxy) (reify atom) in
-    let QF = q_float x sp.x y sp.y dx dy sp.ax sp.ay p₁ q₁ al p₂ q₂ sd sp.along sp.across pa ra pb rb qf q
-      Gx Gsx Gy Gsy Gax Gay GL GC fdx fdy fp₁ fq₁ fal fp₂ fq₂ fsd fpa fra fpb frb
-      bx by ax.0 ax.1 wf.0 wf.1 wf.2 wf.3 wf.4 wf.5 q0 hf idx idy ip₁ iq₁ ial ip₂ iq₂ isd ipa ira ipb irb iqf in
+    let QF = q_float2 x nsx y nsy dx ex dy ey sp.ax sp.ay nay al sd sp.along sp.across pa ra pb rb qf
+      (real sp.x) (real sp.y) q Gax Gay GL GC fal fsd fpa fra fpb frb wx nx wy ny bx by ax.0 ax.1 nv
+      wf.0 wf.1 wf.2 wf.3 wf.4 wf.5 q0 hf dal das ipa ira ipb irb iqf in
     let nn = q_nonneg al sd sp.along sp.across pa ra pb rb qf QF.2 QF.3 GL GC fpa fra fpb frb QF.4 QF.5
       wf.0 wf.1 wf.2 wf.3 ipa ira ipb irb iqf in
     let hs = half_step m qf h ism (QF.0, fqf) nn.0 nn.1 fh ih in
-    alpha_float qf h e sp.opacity om c a q s.opacity q0 QF.1 hs.0 hs.1 hs.2 he fe Go
+    let hq : real qf - q ≤± qslack * (𝟙 + q) + whole 871 / 1000000000 * q + whole 9 / 10000000000000 =
+      linear (QF.1 & q0) (reify atom) in
+    alpha_float qf h e sp.opacity om c a q s.opacity q0 hq hs.0 hs.1 hs.2 he fe Go
       (≤±_of_abs-≤ _ _ sh.opacity.1) O0 O1 fom iom icc ia
 
 -- ---- The test α < 1/255.

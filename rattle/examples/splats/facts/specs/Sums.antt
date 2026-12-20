@@ -21,12 +21,12 @@ from Rattle.lemmas.specs.Prelude use ℝ_field, ◌≤±◌, ≤_trans, linear
 from Rattle.lemmas.specs.Prelude use follows as follows_ℝ, atom as atom_ℝ
 from Rattle.lemmas.specs.Reals use bit
 from Rattle.lemmas.specs.Floats use add_rounds, tiny
-from Rattle.lemmas.specs.Floats use Rounds, div_rounds, mul_rounds, sub_rounds
+from Rattle.lemmas.specs.Floats use Rounds, div_rounds, mul_rounds, sub_rounds, mul_add_rounds
 from Rattle.core.specs.Numbers.F64.Operators use IsQuotient
 from Rattle.lemmas.specs.Prelude use multiple, of_≡, to_≡, ≤_of_≡, ◌≺◌
 from Rattle.lemmas.specs.Prelude use abs-≤, sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, square, ≤±-abs, ◌✕◌ as ◌✕ℝ◌
 from Rattle.lemmas.specs.Floats use sqrt_rounds
-from Rattle.facts.specs.Relative use relative
+from Rattle.facts.specs.Relative use relative, wide_relative
 from RattleFloats.Proofs.Sizes use rat-abs
 from RattleFloats.Rounds use real
 from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
@@ -276,6 +276,21 @@ product_relative a b c A B is size =
     subst (λ z. IsFinite z × (real z R.- (real a R.* real b) ≤± bit 53 R.* (R.abs (real a R.* real b) R.+ tiny R./ 8)))
       (sym c_is) r
 
+-- A fused multiply-add, as `f64::mul_add`'s contract states it: a b + c rounded once.
+pub fma_relative : (a b c r : Float) → Good a → Good b → Good c
+    → canonicalize r ≡ F.mul_add binary64 a b c
+    → R.abs (real a R.* real b R.+ real c) R.≤ R.whole (2 ^ 100)
+    → IsFinite r × (real r R.- (real a R.* real b R.+ real c)
+      ≤± bit 53 R.* (R.abs (real a R.* real b R.+ real c) R.+ tiny R./ 8))
+unfolding follows_ℝ
+fma_relative a b c r A B C is size =
+    let r₀ = relative (mul_add_rounds binary64 a b A.0 B.0 c C.0)
+      (≤_trans _ _ _ size (linear tt (reify atom_ℝ))) in
+    let r_is : r ≡ F.mul_add binary64 a b c = settle r (F.mul_add binary64 a b c) is r₀.0 in
+    subst (λ z. IsFinite z × (real z R.- (real a R.* real b R.+ real c)
+        ≤± bit 53 R.* (R.abs (real a R.* real b R.+ real c) R.+ tiny R./ 8)))
+      (sym r_is) r₀
+
 pub difference_relative : (a b c : Float) → Good a → Good b → IsDifference binary64 a b c
     → R.abs (real a R.- real b) R.≤ R.whole (2 ^ 100)
     → IsFinite c × (real c R.- (real a R.- real b) ≤± bit 53 R.* (R.abs (real a R.- real b) R.+ tiny R./ 8))
@@ -317,6 +332,73 @@ root_relative a c fa sign size is =
     let ax = ≤±-abs x in
     let ab : R.abs x R.≤ s R.+ tiny = abs-≤ _ _ (linear (close & rs) (reify atom_ℝ)) in
     let r = relative step (linear (ab & of_≡ ss & half & size) (reify atom_ℝ)) in
+    let c_is : c ≡ F.sqrt binary64 a = settle c (F.sqrt binary64 a) is r.0 in
+    let sb : R.𝟘 R.≤ bit 53 = linear tt (reify atom_ℝ) in
+    let gap : R.𝟘 R.≤ s R.+ tiny R.- R.abs x = linear ab (reify atom_ℝ) in
+    subst (λ z. IsFinite z × (real z R.- s ≤± bit 53 R.* (s R.+ R.whole 2 R.* tiny) R.+ tiny))
+      (sym c_is) (r.0, linear (r.1 & close & sb ✕ gap) (reify atom_ℝ))
+
+-- The same over f64's range up to 2¹⁰⁰⁰, for footprints whose squares reach 2¹³⁴, and with
+-- underflow's true cost, 2⁻¹⁰⁷⁵.
+pub product_wide : (a b c : Float) → Good a → Good b → IsProduct binary64 a b c
+    → R.abs (real a R.* real b) R.≤ R.whole (2 ^ 1000)
+    → IsFinite c × (real c R.- (real a R.* real b) ≤± bit 53 R.* R.abs (real a R.* real b) R.+ bit 1075)
+product_wide a b c A B is size =
+    let r = wide_relative (mul_rounds binary64 a b A.0 B.0) size in
+    let c_is : c ≡ F.mul binary64 a b =
+      settle c (F.mul binary64 a b)
+        (is ∙ ap₂ (λ p q. F.mul binary64 p q) (own64 a A) (own64 b B)) r.0 in
+    subst (λ z. IsFinite z × (real z R.- (real a R.* real b) ≤± bit 53 R.* R.abs (real a R.* real b) R.+ bit 1075))
+      (sym c_is) r
+
+pub sum_wide : (a b c : Float) → Good a → Good b → IsSum binary64 a b c
+    → R.abs (real a R.+ real b) R.≤ R.whole (2 ^ 1000)
+    → IsFinite c × (real c R.- (real a R.+ real b) ≤± bit 53 R.* R.abs (real a R.+ real b) R.+ bit 1075)
+sum_wide a b c A B is size =
+    let r = wide_relative (add_rounds binary64 a b A.0 B.0) size in
+    let c_is : c ≡ F.add binary64 a b =
+      settle c (F.add binary64 a b)
+        (is ∙ ap₂ (λ p q. F.add binary64 p q) (own64 a A) (own64 b B)) r.0 in
+    subst (λ z. IsFinite z × (real z R.- (real a R.+ real b) ≤± bit 53 R.* R.abs (real a R.+ real b) R.+ bit 1075))
+      (sym c_is) r
+
+pub difference_wide : (a b c : Float) → Good a → Good b → IsDifference binary64 a b c
+    → R.abs (real a R.- real b) R.≤ R.whole (2 ^ 1000)
+    → IsFinite c × (real c R.- (real a R.- real b) ≤± bit 53 R.* R.abs (real a R.- real b) R.+ bit 1075)
+difference_wide a b c A B is size =
+    let r = wide_relative (sub_rounds binary64 a b A.0 B.0) size in
+    let c_is : c ≡ F.sub binary64 a b =
+      settle c (F.sub binary64 a b)
+        (is ∙ ap₂ (λ p q. F.sub binary64 p q) (own64 a A) (own64 b B)) r.0 in
+    subst (λ z. IsFinite z × (real z R.- (real a R.- real b) ≤± bit 53 R.* R.abs (real a R.- real b) R.+ bit 1075))
+      (sym c_is) r
+
+pub quotient_wide : (a b c : Float) → Good a → Good b → IsQuotient binary64 a b c
+    → R.𝟘 ≺ real b → (k : R.ℝ) → real b R.* k ≡ R.𝟙 → R.abs (real a R.* k) R.≤ R.whole (2 ^ 1000)
+    → IsFinite c × (real c R.- (real a R.* k) ≤± bit 53 R.* R.abs (real a R.* k) R.+ bit 1075)
+unfolding follows_ℝ
+quotient_wide a b c A B is pos k inverse size =
+    let (k', inv', step) = div_rounds binary64 a b A.0 B.0 λ zero. pos (≤_of_≡ _ _ zero) in
+    let same : k' ≡ k = to_≡ (linear (of_≡ inv' & of_≡ inverse & multiple k' (of_≡ inverse) & multiple k (of_≡ inv')) (reify atom_ℝ)) in
+    let r = wide_relative (subst (λ z. Rounds binary64 (F.div binary64 a b) (real a R.* z)) same step) size in
+    let c_is : c ≡ F.div binary64 a b =
+      settle c (F.div binary64 a b)
+        (is ∙ ap₂ (λ p q. F.div binary64 p q) (own64 a A) (own64 b B)) r.0 in
+    subst (λ z. IsFinite z × (real z R.- (real a R.* k) ≤± bit 53 R.* R.abs (real a R.* k) R.+ bit 1075))
+      (sym c_is) r
+
+pub root_wide : (a c : Float) → IsFinite a → R.𝟘 R.≤ real a → real a R.≤ R.whole (2 ^ 999)
+    → canonicalize c ≡ F.sqrt binary64 a
+    → IsFinite c × (real c R.- sqrt (real a) ≤± bit 53 R.* (sqrt (real a) R.+ R.whole 2 R.* tiny) R.+ tiny)
+unfolding follows_ℝ
+root_wide a c fa sign size is =
+    let (x, close, step) = sqrt_rounds binary64 a fa sign in
+    let s = sqrt (real a) in
+    let ss = sqrt-mul-sqrt_of_nonneg (real a) sign in
+    let rs = sqrt_nonneg (real a) in
+    let half = square (s R.- R.𝟙 R./ 2) in
+    let ab : R.abs x R.≤ s R.+ tiny = abs-≤ _ _ (linear (close & rs) (reify atom_ℝ)) in
+    let r = wide_relative step (linear (ab & of_≡ ss & half & size) (reify atom_ℝ)) in
     let c_is : c ≡ F.sqrt binary64 a = settle c (F.sqrt binary64 a) is r.0 in
     let sb : R.𝟘 R.≤ bit 53 = linear tt (reify atom_ℝ) in
     let gap : R.𝟘 R.≤ s R.+ tiny R.- R.abs x = linear ab (reify atom_ℝ) in

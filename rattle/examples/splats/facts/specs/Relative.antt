@@ -17,11 +17,32 @@ from Rattle.lemmas.specs.Prelude use
 from Rattle.lemmas.specs.Prelude use rounded, abs-≤, sym, to_≡, ≤_of_≡, ℝ_algebra
 from reals.Solver.Order use abs-mul, abs_of_nonneg
 use RattleIeee.Arithmetic as Ieee
+from Rattle.lemmas.specs.Floats use rat-neg, rat_inward
+from Rattle.lemmas.specs.Prelude use rat
+from RattleFloats.Proofs.Real use rat_mono, rat_reflects
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Value use largest, underflow_error
+from Prim.Native.Nat use ◌^◌
 
 -- One rounding is off by at most 2⁻ᵖ of the exact value, and a tiny amount for underflow.
 pub relative : {f : Format} {a : Float} {x : ℝ} → Rounds f a x → abs x ≤ whole 2 * huge
     → IsFinite a × (real a - x ≤± bit (prec f) * (abs x + tiny / 8))
 relative {x = x} step small = rounding_error step (abs x) (≤±-abs x, small)
+
+-- The same in f64 over most of its range, up to 2¹⁰⁰⁰ (`relative` stops at 2¹²¹, where both
+-- formats hold): the squares of a footprint's entries reach 2¹³⁴. Underflow costs only 2⁻¹⁰⁷⁵, half
+-- the least subnormal, where `relative` charges 2⁻¹⁷⁶.
+pub wide_relative : {a : Float} {x : ℝ} → Rounds binary64 a x → abs x ≤ whole (2 ^ 1000)
+    → IsFinite a × (real a - x ≤± bit 53 * abs x + bit 1075)
+wide_relative {a} {x} step small =
+    let room : whole {R = ℝ} (2 ^ 1000) ≤ rat (largest binary64) = unfold follows in linear tt (reify atom) in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±-abs x & small & of_≡ step.2 & room) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let (above, below) = fl_error binary64 step.0 in
+    let error = simp (rat_inward, ← value, step.2) at (rat_mono _ _ above & rat_mono _ _ below) in
+    let under : rat {R = ℝ} (underflow_error binary64) ≤ bit 1075 = unfold follows in linear tt (reify atom) in
+    (finite, unfold follows in linear (error & limits binary64 & under) (reify atom))
 
 -- Under a product, relative errors add (and their product): a b - x y = (a - x)(b - y) +
 -- x (b - y) + y (a - x).

@@ -15,7 +15,9 @@ from Rattle.plain.specs.Refines use ceiling, indices, ε
 from Rattle.plain.crate.proofs.Tame use one64_value, zero64_value
 use Rattle.plain.crate.needs
 from Rattle.plain.crate.proofs.Pixel use skip_keeps, end_channel, splat_count, splat_facts, alpha_found, fl_255, alpha_skip
-from Rattle.plain.crate.proofs.Pixel use alpha_draw, draw_keeps
+from Rattle.plain.crate.proofs.Pixel use alpha_draw, draw_keeps, pixel_within, pixel_ready, axis_small
+from Rattle.plain.crate.proofs.Tame use wide_finite
+from Rattle.plain.crate.proofs.Skips use negated_value
 from Rattle.lemmas.specs.Floats use lt_false
 from Rattle.core.specs.Numbers.F64.Operators use IsSum
 from native.List use set
@@ -105,18 +107,126 @@ blend-pixel-returns known =
     let w1 = widened_same _ _ known.ranges.camera-background-green.0 bg.1.0 known.cast-2.ensures.value in
     let w2 = widened_same _ _ known.ranges.camera-background-blue.0 bg.2.0 known.cast-3.ensures.value in
     let a0 = end_channel _ _ _ _ _ L.x Θ ρ N Nl _ _ (rw (← e0) at c0) gl
-      (subst IsFinite (sym w0) bg.0.0, known.cast.range.0) known.mul-17.range.0 known.add-2.range.0
-      (subst (λ z. abs (real z) ≤ whole 4096) (sym w0) bg.0.1) hl t0 tr r0 r1 n0 nb nl0 nlb cnt known.mul-17.ensures.value known.add-2.ensures.value in
+      (subst IsFinite (sym w0) bg.0.0, known.cast.range.0) known.mul-13.range.0 known.add.range.0
+      (subst (λ z. abs (real z) ≤ whole 4096) (sym w0) bg.0.1) hl t0 tr r0 r1 n0 nb nl0 nlb cnt known.mul-13.ensures.value known.add.ensures.value in
     let a1 = end_channel _ _ _ _ _ L.y Θ ρ N Nl _ _ (rw (← e1) at c1) gl
-      (subst IsFinite (sym w1) bg.1.0, known.cast-2.range.0) known.mul-18.range.0 known.add-3.range.0
-      (subst (λ z. abs (real z) ≤ whole 4096) (sym w1) bg.1.1) hl t0 tr r0 r1 n0 nb nl0 nlb cnt known.mul-18.ensures.value known.add-3.ensures.value in
+      (subst IsFinite (sym w1) bg.1.0, known.cast-2.range.0) known.mul-14.range.0 known.add-2.range.0
+      (subst (λ z. abs (real z) ≤ whole 4096) (sym w1) bg.1.1) hl t0 tr r0 r1 n0 nb nl0 nlb cnt known.mul-14.ensures.value known.add-2.ensures.value in
     let a2 = end_channel _ _ _ _ _ L.z Θ ρ N Nl _ _ (rw (← e2) at c2) gl
-      (subst IsFinite (sym w2) bg.2.0, known.cast-3.range.0) known.mul-19.range.0 known.add-4.range.0
-      (subst (λ z. abs (real z) ≤ whole 4096) (sym w2) bg.2.1) hl t0 tr r0 r1 n0 nb nl0 nlb cnt known.mul-19.ensures.value known.add-4.ensures.value in
+      (subst IsFinite (sym w2) bg.2.0, known.cast-3.range.0) known.mul-15.range.0 known.add-3.range.0
+      (subst (λ z. abs (real z) ≤ whole 4096) (sym w2) bg.2.1) hl t0 tr r0 r1 n0 nb nl0 nlb cnt known.mul-15.ensures.value known.add-3.ensures.value in
     pixel_of (strict ε) ε ceiling scene camera (indices splats) at _ shown _ _ _
       (known.develop.ensures.value _ (rw w0 at a0))
       (known.develop-2.ensures.value _ (rw w1 at a1))
       (known.develop-3.ensures.value _ (rw w2 at a2))
+
+-- The centre's differences, from terms within 2³⁶.
+pub blend-pixel-split_sum-dx-requires {𝓁} : needs.blend-pixel-split_sum-dx-requires-goal {𝓁}
+blend-pixel-split_sum-dx-requires known =
+    let step = (rw known.in-Some.is at known.next.ensures.value).lower in
+    let inv = known.loop-s.invariant in
+    let sp = known.in-Some.field-0.now in
+    let camera = known.args.camera.now in
+    let w = camera.width in
+    let h = camera.height in
+    let at = known.args.at in
+    let F = splat_facts known.args.scene.now camera known.args.splats.now sp known.requires.0 known.requires.1
+      known.requires.2 (inv.9 sp (mem_head step)) in
+    let column : at Nat.% w Nat.< w = mod-lt at known.rem.passed in
+    let below : at Nat.< h Nat.* w = rw (mul_comm h w) known.requires.3 in
+    let row : at Nat./ w Nat.< h = (div-lt_iff_lt-mul known.rem.passed).1 below in
+    let sc : at Nat.% w Nat.≤ 2 Nat.^ 53 = omega in
+    let sr : at Nat./ w Nat.≤ 2 Nat.^ 53 = omega in
+    let sh = F.2 in
+    let NX = negated_value sp.x sh.x.0 in
+    let NY = negated_value sp.y sh.y.0 in
+    let WX = pixel_within _ _ sp.x (at Nat.% w) _ (wide_finite _ sc) (wide_value _ sc) (whole_mono ℝ _ _ omega)
+      sh.x F.4 NX.0 NX.1 in
+    let WY = pixel_within _ _ sp.y (at Nat./ w) _ (wide_finite _ sr) (wide_value _ sr) (whole_mono ℝ _ _ omega)
+      sh.y F.5 NY.0 NY.1 in
+    WX.0
+
+pub blend-pixel-split_sum-dy-requires {𝓁} : needs.blend-pixel-split_sum-dy-requires-goal {𝓁}
+blend-pixel-split_sum-dy-requires known =
+    let step = (rw known.in-Some.is at known.next.ensures.value).lower in
+    let inv = known.loop-s.invariant in
+    let sp = known.in-Some.field-0.now in
+    let camera = known.args.camera.now in
+    let w = camera.width in
+    let h = camera.height in
+    let at = known.args.at in
+    let F = splat_facts known.args.scene.now camera known.args.splats.now sp known.requires.0 known.requires.1
+      known.requires.2 (inv.9 sp (mem_head step)) in
+    let column : at Nat.% w Nat.< w = mod-lt at known.rem.passed in
+    let below : at Nat.< h Nat.* w = rw (mul_comm h w) known.requires.3 in
+    let row : at Nat./ w Nat.< h = (div-lt_iff_lt-mul known.rem.passed).1 below in
+    let sc : at Nat.% w Nat.≤ 2 Nat.^ 53 = omega in
+    let sr : at Nat./ w Nat.≤ 2 Nat.^ 53 = omega in
+    let sh = F.2 in
+    let NX = negated_value sp.x sh.x.0 in
+    let NY = negated_value sp.y sh.y.0 in
+    let WX = pixel_within _ _ sp.x (at Nat.% w) _ (wide_finite _ sc) (wide_value _ sc) (whole_mono ℝ _ _ omega)
+      sh.x F.4 NX.0 NX.1 in
+    let WY = pixel_within _ _ sp.y (at Nat./ w) _ (wide_finite _ sr) (wide_value _ sr) (whole_mono ℝ _ _ omega)
+      sh.y F.5 NY.0 NY.1 in
+    WY.0
+
+-- along and aside, from differences within 2³⁷ and an axis within 2.
+pub blend-pixel-dot2-requires {𝓁} : needs.blend-pixel-dot2-requires-goal {𝓁}
+blend-pixel-dot2-requires known =
+    let step = (rw known.in-Some.is at known.next.ensures.value).lower in
+    let inv = known.loop-s.invariant in
+    let sp = known.in-Some.field-0.now in
+    let camera = known.args.camera.now in
+    let w = camera.width in
+    let h = camera.height in
+    let at = known.args.at in
+    let F = splat_facts known.args.scene.now camera known.args.splats.now sp known.requires.0 known.requires.1
+      known.requires.2 (inv.9 sp (mem_head step)) in
+    let column : at Nat.% w Nat.< w = mod-lt at known.rem.passed in
+    let below : at Nat.< h Nat.* w = rw (mul_comm h w) known.requires.3 in
+    let row : at Nat./ w Nat.< h = (div-lt_iff_lt-mul known.rem.passed).1 below in
+    let sc : at Nat.% w Nat.≤ 2 Nat.^ 53 = omega in
+    let sr : at Nat./ w Nat.≤ 2 Nat.^ 53 = omega in
+    let sh = F.2 in
+    let NX = negated_value sp.x sh.x.0 in
+    let NY = negated_value sp.y sh.y.0 in
+    let WX = pixel_within _ _ sp.x (at Nat.% w) _ (wide_finite _ sc) (wide_value _ sc) (whole_mono ℝ _ _ omega)
+      sh.x F.4 NX.0 NX.1 in
+    let WY = pixel_within _ _ sp.y (at Nat./ w) _ (wide_finite _ sr) (wide_value _ sr) (whole_mono ℝ _ _ omega)
+      sh.y F.5 NY.0 NY.1 in
+    let NA = negated_value sp.ay sh.axis.1 in
+    let ax = axis_small sp sh.axis in
+    (pixel_ready _ _ _ _ _ _ _ _ sp.ax sp.ay _ WX.1 WX.2 WY.1 WY.2 known.split_sum-dx.ensures.value
+      known.split_sum-dy.ensures.value sh.axis.0 sh.axis.1 ax.0 ax.1 NA.0 NA.1).0
+
+pub blend-pixel-dot2-2-requires {𝓁} : needs.blend-pixel-dot2-2-requires-goal {𝓁}
+blend-pixel-dot2-2-requires known =
+    let step = (rw known.in-Some.is at known.next.ensures.value).lower in
+    let inv = known.loop-s.invariant in
+    let sp = known.in-Some.field-0.now in
+    let camera = known.args.camera.now in
+    let w = camera.width in
+    let h = camera.height in
+    let at = known.args.at in
+    let F = splat_facts known.args.scene.now camera known.args.splats.now sp known.requires.0 known.requires.1
+      known.requires.2 (inv.9 sp (mem_head step)) in
+    let column : at Nat.% w Nat.< w = mod-lt at known.rem.passed in
+    let below : at Nat.< h Nat.* w = rw (mul_comm h w) known.requires.3 in
+    let row : at Nat./ w Nat.< h = (div-lt_iff_lt-mul known.rem.passed).1 below in
+    let sc : at Nat.% w Nat.≤ 2 Nat.^ 53 = omega in
+    let sr : at Nat./ w Nat.≤ 2 Nat.^ 53 = omega in
+    let sh = F.2 in
+    let NX = negated_value sp.x sh.x.0 in
+    let NY = negated_value sp.y sh.y.0 in
+    let WX = pixel_within _ _ sp.x (at Nat.% w) _ (wide_finite _ sc) (wide_value _ sc) (whole_mono ℝ _ _ omega)
+      sh.x F.4 NX.0 NX.1 in
+    let WY = pixel_within _ _ sp.y (at Nat./ w) _ (wide_finite _ sr) (wide_value _ sr) (whole_mono ℝ _ _ omega)
+      sh.y F.5 NY.0 NY.1 in
+    let NA = negated_value sp.ay sh.axis.1 in
+    let ax = axis_small sp sh.axis in
+    (pixel_ready _ _ _ _ _ _ _ _ sp.ax sp.ay _ WX.1 WX.2 WY.1 WY.2 known.split_sum-dx.ensures.value
+      known.split_sum-dy.ensures.value sh.axis.0 sh.axis.1 ax.0 ax.1 NA.0 NA.1).1
 
 -- A splat whose α is found below fl(1/255): the spec's is below 1/255 + ε.
 pub blend-pixel-loop-s-preserved-2 {𝓁} : needs.blend-pixel-loop-s-preserved-2-goal {𝓁}
@@ -137,19 +247,22 @@ blend-pixel-loop-s-preserved-2 known =
     let sc : at Nat.% w Nat.≤ 2 Nat.^ 53 = omega in
     let sr : at Nat./ w Nat.≤ 2 Nat.^ 53 = omega in
     let rs = known.ranges-s in
-    let A = alpha_found camera sp F.0 (at Nat.% w) (at Nat./ w) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      F.2 (F.3 _ _) (of_int_exact (pos (at Nat.% w)) sc).0 (wide_value (at Nat.% w) sc) (whole_mono ℝ _ _ omega)
-      (of_int_exact (pos (at Nat./ w)) sr).0 (wide_value (at Nat./ w) sr) (whole_mono ℝ _ _ omega)
+    let sh = F.2 in
+    let NX = negated_value sp.x sh.x.0 in
+    let NY = negated_value sp.y sh.y.0 in
+    let NA = negated_value sp.ay sh.axis.1 in
+    let A = alpha_found camera sp F.0 (at Nat.% w) (at Nat./ w) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      sh (F.3 _ _) (wide_value (at Nat.% w) sc) (whole_mono ℝ _ _ omega)
+      (wide_value (at Nat./ w) sr) (whole_mono ℝ _ _ omega)
       F.4 F.5 F.6 F.7
-      rs.s-x.0 rs.s-y.0 rs.s-ax.0 rs.s-ay.0 rs.s-along.0 rs.s-across.0 rs.s-opacity.0
-      known.sub.range.0 known.sub-2.range.0 known.mul.range.0 known.mul-2.range.0 known.add.range.0
-      known.mul-3.range.0 known.mul-4.range.0 known.sub-3.range.0 known.mul-5.range.0 known.mul-6.range.0
-      known.mul-7.range.0 known.mul-8.range.0 known.add-q.range.0 known.mul-9.range.0 known.exp.range.0
-      known.mul-10.range.0
-      known.sub.ensures.value known.sub-2.ensures.value known.mul.ensures.value known.mul-2.ensures.value
-      known.add.ensures.value known.mul-3.ensures.value known.mul-4.ensures.value known.sub-3.ensures.value
-      known.mul-5.ensures.value known.mul-6.ensures.value known.mul-7.ensures.value known.mul-8.ensures.value
-      known.add-q.ensures.value refl known.mul-9.ensures.value known.exp.ensures.near known.mul-10.ensures.value
+      rs.s-ax.0 rs.s-ay.0 rs.s-along.0 rs.s-across.0 rs.s-opacity.0
+      known.dot2.range.0 known.dot2-2.range.0
+      known.mul.range.0 known.mul-2.range.0 known.mul-3.range.0 known.mul-4.range.0
+      known.add-q.range.0 known.mul-5.range.0 known.exp.range.0 known.mul-6.range.0
+      known.split_sum-dx.ensures.value NX.1 known.split_sum-dy.ensures.value NY.1 NA.1
+      known.dot2.ensures.value known.dot2-2.ensures.value
+      known.mul.ensures.value known.mul-2.ensures.value known.mul-3.ensures.value known.mul-4.ensures.value
+      known.add-q.ensures.value refl known.mul-5.ensures.value known.exp.ensures.near known.mul-6.ensures.value
       refl known.min-alpha.ensures.value in
     let D = fl_255 _ _ known.div-4.result refl refl known.div-4.range.0 known.div-4.ensures.value in
     let lt = lt_true known.min-alpha.result known.div-4.result A.0 D.0 known.if-alpha-div.is in
@@ -176,19 +289,22 @@ blend-pixel-loop-s-preserved-3 known =
     let sc : at Nat.% w Nat.≤ 2 Nat.^ 53 = omega in
     let sr : at Nat./ w Nat.≤ 2 Nat.^ 53 = omega in
     let rs = known.ranges-s in
-    let A = alpha_found camera sp F.0 (at Nat.% w) (at Nat./ w) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      F.2 (F.3 _ _) (of_int_exact (pos (at Nat.% w)) sc).0 (wide_value (at Nat.% w) sc) (whole_mono ℝ _ _ omega)
-      (of_int_exact (pos (at Nat./ w)) sr).0 (wide_value (at Nat./ w) sr) (whole_mono ℝ _ _ omega)
+    let sh = F.2 in
+    let NX = negated_value sp.x sh.x.0 in
+    let NY = negated_value sp.y sh.y.0 in
+    let NA = negated_value sp.ay sh.axis.1 in
+    let A = alpha_found camera sp F.0 (at Nat.% w) (at Nat./ w) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      sh (F.3 _ _) (wide_value (at Nat.% w) sc) (whole_mono ℝ _ _ omega)
+      (wide_value (at Nat./ w) sr) (whole_mono ℝ _ _ omega)
       F.4 F.5 F.6 F.7
-      rs.s-x.0 rs.s-y.0 rs.s-ax.0 rs.s-ay.0 rs.s-along.0 rs.s-across.0 rs.s-opacity.0
-      known.sub.range.0 known.sub-2.range.0 known.mul.range.0 known.mul-2.range.0 known.add.range.0
-      known.mul-3.range.0 known.mul-4.range.0 known.sub-3.range.0 known.mul-5.range.0 known.mul-6.range.0
-      known.mul-7.range.0 known.mul-8.range.0 known.add-q.range.0 known.mul-9.range.0 known.exp.range.0
-      known.mul-10.range.0
-      known.sub.ensures.value known.sub-2.ensures.value known.mul.ensures.value known.mul-2.ensures.value
-      known.add.ensures.value known.mul-3.ensures.value known.mul-4.ensures.value known.sub-3.ensures.value
-      known.mul-5.ensures.value known.mul-6.ensures.value known.mul-7.ensures.value known.mul-8.ensures.value
-      known.add-q.ensures.value refl known.mul-9.ensures.value known.exp.ensures.near known.mul-10.ensures.value
+      rs.s-ax.0 rs.s-ay.0 rs.s-along.0 rs.s-across.0 rs.s-opacity.0
+      known.dot2.range.0 known.dot2-2.range.0
+      known.mul.range.0 known.mul-2.range.0 known.mul-3.range.0 known.mul-4.range.0
+      known.add-q.range.0 known.mul-5.range.0 known.exp.range.0 known.mul-6.range.0
+      known.split_sum-dx.ensures.value NX.1 known.split_sum-dy.ensures.value NY.1 NA.1
+      known.dot2.ensures.value known.dot2-2.ensures.value
+      known.mul.ensures.value known.mul-2.ensures.value known.mul-3.ensures.value known.mul-4.ensures.value
+      known.add-q.ensures.value refl known.mul-5.ensures.value known.exp.ensures.near known.mul-6.ensures.value
       refl known.min-alpha.ensures.value in
     let D = fl_255 _ _ known.div-4.result refl refl known.div-4.range.0 known.div-4.ensures.value in
     let ge = lt_false known.min-alpha.result known.div-4.result A.0 D.0 known.if-alpha-div.is in
@@ -197,14 +313,14 @@ blend-pixel-loop-s-preserved-3 known =
     draw_keeps scene camera splats (at Nat.% w) (at Nat./ w) _ _ _ _ _ _ sp F.0
       _ known.min-alpha.result _ _ _ _ _ _ _ _ _ _
       step inv cnt F.1 F.2 F.8 F.9 F.10 seen.0 A.1 (A.0, known.min-alpha.range.0) seen.1
-      refl known.sub-4.range.0 known.mul-next.range.0 known.sub-4.ensures.value known.mul-next.ensures.value
+      refl known.sub.range.0 known.mul-next.range.0 known.sub.ensures.value known.mul-next.ensures.value
       rs.s-red.0 rs.s-green.0 rs.s-blue.0
-      known.mul-11.range.0 known.mul-12.range.0 known.add-light.range.0
-      known.mul-13.range.0 known.mul-14.range.0 known.add-light-2.range.0
-      known.mul-15.range.0 known.mul-16.range.0 known.add-light-3.range.0
+      known.mul-7.range.0 known.mul-8.range.0 known.add-light.range.0
+      known.mul-9.range.0 known.mul-10.range.0 known.add-light-2.range.0
+      known.mul-11.range.0 known.mul-12.range.0 known.add-light-3.range.0
+      known.mul-7.ensures.value known.mul-8.ensures.value
+      known.mul-9.ensures.value known.mul-10.ensures.value
       known.mul-11.ensures.value known.mul-12.ensures.value
-      known.mul-13.ensures.value known.mul-14.ensures.value
-      known.mul-15.ensures.value known.mul-16.ensures.value
       (λ v0 v1 v2 li.
         let i0 = rw li at known.element-light.is in
         let e0 : known.element-light.value ≡ v0 = cc in
@@ -212,7 +328,7 @@ blend-pixel-loop-s-preserved-3 known =
         let e1 : known.element-light-2.value ≡ v1 = cc in
         let i2 = rw li at known.element-light-3.is in
         let e2 : known.element-light-3.value ≡ v2 = cc in
-        (subst (λ e. IsSum binary64 e known.mul-12.result known.add-light.result) e0 known.add-light.ensures.value,
-         subst (λ e. IsSum binary64 e known.mul-14.result known.add-light-2.result) e1 known.add-light-2.ensures.value,
-         subst (λ e. IsSum binary64 e known.mul-16.result known.add-light-3.result) e2 known.add-light-3.ensures.value,
+        (subst (λ e. IsSum binary64 e known.mul-8.result known.add-light.result) e0 known.add-light.ensures.value,
+         subst (λ e. IsSum binary64 e known.mul-10.result known.add-light-2.result) e1 known.add-light-2.ensures.value,
+         subst (λ e. IsSum binary64 e known.mul-12.result known.add-light-3.result) e2 known.add-light-3.ensures.value,
          ap (λ o. set (set (set o 0 known.add-light.result) 1 known.add-light-2.result) 2 known.add-light-3.result) li))

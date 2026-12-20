@@ -13,14 +13,17 @@ pub mod Render
 pub mod Arrange
 pub mod Project
 pub mod Tiles
+pub mod Axes
 pub mod Skips
 pub mod Shades
 pub mod Colour
 pub mod Shading
 pub mod Hues
 pub mod Forms
+pub mod Weights
 pub mod Lights
 pub mod Pixel
+pub mod Dots
 pub mod Blend
 
 -- It answers every goal that it can, such as that no integer overflows and no index is out of
