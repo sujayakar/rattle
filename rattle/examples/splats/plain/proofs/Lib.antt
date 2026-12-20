@@ -13,6 +13,7 @@ pub mod Render
 pub mod Arrange
 pub mod Project
 pub mod Tiles
+pub mod Skips
 
 -- It answers every goal that it can, such as that no integer overflows and no index is out of
 -- bounds. The proofs of the rest are the next phase's work.

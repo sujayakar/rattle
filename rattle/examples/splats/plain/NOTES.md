@@ -650,6 +650,52 @@ checker that carries `|a − x| ≤ e |x| + f` (or `e · S + f` for a vector of 
   bounds on `left` and `light`); it uses `form`, `skips` (now with `px < width`, `py < height`)
   and `Hue`, not `Centre`.
 
+## Round 7 (13:23–15:15): `skips`, the float steps
+
+Still 4 open goals (`blend-pixel`; `project`'s `colour`, `form`, `skips`). No change to
+`plain/src` (the margin stays 30), so no picture changed. Proved this round, all in `facts`'
+`Sums` and plain's new `proofs/Skips.antt` (no holes):
+
+- `facts`: `product_relative`, `difference_relative`, `quotient_relative`, `root_relative`, one
+  rounding of `*`, `-`, `/`, `sqrt` as their contracts state them (half an ulp and a tiny amount),
+  beside `sum_relative`.
+- `row_trace`: a row's `a = ((x² + y²) + z²) + 0.3` as the code sums it, for |x|, |y|, |z| ≤ 2⁴⁵,
+  is between 63/64 and 2 times `|w|² + 3/10` (the literal 0.3 is within 0.299–0.301:
+  `point_three`). With both rows and the `a + c` rounding this gives `skip_from_rows`'
+  `15/16 trace ≤ t`, which has far more room than it needs.
+- `radius_floor`: `fl(fl(4.125 · fl(√t)) + 30) ≥ 33/8 √(t (1 − 2⁻⁴⁸)) + 30 − 2⁻⁴⁰`, and at most
+  2⁵⁴, for 0 ≤ t ≤ 2¹⁰⁰. So `skip_from_rows` is used with `t' = t (1 − 2⁻⁴⁸)` (still above 15/16 of
+  the rows' trace) and `M = margin − 2⁻⁴⁰ − 2⁻¹⁰`.
+- `left_box`, `right_box` (step 1): a pixel left of the first tile has `px + 1 ≤ x − R + 2⁻¹⁰`,
+  one at or past the end tile `x + R ≤ px + 2⁻¹⁰`, through the roundings in `fl(fl(x ∓ R) / 16)`
+  (+ 1), for |x| ≤ 2⁴⁰, 0 ≤ R ≤ 2⁵⁴ and px ≤ 32768. A case split on the sign of `x ∓ R` keeps the
+  rounding relative to |x|, not to R. So `skip_from_rows`' box test holds with `err = 2`
+  (`Centre`) and `h = R − 2⁻¹⁰`.
+- `ratio_faithful`: u' = x'/z' against u = x/z when x', z' are within half an ulp of x, z (and
+  2⁻⁷⁸), as `seen`'s `faithful` gives m, and z, z' ≥ 1/5: `|u' − u| ≤ 2⁻⁵⁰ |u| + 2⁻⁷⁵ (1 + |u|)`.
+  This is the relative form `clamp_relative` takes.
+
+**What is left for `skips`**, in order (about 1.5 hours):
+1. `j`: k' = fl(1/m.z) within a relative 2⁻⁵¹ of k (`ratio_faithful` with x = x' = 1, then
+   `quotient_relative`; `inverse_of`, done, gives the real 1/m.z'), fxk' = fl(fx k')
+   (`product_relative`), u' (`ratio_faithful` and `quotient_relative`), the limit L' against L
+   (13 W exact, 20 fx exact, one division; L ≤ 5.2 as W ≤ 8 fx), the clamp (`Is-clamp` with
+   `negated_value`, done, then `clamp_relative` with e = 2⁻⁴⁹), and z' = fl(fxk' c').
+2. `Axis` at the float j against the spec's row: `row_moves` (for the second row, with right and
+   down swapped; `same_vec` for the reordered sum), plus `Axis`'s 2⁻²⁸ (|j| + 1) ≤ 0.008.
+3. Bounds: |a1|, |a2| ≤ 2⁴⁵ (`turn_size`, rows within 2, scale within 4096, |j| ≤ 2.2·10⁶),
+   |x| ≤ 2⁴⁰ (the spec's centre ≤ 9.4·10⁹ and `Centre`), so the lemmas above apply.
+4. `0 < inverse` from `det_positive`; the answer: `skip_from_rows`, then 1/300 < 1/255 + ε.
+
+**Margin 30 or 9.** Error budget of a row coordinate, E (`skip_from_rows` needs
+`360 E² ≤ (M − err)²`, err = 2): with m only to 2⁻³⁸ absolutely (the route the centre's proof
+takes), k' is within about 2⁻³³ and u' within 2⁻³⁵·⁶ (1 + |u|), so `4096 · 1.004 · (|Δ(fx k)| +
+|Δ(fx k c)|)` ≈ 0.8 of the 1.42 that margin 30 allows, and margin 9 (E ≤ 0.31) fails. With the
+relative route above (`ratio_faithful` for both u and k), every term but `Axis`'s is below 10⁻⁶
+and E ≈ 0.008; then margin 9 needs only `M − err ≥ 0.16`, and by this count even a margin of 3 would do. So
+**the margin of 30 is not needed once step 1 is done the relative way**; it stays at 30 until
+that proof checks, as asked.
+
 ## The spec and the contracts: what is false
 
 ### 1. `render` is false: the reference's tile range cuts pixels within 3σ (counterexample)
@@ -917,5 +963,9 @@ bounds, 2–3 days. About 1–2 weeks in all.
   `skip_from_rows`; 11:58 `quotient_moves`. 11:58 final full `.dev` (4 s): still 4 goals open
   (`blend-pixel`; `project`'s `colour`, `form`, `skips`); full build of model, facts, plain,
   fast and demo succeeds; camera 0, tile and eye byte-identical with the final binary.
+- Round 7 (from 13:23 UTC, on base-7): 14:08 `facts`' `product_relative`, `difference_relative`,
+  `quotient_relative`, `root_relative`; 14:05 `row_trace`; 14:08 `radius_floor`; 14:12 `left_box`,
+  `right_box`; 14:41 `ratio_faithful`; 14:51 `inverse_of`, `negated_value`. Full `.dev`: still 4 goals open. `facts` build 4 s per
+  edit, `--only project-tile` (which checks the `Skips` module) 3 s.
 - Check times now (cached logic and libraries): full `.dev` 6–9 s; `--only PREFIX` 2–3 s;
   `bazel build //examples/splats/plain` with `proved = False` under 1 s (it checks no proofs).

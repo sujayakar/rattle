@@ -1,0 +1,252 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `project`'s `skips`: the float sums, root and tiles that the box is found with, against the
+-- reals that `facts`' `skip_from_rows` takes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Skips ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsQuotient, IsSum
+from Rattle.lemmas.specs.Prelude use
+    abs-≤, atom, binary64, follows, linear, of_≡, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌,
+    ◌-◌, ◌+◌, ≤±-abs, ≤±-mul, square
+from Rattle.model.specs.Space use abs, whole, 𝟙, ◌/◌
+from reals.Field.Size use ≤±_of_abs-≤
+from RattleFloats.Rounds use real
+from RattleIeee.Float use Float
+from RattleFloats.Proofs.ErrorFree use Good
+from Rattle.facts.specs.Sums use difference_relative, product_relative, quotient_relative, sum_relative
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.lemmas.specs.Floats use tiny
+from Rattle.facts.specs.Sums use root_relative
+from RattleFloats.Ieee use canonicalize
+use RattleFloats.Ieee as F
+from Rattle.lemmas.specs.Prelude use sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, rat, ◌✕◌, refl, ap
+from Rattle.lemmas.specs.Reals use by_squares
+from RattleIeee.Bits use of_bits
+from RattleFloats.Value use val
+from reals.Rational.Rat use ◌//◌
+from RattleFloats.Value use IsFinite
+from Rattle.lemmas.specs.Prelude use ≤_cases, ≤_stable, whole_nonneg
+from Rattle.lemmas.specs.Prelude use to_≡, whole_mono
+from Rattle.plain.specs.Refines use TileHigh, TileLow
+from Rattle.plain.crate.proofs.Tiles use tile_left, tile_right
+from Rattle.lemmas.specs.Prelude use ≤±_cancel, ℝ_algebra, sym, ◌∙◌
+from reals.Solver.Order use abs-mul, abs_of_nonneg
+from RattleFloats.Proofs.FloatOps use neg_val
+from Rattle.lemmas.specs.Floats use rat-neg
+from Rattle.lemmas.specs.Prelude use neg
+use RattleIeee.Float as Flt
+
+-- One row's a = |w|² + 0.3 as the code sums it, x² + y², + z², + 0.3: within a relative 2⁻⁵⁰
+-- of the exact sum (all terms are of one sign, and the 0.3 swamps underflow).
+pub row_trace : (x y z p q s r t c a : Float)
+    → Good x → Good y → Good z → Good p → Good q → Good s → Good r → Good t → Good c
+    → abs (real x) ≤ whole 35184372088832 → abs (real y) ≤ whole 35184372088832
+    → abs (real z) ≤ whole 35184372088832
+    → IsProduct binary64 x x p → IsProduct binary64 y y q → IsSum binary64 p q s
+    → IsProduct binary64 z z r → IsSum binary64 s r t → IsSum binary64 t c a
+    → whole 299 / 1000 ≤ real c → real c ≤ whole 301 / 1000
+    → (whole 63 / 64 * (real x * real x + real y * real y + real z * real z + whole 3 / 10) ≤ real a)
+      × (real a ≤ whole 2 * (real x * real x + real y * real y + real z * real z + whole 3 / 10))
+unfolding follows
+row_trace x y z p q s r t c a X Y Z P Q S R T C bx by bz ip iq is ir it ia low high =
+    let sq : (u : Float) → abs (real u) ≤ whole 35184372088832
+        → (abs (real u * real u) ≤ whole (2 ^ 100)) × (abs (real u * real u) ≤ real u * real u)
+          × (real u * real u ≤ whole 1237940039285380274899124224) =
+      λ u b.
+        let h = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ b) (≤±_of_abs-≤ _ _ b) in
+        (abs-≤ _ _ (linear (h & square (real u)) (reify atom)),
+         abs-≤ _ _ (linear (square (real u)) (reify atom)), linear h (reify atom)) in
+    let (sx₀, ax, sx) = sq x bx in
+    let (sy₀, ay, sy) = sq y by in
+    let (sz₀, az, sz) = sq z bz in
+    let hp = product_relative x x p X X ip sx₀ in
+    let hq = product_relative y y q Y Y iq sy₀ in
+    let hr = product_relative z z r Z Z ir sz₀ in
+    let ux = square (real x) in
+    let uy = square (real y) in
+    let uz = square (real z) in
+    let bs : abs (real p + real q) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hp.1 & hq.1 & ax & ay & ux & uy & sx & sy ) (reify atom)) in
+    let ps : abs (real p + real q) ≤ (𝟙 + bit 52) * (real x * real x + real y * real y) + tiny =
+      abs-≤ _ _ (linear (hp.1 & hq.1 & ax & ay & ux & uy & sx & sy) (reify atom)) in
+    let hs = sum_relative p q s P Q is bs in
+    let bt : abs (real s + real r) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz) (reify atom)) in
+    let pt : abs (real s + real r) ≤ (𝟙 + bit 51) * (real x * real x + real y * real y + real z * real z) + tiny =
+      abs-≤ _ _ (linear (hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz) (reify atom)) in
+    let ht = sum_relative s r t S R it bt in
+    let ba : abs (real t + real c) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (ht.1 & pt & hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz & low & high) (reify atom)) in
+    let pa : abs (real t + real c) ≤ (𝟙 + bit 50) * (real x * real x + real y * real y + real z * real z) + whole 1 / 2 =
+      abs-≤ _ _ (linear (ht.1 & pt & hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz & low & high) (reify atom)) in
+    let ha = sum_relative t c a T C ia ba in
+    let all = ha.1 & pa & ht.1 & pt & hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & low & high in
+    (linear all (reify atom), linear all (reify atom))
+
+-- The literals 0.3, 4.125, 30, 16 and 1.
+pub point_three : real (of_bits binary64 4599075939470750515) ≡ rat (5404319552844595 // 18014398509481984)
+unfolding val
+point_three = refl
+
+pub four_and_an_eighth : real (of_bits binary64 4616330355543113728) ≡ rat (33 // 8)
+unfolding val
+four_and_an_eighth = refl
+
+pub thirty_value : real (of_bits binary64 4629137466983448576) ≡ rat (30 // 1)
+unfolding val
+thirty_value = refl
+
+pub sixteen_value : real (of_bits binary64 4625196817309499392) ≡ rat (16 // 1)
+unfolding val
+sixteen_value = refl
+
+-- The radius, 4.125 √t + 30 rounded three times, is at least the box's 33/8 √t' + 30 less 2⁻⁴⁰,
+-- for t' a relative 2⁻⁴⁸ below t (which the trace has room for), and at most 2⁵⁴.
+pub radius_floor : (t r k m thirty R : Float)
+    → Good t → Good r → Good k → Good m → Good thirty
+    → 𝟘 ≤ real t → real t ≤ whole (2 ^ 100)
+    → canonicalize r ≡ F.sqrt binary64 t
+    → real k ≡ whole 33 / 8 → IsProduct binary64 k r m
+    → real thirty ≡ whole 30 → IsSum binary64 m thirty R
+    → (whole 33 / 8 * sqrt (real t * (𝟙 - bit 48)) + whole 30 - bit 40 ≤ real R)
+      × (abs (real R) ≤ whole 18014398509481984)
+unfolding follows
+radius_floor t r k m thirty R T Rt K M Th sign size root four im ten ir =
+    let q = sqrt (real t) in
+    let qq = sqrt-mul-sqrt_of_nonneg (real t) sign in
+    let sq = sqrt_nonneg (real t) in
+    let qb : q ≤± whole 1125899906842624 =
+      by_squares (linear tt (reify atom), linear (of_≡ qq & size) (reify atom)) in
+    let hr = root_relative t r T.0 sign size root in
+    let kr : real k * real r ≡ whole 33 / 8 * real r = ap (λ z. z * real r) four in
+    let bm : abs (real k * real r) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (of_≡ kr & hr.1 & qb & sq) (reify atom)) in
+    let hm = product_relative k r m K Rt im bm in
+    let am : abs (real k * real r) ≤ whole 33 / 8 * q + 𝟙 =
+      abs-≤ _ _ (linear (of_≡ kr & hr.1 & qb & sq) (reify atom)) in
+    let bR : abs (real m + real thirty) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (of_≡ kr & of_≡ ten & hm.1 & am & hr.1 & qb & sq) (reify atom)) in
+    let aR : abs (real m + real thirty) ≤ real m + real thirty =
+      abs-≤ _ _ (linear (of_≡ kr & of_≡ ten & hm.1 & am & hr.1 & qb & sq) (reify atom)) in
+    let hR = sum_relative m thirty R M Th ir bR in
+    let c = real t * (𝟙 - bit 48) in
+    let sc : 𝟘 ≤ c = linear sign (reify atom) in
+    let cc = sqrt-mul-sqrt_of_nonneg c sc in
+    let y = (𝟙 - bit 51) * q in
+    let below : sqrt c ≤± y =
+      by_squares (linear sq (reify atom), linear (of_≡ cc & of_≡ qq & sign) (reify atom)) in
+    let all = of_≡ kr & of_≡ ten & hR.1 & aR & hm.1 & am & hr.1 & qb & sq & below in
+    (linear all (reify atom), abs-≤ _ _ (linear all (reify atom)))
+
+-- Left of the first tile: the pixel is at least one short of x - R, but for 2⁻¹⁰ of rounding in
+-- at = fl(fl(x - R) / 16). As 16 at > 0, x - R is not below 0, and so no larger than |x|.
+pub left_box : (px n : ℕ) (x R D sixteen at : Float)
+    → Good x → Good R → Good D → Good sixteen → real sixteen ≡ whole 16
+    → IsDifference binary64 x R D → IsQuotient binary64 D sixteen at
+    → abs (real x) ≤ whole 1099511627776 → 𝟘 ≤ real R → abs (real R) ≤ whole 18014398509481984
+    → TileLow at n → px Nat./ 16 Nat.< n
+    → whole px + 𝟙 ≤ real x - real R + bit 10
+unfolding follows
+left_box px n x R D sixteen at X Rg Dg S s16 iD iq bx sR bR low before =
+    let Y = real x - real R in
+    let bY : abs Y ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ bx & ≤±_of_abs-≤ _ _ bR) (reify atom)) in
+    let hD = difference_relative x R D X Rg iD bY in
+    let k : ℝ = 𝟙 / 16 in
+    let inv : real sixteen * k ≡ 𝟙 = to_≡ (linear (of_≡ s16) (reify atom)) in
+    let pos : 𝟘 ≺ real sixteen = linear (of_≡ s16) (reify atom) in
+    let aY = ≤±-abs Y in
+    let bDk : abs (real D * k) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hD.1 & aY & bY) (reify atom)) in
+    let ha = quotient_relative D sixteen at Dg S iq pos k inv bDk in
+    let left = tile_left px n at ha.0 low before in
+    let zero : 𝟘 ≤ whole {R = ℝ} px = whole_nonneg ℝ px in
+    let st = ≤_stable _ _ in
+    let aDk = ≤±-abs (real D * k) in
+    ≤_cases 𝟘 Y st
+      (λ up.
+        let tY : abs Y ≤ Y = abs-≤ _ _ (linear up (reify atom)) in
+        let tD : abs (real D * k) ≤ ((𝟙 + bit 52) * Y + tiny) / 16 =
+          abs-≤ _ _ (linear (hD.1 & tY & up) (reify atom)) in
+        linear (left & ha.1 & tD & hD.1 & tY & up & ≤±_of_abs-≤ _ _ bx & sR & zero) (reify atom))
+      (λ down.
+        let tY : abs Y ≤ 𝟘 - Y = abs-≤ _ _ (linear down (reify atom)) in
+        let tD : abs (real D * k) ≤ ((𝟙 + bit 52) * (𝟘 - Y) + tiny) / 16 =
+          abs-≤ _ _ (linear (hD.1 & tY & down) (reify atom)) in
+        linear (left & ha.1 & tD & hD.1 & tY & down & zero) (reify atom))
+
+-- At or past the end tile: x + R is at most the pixel, but for 2⁻¹⁰ of rounding in
+-- at = fl(fl(fl(x + R) / 16) + 1).
+pub right_box : (px n count : ℕ) (x R D sixteen E one at : Float)
+    → Good x → Good R → Good D → Good sixteen → Good E → Good one
+    → real sixteen ≡ whole 16 → real one ≡ 𝟙
+    → IsSum binary64 x R D → IsQuotient binary64 D sixteen E → IsSum binary64 E one at
+    → abs (real x) ≤ whole 1099511627776 → 𝟘 ≤ real R → abs (real R) ≤ whole 18014398509481984
+    → TileHigh at count n → n Nat.≤ px Nat./ 16 → px Nat./ 16 Nat.< count → whole {R = ℝ} px ≤ whole 32768
+    → real x + real R ≤ whole px + bit 10
+unfolding follows
+right_box px n count x R D sixteen E one at X Rg Dg S Eg O s16 o1 iD iq ia bx sR bR high past inside small =
+    let Y = real x + real R in
+    let bY : abs Y ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ bx & ≤±_of_abs-≤ _ _ bR) (reify atom)) in
+    let hD = sum_relative x R D X Rg iD bY in
+    let k : ℝ = 𝟙 / 16 in
+    let inv : real sixteen * k ≡ 𝟙 = to_≡ (linear (of_≡ s16) (reify atom)) in
+    let pos : 𝟘 ≺ real sixteen = linear (of_≡ s16) (reify atom) in
+    let aY = ≤±-abs Y in
+    let bDk : abs (real D * k) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hD.1 & aY & bY) (reify atom)) in
+    let hE = quotient_relative D sixteen E Dg S iq pos k inv bDk in
+    let aDk = ≤±-abs (real D * k) in
+    let b97 : abs (real D * k) ≤ whole (2 ^ 97) =
+      abs-≤ _ _ (linear (hD.1 & aY & bY) (reify atom)) in
+    let bE1 : abs (real E + real one) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hE.1 & aDk & b97 & of_≡ o1) (reify atom)) in
+    let ha = sum_relative E one at Eg O ia bE1 in
+    let right = tile_right px n count at ha.0 high past inside in
+    let zero : 𝟘 ≤ whole {R = ℝ} px = whole_nonneg ℝ px in
+    let st = ≤_stable _ _ in
+    ≤_cases 𝟘 Y st
+      (λ up.
+        let tY : abs Y ≤ Y = abs-≤ _ _ (linear up (reify atom)) in
+        let tD : abs (real D * k) ≤ ((𝟙 + bit 52) * Y + tiny) / 16 =
+          abs-≤ _ _ (linear (hD.1 & tY & up) (reify atom)) in
+        let tE : abs (real E + real one) ≤ ((𝟙 + bit 51) * Y + tiny) / 16 + 𝟙 =
+          abs-≤ _ _ (linear (hE.1 & tD & hD.1 & tY & up & of_≡ o1) (reify atom)) in
+        linear (right & ha.1 & tE & hE.1 & tD & hD.1 & tY & up & small & zero & of_≡ o1) (reify atom))
+      (λ down. linear (down & zero) (reify atom))
+
+-- u = x / z against u' = x' / z', where x' and z' are within half an ulp of x and z (and 2⁻⁷⁸),
+-- as `seen`'s `faithful` gives them, past the near plane: within a relative 2⁻⁵⁰ of u, and
+-- 2⁻⁷⁵ (1 + |u|). The error is relative in u because x's is relative and |x| = |u| z; this is
+-- what lets the clamp of an end-on needle move by 2⁻⁴⁸ rather than 2⁻³⁴ (plain/NOTES.md).
+pub ratio_faithful : (x x' z z' u u' : ℝ) → u * z ≡ x → u' * z' ≡ x'
+    → x' - x ≤± bit 53 * abs x + bit 78 → z' - z ≤± bit 53 * z + bit 78
+    → whole 1 / 5 ≤ z → whole 1 / 5 ≤ z'
+    → u' - u ≤± bit 50 * abs u + bit 75 * (𝟙 + abs u)
+unfolding follows
+ratio_faithful x x' z z' u u' ez ez' hx hz low low' =
+    let sz : 𝟘 ≤ z = linear low (reify atom) in
+    let ax : abs x ≡ abs u * z =
+      ap abs (sym ez) ∙ abs-mul ℝ_algebra u z ∙ ap (λ w. abs u * w) (abs_of_nonneg ℝ_algebra z sz) in
+    let au = ≤±-abs u in
+    let su : 𝟘 ≤ abs u = linear au (reify atom) in
+    let m1 = ≤±-mul _ _ _ _ au hz in
+    let half : 𝟘 ≤ z' - z / 2 = linear (hz & low) (reify atom) in
+    let fifth : 𝟘 ≤ z' - whole 1 / 5 = linear low' (reify atom) in
+    let one : 𝟘 ≤ 𝟙 + abs u = linear su (reify atom) in
+    let pos : 𝟘 ≺ z' = linear low' (reify atom) in
+    let key : (u' - u) * z' ≤± bit 52 * (abs u * z) + bit 78 * (𝟙 + abs u) =
+      linear (of_≡ ez & of_≡ ez' & hx & of_≡ ax & m1) (reify atom) in
+    let goal : (u' - u) * z' ≤± (bit 50 * abs u + bit 75 * (𝟙 + abs u)) * z' =
+      linear (key & su ✕ half & one ✕ fifth & su ✕ sz & sz & su) (reify atom) in
+    ≤±_cancel z' (u' - u) (bit 50 * abs u + bit 75 * (𝟙 + abs u)) pos goal
+
+-- The code's `-a` of a finite f64 stands for the negation of what a stands for (the clamp's
+-- lower limit, and the z of each row of J).
+pub negated_value : (a : Float) → IsFinite a → IsFinite (Flt.neg a) × (real (Flt.neg a) ≡ neg (real a))
+negated_value a finite =
+    let (f, value) = neg_val a finite in
+    (f, ap rat value ∙ rat-neg (val a))
