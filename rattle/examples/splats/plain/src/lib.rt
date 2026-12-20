@@ -1,0 +1,74 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A plain splat renderer. Its functions follow the spec's, step for step, with f64 for reals.
+//!
+//! Only the contracts of `render` and `check` have to be read. The others are lemmas on the way to
+//! them, and say that floats shadow the spec's reals (`specs/Refines.antt`). Files in the Rust
+//! dialect rule out NaNs in their contracts, and not at each operator.
+//!
+//! Like the reference, it projects every Gaussian once, sorts them once by depth, and leaves a
+//! splat out of the 16 by 16 tiles that its 3σ circle doesn't reach. Unlike the reference, each
+//! pixel then looks at every splat in turn.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod blend;
+mod project;
+mod tame;
+
+pub use tame::check;
+
+use model::{Camera, Color, Scene};
+use project::{Splat, project};
+
+ghost { from Rattle.model.specs.May use ◌∈◌ };
+ghost { from Rattle.model.specs.Picture use Order, picture, ◌÷◌ };
+ghost { from Rattle.model.specs.Tame use Tame };
+ghost { from Rattle.plain.specs.Refines use AllShadow, indices, ε };
+
+/// For every tame scene and camera this ends, doesn't panic, and gives a picture that the spec
+/// allows, with a tolerance of one in a million.
+pub fn render<level l>(scene: &Scene, camera: &Camera) -> Vec<Color>
+where
+    l >= 1,
+    logic l
+    requires { Tame scene.now camera.now }
+    ensures { result ∈ picture (1 ÷ 1_000_000) scene.now camera.now }
+{
+    let splats = arrange(scene, camera);
+    let mut pixels = Vec::new();
+    for at in 0..camera.width * camera.height {
+        pixels.push(blend::pixel(scene, camera, &splats, at));
+    }
+    pixels
+}
+
+/// The splats in front of the near plane, nearest first, and by index where depths are equal.
+fn arrange<level l>(scene: &Scene, camera: &Camera) -> Vec<Splat>
+where
+    l >= 1,
+    logic l
+    requires { Tame scene.now camera.now }
+    ensures order { Order ε scene.now camera.now (indices result) }
+    ensures shadow { AllShadow scene.now camera.now result }
+{
+    let mut found = Vec::new();
+    let mut keys = Vec::new();
+    let mut i = 0;
+    while i < scene.gaussians.len() {
+        if let Some(splat) = project(camera, scene.sh_degree, i as u32, scene.gaussians[i]) {
+            // Depths are above 0.2, and the bits of positive floats rise with them.
+            keys.push((splat.depth.to_bits(), found.len() as u32));
+            found.push(splat);
+        }
+        i += 1;
+    }
+    keys.sort_unstable();
+    let mut splats = Vec::new();
+    for &(_, at) in &keys {
+        splats.push(found[at as usize]);
+    }
+    splats
+}

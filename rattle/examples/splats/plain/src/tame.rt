@@ -1,0 +1,138 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Whether the renderers promise to draw a scene from a camera. Comparisons of floats are exact,
+//! and so are the products below, of two f32s in an f64. Only the sums round, by far less than
+//! the margins left for them.
+
+use model::{Camera, Gaussian, Rgb, Scene, Vector};
+
+ghost { from Rattle.model.specs.Tame use Dim, Small, Tame, TameCamera, TameGaussian, Within };
+ghost { from Rattle.plain.specs.Refines use Bounded, IsUnit, Means };
+
+/// True only if the scene and camera are tame: a false is never wrong, though a true may be
+/// refused within a margin of about 10⁻⁷ at the limits.
+pub fn check<level l>(scene: &Scene, camera: &Camera) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { result ≡ true → Tame scene.now camera.now }
+{
+    if scene.gaussians.len() >= 4294967296 || scene.sh_degree > 3 || !tame_camera(camera) {
+        return false;
+    }
+    for g in &scene.gaussians {
+        if !tame_gaussian(g) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A NaN fails both tests, and so does an infinity.
+fn within<level l>(bound: f32, x: f32) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { result ≡ true → Bounded bound x }
+{
+    -bound <= x && x <= bound
+}
+
+fn small<level l>(bound: f32, v: Vector) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { (n : _) → Means bound n → result ≡ true → Small n v }
+{
+    within(bound, v.x) && within(bound, v.y) && within(bound, v.z)
+}
+
+fn dim<level l>(c: Rgb) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { result ≡ true → Dim c }
+{
+    within(4096.0, c.red) && within(4096.0, c.green) && within(4096.0, c.blue)
+}
+
+/// Each square is exact in an f64, and the sum of four rounds by less than 2⁻⁵⁰.
+fn is_one<level l>(a: f32, b: f32, c: f32, d: f32) -> bool
+where
+    l >= 1,
+    logic l
+    requires { Within 2 a × Within 2 b × Within 2 c × Within 2 d }
+    ensures { result ≡ true → IsUnit a b c d }
+{
+    let (a, b, c, d) = (a as f64, b as f64, c as f64, d as f64);
+    let sum = a * a + b * b + c * c + d * d;
+    // 1/1024, less 2⁻³⁰.
+    -0.0009765615686774254 <= sum - 1.0 && sum - 1.0 <= 0.0009765615686774254
+}
+
+fn dot(u: Vector, v: Vector) -> f64 {
+    u.x as f64 * v.x as f64 + u.y as f64 * v.y as f64 + u.z as f64 * v.z as f64
+}
+
+fn is_near(value: f64, target: f64) -> bool {
+    -0.0009765615686774254 <= value - target && value - target <= 0.0009765615686774254
+}
+
+fn tame_gaussian<level l>(g: &Gaussian) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { result ≡ true → TameGaussian g.now }
+{
+    let q = g.rot;
+    if !(small(4096.0, g.pos) && small(4096.0, g.scale)) {
+        return false;
+    }
+    if !(0.0 <= g.scale.x && 0.0 <= g.scale.y && 0.0 <= g.scale.z) {
+        return false;
+    }
+    if !(within(2.0, q.w) && within(2.0, q.x) && within(2.0, q.y) && within(2.0, q.z)) {
+        return false;
+    }
+    if !(is_one(q.w, q.x, q.y, q.z) && within(1.0, g.opacity) && 0.0 <= g.opacity) {
+        return false;
+    }
+    for c in &g.sh {
+        if !dim(*c) {
+            return false;
+        }
+    }
+    true
+}
+
+fn tame_camera<level l>(camera: &Camera) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { result ≡ true → TameCamera camera.now }
+{
+    let (r, d, a) = (camera.right, camera.down, camera.ahead);
+    if !(1 <= camera.width && camera.width <= 32768 && 1 <= camera.height && camera.height <= 32768) {
+        return false;
+    }
+    if !(within(65536.0, camera.fx) && within(65536.0, camera.fy)) {
+        return false;
+    }
+    if !(camera.width as f64 <= 8.0 * camera.fx as f64 && camera.height as f64 <= 8.0 * camera.fy as f64) {
+        return false;
+    }
+    if !(within(65536.0, camera.cx) && within(65536.0, camera.cy)) {
+        return false;
+    }
+    if !(small(2.0, r) && small(2.0, d) && small(2.0, a) && small(4096.0, camera.shift)) {
+        return false;
+    }
+    if !(is_near(dot(r, r), 1.0) && is_near(dot(d, d), 1.0) && is_near(dot(a, a), 1.0)) {
+        return false;
+    }
+    if !(is_near(dot(r, d), 0.0) && is_near(dot(r, a), 0.0) && is_near(dot(d, a), 0.0)) {
+        return false;
+    }
+    dim(camera.background)
+}

@@ -1,0 +1,145 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Where a Gaussian lands in the picture, how it spreads there, and its colour. This is the
+-- reference's projection (Kerbl et al. 2023, after Zwicker et al. 2001), and has no slack.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.model.specs.May use any, only, ◌>>=◌, ◌>>◌
+from Rattle.model.specs.Space use
+    Vec, black, clamp, exp, length, max, min, neg, ratio, real, rgb, vec, vector, whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙,
+    ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌·◌, ◌⊕◌, ◌⊖◌, ◌⊙◌, ◌⊛◌
+from Rattle.model.types use Camera, Gaussian, Quaternion, Rgb
+from native.List use take
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Rᵀ v, where the rows of R are the rotation of the quaternion (w, x, y, z), taken as it is.
+abbrev pub unturn : Quaternion → Vec → Vec
+unturn q v =
+    let w = real q.w in
+    let x = real q.x in
+    let y = real q.y in
+    let z = real q.z in
+    let two = whole 2 in
+    vec (𝟙 - two * (y * y + z * z)) (two * (x * y - w * z)) (two * (x * z + w * y)) ⊛ v.x
+    ⊕ vec (two * (x * y + w * z)) (𝟙 - two * (x * x + z * z)) (two * (y * z - w * x)) ⊛ v.y
+    ⊕ vec (two * (x * z - w * y)) (two * (y * z + w * x)) (𝟙 - two * (x * x + y * y)) ⊛ v.z
+
+-- The real spherical harmonics up to degree 3 at a unit direction, with the reference's digits
+-- and signs.
+abbrev pub harmonics : (x y z : ℝ) → List ℝ
+harmonics x y z =
+    let c0 = whole 28209479177387814 / 100000000000000000 in
+    let c1 = whole 4886025119029199 / 10000000000000000 in
+    let c2 = whole 10925484305920792 / 10000000000000000 in
+    let c2z = whole 31539156525252005 / 100000000000000000 in
+    let c2d = whole 5462742152960396 / 10000000000000000 in
+    let c3a = whole 5900435899266435 / 10000000000000000 in
+    let c3b = whole 2890611442640554 / 1000000000000000 in
+    let c3c = whole 4570457994644658 / 10000000000000000 in
+    let c3d = whole 3731763325901154 / 10000000000000000 in
+    let c3e = whole 1445305721320277 / 1000000000000000 in
+    let xx = x * x in
+    let yy = y * y in
+    let zz = z * z in
+    [ c0,
+      neg (c1 * y), c1 * z, neg (c1 * x),
+      c2 * x * y, neg (c2 * y * z), c2z * (whole 2 * zz - xx - yy), neg (c2 * x * z),
+      c2d * (xx - yy),
+      neg (c3a * y * (whole 3 * xx - yy)), c3b * x * y * z, neg (c3c * y * (whole 4 * zz - xx - yy)),
+      c3d * z * (whole 2 * zz - whole 3 * xx - whole 3 * yy), neg (c3c * x * (whole 4 * zz - xx - yy)),
+      c3e * z * (xx - yy), neg (c3a * x * (xx - whole 3 * yy)) ]
+
+abbrev pub weigh : List ℝ → List Rgb → Vec
+weigh [] _ = black
+weigh (h ∷ hs) [] = black
+weigh (h ∷ hs) (c ∷ cs) = rgb c ⊛ h ⊕ weigh hs cs
+
+-- The colour seen from the unit direction d: the harmonics up to the scene's degree, plus a half,
+-- and no less than 0. There is no upper limit.
+abbrev pub shade : (degree : ℕ) (d : Vec) → List Rgb → Vec
+shade degree d sh =
+    let raw = weigh (take ((degree Nat.+ 1) Nat.* (degree Nat.+ 1)) (harmonics d.x d.y d.z)) sh in
+    vec (max 𝟘 (raw.x + 𝟙 / 2)) (max 𝟘 (raw.y + 𝟙 / 2)) (max 𝟘 (raw.z + 𝟙 / 2))
+
+-- A Gaussian as the picture sees it: its depth, its centre in pixels, the inverse [[a, b], [b, c]]
+-- of its covariance in pixels², its opacity and its colour.
+pub record Splat : Type 1 where
+  pub depth : ℝ
+  pub x : ℝ
+  pub y : ℝ
+  pub a : ℝ
+  pub b : ℝ
+  pub c : ℝ
+  pub opacity : ℝ
+  pub color : Vec
+
+-- dᵀ Σ'⁻¹ d, from the centre to the point (px, py): how many σ away it is, squared.
+abbrev pub distance : Splat → (px py : ℝ) → ℝ
+distance s px py =
+    let dx = px - s.x in
+    let dy = py - s.y in
+    s.a * dx * dx + whole 2 * s.b * dx * dy + s.c * dy * dy
+
+-- The share of the light behind it that a splat covers, q from its centre, up to a ceiling.
+abbrev pub alpha : (ceiling : ℝ) → Splat → (q : ℝ) → ℝ
+alpha ceiling s q = min ceiling (s.opacity * exp (neg (q / 2)))
+
+mod _ (camera : Camera) where
+  -- From the world to the camera, R p + t.
+  abbrev pub seen : Vec → Vec
+  seen p =
+      vec (vector camera.right · p) (vector camera.down · p) (vector camera.ahead · p)
+      ⊕ vector camera.shift
+
+  -- How far ahead of the camera a Gaussian's centre is.
+  abbrev pub depth : Gaussian → ℝ
+  depth g = (seen (vector g.pos)).z
+
+  -- The camera's place, -Rᵀ t.
+  abbrev pub eye : Vec
+  eye =
+      let t = vector camera.shift in
+      (vector camera.right ⊛ t.x ⊕ vector camera.down ⊛ t.y ⊕ vector camera.ahead ⊛ t.z) ⊛ neg 𝟙
+
+  -- Rᵀ v
+  abbrev pub unseen : Vec → Vec
+  unseen v = vector camera.right ⊛ v.x ⊕ vector camera.down ⊛ v.y ⊕ vector camera.ahead ⊛ v.z
+
+  -- The covariance M Mᵀ, with M = Rot(q) diag(s), seen through the camera's Jacobian J at the
+  -- centre, is (J R M) (J R M)ᵀ. Here a₁ and a₂ are the rows of J R M. J is taken where the
+  -- centre is clamped to 1.3 times the field of view, and 0.3 is added along the diagonal, which
+  -- keeps σ at least about half a pixel.
+  unfoldable pub project : (degree : ℕ) → Gaussian → Splat → Type 1
+  project degree g = do
+    let m = seen (vector g.pos)
+    let fx = real camera.fx
+    let fy = real camera.fy
+    u ← ratio m.x m.z
+    v ← ratio m.y m.z
+    k ← ratio 𝟙 m.z
+    limit_x ← ratio (whole 13 * whole camera.width) (whole 20 * fx)
+    limit_y ← ratio (whole 13 * whole camera.height) (whole 20 * fy)
+    let j₁ = vec (fx * k) 𝟘 (neg (fx * k * clamp (neg limit_x) limit_x u))
+    let j₂ = vec 𝟘 (fy * k) (neg (fy * k * clamp (neg limit_y) limit_y v))
+    let a₁ = vector g.scale ⊙ unturn g.rot (unseen j₁)
+    let a₂ = vector g.scale ⊙ unturn g.rot (unseen j₂)
+    let a = a₁ · a₁ + whole 3 / 10
+    let b = a₁ · a₂
+    let c = a₂ · a₂ + whole 3 / 10
+    inverse ← ratio 𝟙 (a * c - b * b)
+    -- The direction from the eye to the Gaussian. Any will do where they meet.
+    d ← any Vec
+    (length d ≡ 𝟙) × (d ⊛ length (vector g.pos ⊖ eye) ≡ vector g.pos ⊖ eye)
+    only {A = Splat} (record {
+      depth = m.z;
+      x = fx * u + real camera.cx - 𝟙 / 2;
+      y = fy * v + real camera.cy - 𝟙 / 2;
+      a = c * inverse;
+      b = neg b * inverse;
+      c = a * inverse;
+      opacity = real g.opacity;
+      color = shade degree d g.sh;
+    })

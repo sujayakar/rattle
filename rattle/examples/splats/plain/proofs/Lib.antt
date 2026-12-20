@@ -1,0 +1,9 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+-- It answers every goal that it can, such as that no integer overflows and no index is out of
+-- bounds. The proofs of the rest are the next phase's work.
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

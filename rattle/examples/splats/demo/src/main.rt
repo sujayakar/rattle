@@ -1,0 +1,182 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Renders one camera's view of a scene to a binary PPM, and prints to standard error how long
+//! rendering took, without reading and writing files.
+//!
+//! The formats are those of `bench/tools/splatio.py`, all little-endian. A scene is `SPLT0001`,
+//! a u32 count N, a u32 degree D, and N records of f32: pos[3], scale[3], rot[4] as (w, x, y, z),
+//! opacity, and (D + 1)² coefficients of 3. Cameras are `CAMS0001`, a u32 count, and per camera
+//! a u32 width and height, f32 fx, fy, cx, cy, view[12] (the 3 by 4 [R | t], row by row) and
+//! background[3].
+
+#![dialect(Rust)]
+
+use model::{Camera, Color, Gaussian, Quaternion, Rgb, Scene, Vector};
+use std::io::Write;
+use std::time::Instant;
+
+const USAGE: &str = "usage: demo plain SCENE.splt CAMERAS.cams INDEX OUT.ppm [REPEAT]";
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 6 || args.len() > 7 {
+        fail(USAGE);
+    }
+    let mode = args[1].as_str();
+    let index: usize = args[4].parse().unwrap_or_else(|_| fail(USAGE));
+    let repeat: usize = if args.len() == 7 {
+        args[6].parse().unwrap_or_else(|_| fail(USAGE))
+    } else {
+        1
+    };
+    let scene = read_scene(&read(&args[2]));
+    let cameras = read_cameras(&read(&args[3]));
+    if index >= cameras.len() {
+        fail("there is no camera of that index");
+    }
+    let camera = cameras[index];
+    if !plain::check(&scene, &camera) {
+        fail("the scene or the camera isn't tame (see model/specs/Tame.antt)");
+    }
+
+    let mut times = Vec::new();
+    let mut pixels = Vec::new();
+    for _ in 0..repeat.max(1) {
+        let start = Instant::now();
+        pixels = match mode {
+            "plain" => plain::render(&scene, &camera),
+            _ => fail(USAGE),
+        };
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    eprintln!(
+        "{} {}x{} {} gaussians: best {:.1} ms, median {:.1} ms over {}",
+        mode,
+        camera.width,
+        camera.height,
+        scene.gaussians.len(),
+        times[0],
+        times[times.len() / 2],
+        times.len()
+    );
+    write_ppm(&args[5], &camera, &pixels);
+}
+
+fn fail(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(2)
+}
+
+fn read(path: &str) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|_| fail(&format!("can't read {path}")))
+}
+
+fn write_ppm(path: &str, camera: &Camera, pixels: &[Color]) {
+    let mut file = format!("P6\n{} {}\n255\n", camera.width, camera.height).into_bytes();
+    for pixel in pixels {
+        file.extend_from_slice(&[pixel.red, pixel.green, pixel.blue]);
+    }
+    let mut out = std::fs::File::create(path).unwrap_or_else(|_| fail(&format!("can't write {path}")));
+    out.write_all(&file).unwrap_or_else(|_| fail(&format!("can't write {path}")));
+}
+
+/// Reads little-endian words in turn, and fails at the end of the bytes.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn take(&mut self, count: usize) -> &[u8] {
+        if self.bytes.len() - self.at < count {
+            fail("the file is too short");
+        }
+        let taken = &self.bytes[self.at..self.at + count];
+        self.at += count;
+        taken
+    }
+
+    fn magic(&mut self, magic: &[u8]) {
+        if self.take(magic.len()) != magic {
+            fail("the file doesn't start as it should");
+        }
+    }
+
+    fn word(&mut self) -> u32 {
+        let b = self.take(4);
+        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    }
+
+    fn float(&mut self) -> f32 {
+        let b = self.take(4);
+        f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    }
+
+    fn vector(&mut self) -> Vector {
+        let (x, y, z) = (self.float(), self.float(), self.float());
+        Vector { x, y, z }
+    }
+
+    fn rgb(&mut self) -> Rgb {
+        let (red, green, blue) = (self.float(), self.float(), self.float());
+        Rgb { red, green, blue }
+    }
+}
+
+fn read_scene(bytes: &[u8]) -> Scene {
+    let mut file = Reader { bytes, at: 0 };
+    file.magic(b"SPLT0001");
+    let (count, degree) = (file.word() as usize, file.word());
+    if degree > 3 {
+        fail("the degree of the harmonics is above 3");
+    }
+    let bands = (degree as usize + 1) * (degree as usize + 1);
+    let zero = Rgb { red: 0.0, green: 0.0, blue: 0.0 };
+    let mut gaussians = Vec::with_capacity(count);
+    for _ in 0..count {
+        let pos = file.vector();
+        let scale = file.vector();
+        let (w, x, y, z) = (file.float(), file.float(), file.float(), file.float());
+        let opacity = file.float();
+        let mut sh = [zero; 16];
+        for k in 0..bands {
+            sh[k] = file.rgb();
+        }
+        gaussians.push(Gaussian { pos, scale, rot: Quaternion { w, x, y, z }, opacity, sh });
+    }
+    Scene { gaussians, sh_degree: degree }
+}
+
+fn read_cameras(bytes: &[u8]) -> Vec<Camera> {
+    let mut file = Reader { bytes, at: 0 };
+    file.magic(b"CAMS0001");
+    let count = file.word();
+    let mut cameras = Vec::new();
+    for _ in 0..count {
+        let (width, height) = (file.word(), file.word());
+        let (fx, fy, cx, cy) = (file.float(), file.float(), file.float(), file.float());
+        let mut rows = [[0.0f32; 4]; 3];
+        for row in &mut rows {
+            for number in row.iter_mut() {
+                *number = file.float();
+            }
+        }
+        let axis = |row: [f32; 4]| Vector { x: row[0], y: row[1], z: row[2] };
+        cameras.push(Camera {
+            width,
+            height,
+            fx,
+            fy,
+            cx,
+            cy,
+            right: axis(rows[0]),
+            down: axis(rows[1]),
+            ahead: axis(rows[2]),
+            shift: Vector { x: rows[0][3], y: rows[1][3], z: rows[2][3] },
+            background: file.rgb(),
+        });
+    }
+    cameras
+}

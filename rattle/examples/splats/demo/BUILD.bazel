@@ -1,0 +1,17 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+# A driver with no contract around the renderers. `plain` isn't proved yet.
+rattle_binary(
+    name = "demo",
+    o3 = True,
+    proved = False,
+    whole_program = True,
+    deps = [
+        "//examples/splats/model",
+        "//examples/splats/plain",
+        "//library/std",
+    ],
+)

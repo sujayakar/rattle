@@ -1,0 +1,78 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a scene of Gaussians and a camera are. `specs/` says how they look, and `specs/Tame.antt`
+//! which of them the renderers promise to draw.
+
+#![total]
+
+#[derive(Drop)]
+pub struct Scene {
+    pub gaussians: Vec<Gaussian>,
+    /// How many bands of spherical harmonics give a Gaussian its colour, from 0 to 3.
+    pub sh_degree: u32,
+}
+
+/// A Gaussian blob in the world, as 3D Gaussian splatting trains it, with its activations done.
+#[derive(Clone, Copy)]
+pub struct Gaussian {
+    pub pos: Vector,
+    /// Its standard deviations along its own axes.
+    pub scale: Vector,
+    /// How its axes are turned. It is a unit quaternion, up to rounding, and isn't normalized again.
+    pub rot: Quaternion,
+    /// From 0 to 1.
+    pub opacity: f32,
+    /// The coefficients of its colour, by direction. The first is the constant term, and those past
+    /// the scene's degree are ignored.
+    pub sh: [Rgb; 16],
+}
+
+/// A pinhole camera, as COLMAP has one: it looks along +z, with x to the right and y down.
+/// Pixel (x, y) is the point (x, y) of the picture, so the corner pixel's centre is at (0, 0).
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub width: u32,
+    pub height: u32,
+    pub fx: f32,
+    pub fy: f32,
+    pub cx: f32,
+    pub cy: f32,
+    /// The rows of the rotation from the world to the camera: the camera's axes in the world.
+    pub right: Vector,
+    pub down: Vector,
+    pub ahead: Vector,
+    /// The translation that follows the rotation, so a point p is at R p + shift in the camera.
+    pub shift: Vector,
+    pub background: Rgb,
+}
+
+#[derive(Clone, Copy)]
+pub struct Vector {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+/// w + x i + y j + z k
+#[derive(Clone, Copy)]
+pub struct Quaternion {
+    pub w: f32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Rgb {
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Color {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}

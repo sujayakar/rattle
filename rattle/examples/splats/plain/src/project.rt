@@ -1,0 +1,247 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where a Gaussian lands in the picture, how it spreads there, and its colour.
+
+#![dialect(Rust)]
+
+use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
+
+ghost { use Rattle.model.specs.Splat as spec };
+ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
+ghost { from Rattle.plain.specs.Refines use Culled, Kept, Shadows };
+
+/// A Gaussian as the picture sees it.
+#[derive(Clone, Copy)]
+pub struct Splat {
+    /// Which Gaussian of the scene it is.
+    pub index: u32,
+    pub depth: f64,
+    /// Its centre, in pixels.
+    pub x: f64,
+    pub y: f64,
+    /// Its footprint's long axis, a unit vector, and the inverse variances along it and across it.
+    /// This form of the inverse covariance stays accurate however thin the footprint is.
+    pub ax: f64,
+    pub ay: f64,
+    pub along: f64,
+    pub across: f64,
+    pub opacity: f64,
+    pub red: f64,
+    pub green: f64,
+    pub blue: f64,
+    /// It is drawn only in the tiles of 16 by 16 pixels from column x0 to x1 and row y0 to y1,
+    /// not including x1 and y1. These are the reference's, and hold its 3σ circle.
+    pub x0: u32,
+    pub x1: u32,
+    pub y0: u32,
+    pub y1: u32,
+}
+
+pub const TILE: u32 = 16;
+
+#[derive(Clone, Copy)]
+struct V3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+impl V3 {
+    fn dot(self, v: V3) -> f64 {
+        self.x * v.x + self.y * v.y + self.z * v.z
+    }
+
+    fn plus(self, v: V3) -> V3 {
+        V3 { x: self.x + v.x, y: self.y + v.y, z: self.z + v.z }
+    }
+
+    fn times(self, k: f64) -> V3 {
+        V3 { x: self.x * k, y: self.y * k, z: self.z * k }
+    }
+
+    fn each(self, v: V3) -> V3 {
+        V3 { x: self.x * v.x, y: self.y * v.y, z: self.z * v.z }
+    }
+
+    fn cross(self, v: V3) -> V3 {
+        V3 {
+            x: self.y * v.z - self.z * v.y,
+            y: self.z * v.x - self.x * v.z,
+            z: self.x * v.y - self.y * v.x,
+        }
+    }
+}
+
+fn vector(v: Vector) -> V3 {
+    V3 { x: v.x as f64, y: v.y as f64, z: v.z as f64 }
+}
+
+/// R p + t
+fn seen(camera: &Camera, p: V3) -> V3 {
+    V3 {
+        x: vector(camera.right).dot(p),
+        y: vector(camera.down).dot(p),
+        z: vector(camera.ahead).dot(p),
+    }
+    .plus(vector(camera.shift))
+}
+
+/// Rᵀ v
+fn unseen(camera: &Camera, v: V3) -> V3 {
+    vector(camera.right)
+        .times(v.x)
+        .plus(vector(camera.down).times(v.y))
+        .plus(vector(camera.ahead).times(v.z))
+}
+
+/// Rot(q)ᵀ v, with the rows of Rot(q) as the spec has them.
+fn unturn(q: Quaternion, v: V3) -> V3 {
+    let (w, x, y, z) = (q.w as f64, q.x as f64, q.y as f64, q.z as f64);
+    let first = V3 {
+        x: 1.0 - 2.0 * (y * y + z * z),
+        y: 2.0 * (x * y - w * z),
+        z: 2.0 * (x * z + w * y),
+    };
+    let second = V3 {
+        x: 2.0 * (x * y + w * z),
+        y: 1.0 - 2.0 * (x * x + z * z),
+        z: 2.0 * (y * z - w * x),
+    };
+    let third = V3 {
+        x: 2.0 * (x * z - w * y),
+        y: 2.0 * (y * z + w * x),
+        z: 1.0 - 2.0 * (x * x + y * y),
+    };
+    first.times(v.x).plus(second.times(v.y)).plus(third.times(v.z))
+}
+
+fn harmonics(d: V3) -> [f64; 16] {
+    const C0: f64 = 0.28209479177387814;
+    const C1: f64 = 0.4886025119029199;
+    const C2: f64 = 1.0925484305920792;
+    const C2Z: f64 = 0.31539156525252005;
+    const C2D: f64 = 0.5462742152960396;
+    const C3A: f64 = 0.5900435899266435;
+    const C3B: f64 = 2.890611442640554;
+    const C3C: f64 = 0.4570457994644658;
+    const C3D: f64 = 0.3731763325901154;
+    const C3E: f64 = 1.445305721320277;
+    let (x, y, z) = (d.x, d.y, d.z);
+    let (xx, yy, zz) = (x * x, y * y, z * z);
+    [
+        C0,
+        -(C1 * y),
+        C1 * z,
+        -(C1 * x),
+        C2 * x * y,
+        -(C2 * y * z),
+        C2Z * (2.0 * zz - xx - yy),
+        -(C2 * x * z),
+        C2D * (xx - yy),
+        -(C3A * y * (3.0 * xx - yy)),
+        C3B * x * y * z,
+        -(C3C * y * (4.0 * zz - xx - yy)),
+        C3D * z * (2.0 * zz - 3.0 * xx - 3.0 * yy),
+        -(C3C * x * (4.0 * zz - xx - yy)),
+        C3E * z * (xx - yy),
+        -(C3A * x * (xx - 3.0 * yy)),
+    ]
+}
+
+/// The colour from the unit direction d, with the harmonics up to the degree.
+fn shade(degree: u32, d: V3, sh: &[Rgb; 16]) -> V3 {
+    let h = harmonics(d);
+    let bands = degree.min(3) as usize + 1;
+    let mut raw = V3 { x: 0.0, y: 0.0, z: 0.0 };
+    for k in 0..bands * bands {
+        let c = sh[k];
+        raw = raw.plus(V3 { x: c.red as f64, y: c.green as f64, z: c.blue as f64 }.times(h[k]));
+    }
+    V3 {
+        x: (raw.x + 0.5).max(0.0),
+        y: (raw.y + 0.5).max(0.0),
+        z: (raw.z + 0.5).max(0.0),
+    }
+}
+
+/// The tile that a coordinate of so many tiles falls in, clamped to the picture.
+fn tile(at: f64, count: u32) -> u32 {
+    if !(at > 0.0) {
+        0
+    } else if at >= count as f64 {
+        count
+    } else {
+        at as u32
+    }
+}
+
+/// The spec's projection, but for the form of the inverse covariance and the tiles.
+pub fn project<level l>(camera: &Camera, degree: u32, index: u32, g: Gaussian) -> Option<Splat>
+where
+    l >= 1,
+    logic l
+    requires { TameCamera camera.now × TameGaussian g × degree ≤ 3 }
+    ensures culled { result ≡ None → Culled camera.now g }
+    ensures kept {
+        (splat : _) → result ≡ Some splat
+        → (splat.index ≡ index) × Kept camera.now g
+          × (s : _) × spec.project camera.now degree g s × Shadows splat s
+    }
+{
+    let m = seen(camera, vector(g.pos));
+    if m.z <= 0.2 {
+        return None;
+    }
+    let (fx, fy) = (camera.fx as f64, camera.fy as f64);
+    let (u, v, k) = (m.x / m.z, m.y / m.z, 1.0 / m.z);
+    let limit_x = 13.0 * camera.width as f64 / (20.0 * fx);
+    let limit_y = 13.0 * camera.height as f64 / (20.0 * fy);
+    let j1 = V3 { x: fx * k, y: 0.0, z: -(fx * k * u.min(limit_x).max(-limit_x)) };
+    let j2 = V3 { x: 0.0, y: fy * k, z: -(fy * k * v.min(limit_y).max(-limit_y)) };
+    let scale = vector(g.scale);
+    let a1 = unturn(g.rot, unseen(camera, j1)).each(scale);
+    let a2 = unturn(g.rot, unseen(camera, j2)).each(scale);
+    let (a, b, c) = (a1.dot(a1) + 0.3, a1.dot(a2), a2.dot(a2) + 0.3);
+
+    // a c - b² = |a1 × a2|² + 0.3 (|a1|² + |a2|²) + 0.09, by Lagrange's identity, which
+    // subtracts nothing large.
+    let cross = a1.cross(a2);
+    let det = cross.dot(cross) + 0.3 * (a1.dot(a1) + a2.dot(a2)) + 0.09;
+    let half = 0.5 * (a - c);
+    let root = (half * half + b * b).sqrt();
+    let long = 0.5 * (a + c) + root;
+    // The long axis is (long - c, b), or (b, long - a), whichever subtracts nothing.
+    let (ex, ey) = if half >= 0.0 { (half + root, b) } else { (b, root - half) };
+    let norm = (ex * ex + ey * ey).sqrt();
+    let (ax, ay) = if norm > 0.0 { (ex / norm, ey / norm) } else { (1.0, 0.0) };
+
+    let x = fx * u + camera.cx as f64 - 0.5;
+    let y = fy * v + camera.cy as f64 - 0.5;
+    // The reference's radius, ceil(3 sqrt(mid + sqrt(max(0.1, mid² - det)))).
+    let radius = (3.0 * (0.5 * (a + c) + root.max(0.1f64.sqrt())).sqrt()).ceil();
+    let (columns, rows) = ((camera.width + TILE - 1) / TILE, (camera.height + TILE - 1) / TILE);
+    let tiles = TILE as f64;
+
+    let eye = unseen(camera, vector(camera.shift)).times(-1.0);
+    let toward = vector(g.pos).plus(eye.times(-1.0));
+    let color = shade(degree, toward.times(1.0 / toward.dot(toward).sqrt()), &g.sh);
+    Some(Splat {
+        index,
+        depth: m.z,
+        x,
+        y,
+        ax,
+        ay,
+        along: 1.0 / long,
+        across: long / det,
+        opacity: g.opacity as f64,
+        red: color.x,
+        green: color.y,
+        blue: color.z,
+        x0: tile((x - radius) / tiles, columns),
+        x1: tile((x + radius + tiles - 1.0) / tiles, columns),
+        y0: tile((y - radius) / tiles, rows),
+        y1: tile((y + radius + tiles - 1.0) / tiles, rows),
+    })
+}

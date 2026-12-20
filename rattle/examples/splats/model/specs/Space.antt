@@ -1,0 +1,68 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Vectors of real numbers, and what a scene's floats stand for.
+-- `whole` and `rat` make a real of a natural or a rational. `In a b` is the interval from a to b.
+
+from Prim.Native.Nat use ℕ
+from Rattle.model.types use Rgb, Vector
+pub from RattleFloats.Rounds use real
+pub from reals.Analysis.Exp use exp
+pub from reals.Analysis.Sqrt use sqrt
+pub from reals.Dedekind use ℝ
+pub from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+pub from reals.Field.CompleteField use
+    In, abs, max, min, neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Rational.Rat use ◌//◌
+from std.Path use ◌≡◌
+
+infixl 65 ◌⊕◌ ◌⊖◌
+infixl 70 ◌/◌ ◌·◌ ◌⊛◌ ◌⊙◌
+abbrev pub ◌/◌ : ℝ → ℕ → ℝ
+x / n = x * rat (1 // n)
+
+-- The r with r * b = a. There is none if b is 0 and a isn't, so the spec never divides by 0.
+abbrev pub ratio : (a b : ℝ) → ℝ → Type 1
+ratio a b r = r * b ≡ a
+
+abbrev pub clamp : (low high x : ℝ) → ℝ
+clamp low high x = max low (min high x)
+
+-- Slack: y may stand for x.
+abbrev pub near : (ε x y : ℝ) → Type 0
+near ε x y = abs (y - x) ≤ ε
+
+pub record Vec : Type 1 where
+  pub x : ℝ
+  pub y : ℝ
+  pub z : ℝ
+
+abbrev pub vec : ℝ → ℝ → ℝ → Vec
+vec x y z = record { x = x; y = y; z = z }
+
+abbrev pub ◌⊕◌ : Vec → Vec → Vec
+u ⊕ v = vec (u.x + v.x) (u.y + v.y) (u.z + v.z)
+
+abbrev pub ◌⊖◌ : Vec → Vec → Vec
+u ⊖ v = vec (u.x - v.x) (u.y - v.y) (u.z - v.z)
+
+abbrev pub ◌⊙◌ : Vec → Vec → Vec
+u ⊙ v = vec (u.x * v.x) (u.y * v.y) (u.z * v.z)
+
+abbrev pub ◌⊛◌ : Vec → ℝ → Vec
+v ⊛ k = v ⊙ vec k k k
+
+abbrev pub ◌·◌ : Vec → Vec → ℝ
+u · v = u.x * v.x + u.y * v.y + u.z * v.z
+
+abbrev pub length : Vec → ℝ
+length v = sqrt (v · v)
+
+abbrev pub black : Vec
+black = vec 𝟘 𝟘 𝟘
+
+abbrev pub vector : Vector → Vec
+vector v = vec (real v.x) (real v.y) (real v.z)
+
+abbrev pub rgb : Rgb → Vec
+rgb c = vec (real c.red) (real c.green) (real c.blue)

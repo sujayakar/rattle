@@ -1,0 +1,101 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A pixel shows its splats front to back, each covering a share α of what is behind it, and then
+-- the background. The slack is all governed by one ε, and covers float error, approximate
+-- exponentials, and how the known rasterizers (the reference, gsplat, FlashGS) cut corners.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.model.specs.May use May, any, each, only, ◌>>=◌, ◌>>◌, ◌or◌, ◌∈◌
+from Rattle.model.specs.Space use
+    In, Vec, abs, clamp, near, rgb, whole, ℝ, ℝ_archimedean, ℝ_complete,
+    ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌⊕◌, ◌⊛◌
+from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project
+from Rattle.model.types use Camera, Color, Gaussian, Scene
+from native.List use get_elem?, length
+from std.List use List, Mem, Pairwise, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Slack: the value may be off by ε, and is then rounded either way.
+unfoldable pub develop : (ε light : ℝ) → May ℕ
+develop ε light byte =
+    (v : ℝ) × near ε light v × (abs (whole byte - whole 255 * clamp 𝟘 𝟙 v) < 𝟙)
+
+-- The Gaussian of index i.
+abbrev pub gaussian : Scene → ℕ → Gaussian → Type 0
+gaussian scene i g = get_elem? scene.gaussians i ≡ some g
+
+mod _ (ε : ℝ) (scene : Scene) (camera : Camera) where
+  -- Slack: two splats whose depths are within ε may be drawn in either order,
+  abbrev pub Before : ℕ → ℕ → Type 0
+  Before i j =
+      (i ≢ j) × ((g h : Gaussian) → gaussian scene i g → gaussian scene j h → depth camera g ≤ depth camera h + ε)
+
+  -- and those within ε of the near plane, at depth 0.2, may be drawn or not.
+  -- The order is the same for every pixel.
+  unfoldable pub Order : List ℕ → Type 0
+  Order order =
+      Pairwise Before order
+      × ((i : ℕ) → Mem i order → i Nat.< length scene.gaussians)
+      × ((i : ℕ) (g : Gaussian) → gaussian scene i g
+          → (whole 2 / 10 + ε < depth camera g → Mem i order)
+            × (Mem i order → whole 2 / 10 - ε < depth camera g))
+
+mod _ (ε ceiling : ℝ) (scene : Scene) (camera : Camera) where
+  -- The light that pixel (px, py) gets from the splats in `order` and the background behind
+  -- them, when T of it is still to come.
+  unfoldable pub blend : (px py T : ℝ) → List ℕ → May Vec
+  blend px py T [] = only (rgb camera.background ⊛ T)
+  blend px py T (i ∷ rest) = do
+    s ← gaussian scene i >>= project camera scene.sh_degree
+    let q = distance s px py
+    let α = alpha ceiling s q
+    -- Slack: a splat may be left out where its α is below 1/255 or near it, or where the pixel is
+    -- about 3σ or more from its centre. It must be left out where α is clearly below 1/255.
+    (do (α < 𝟙 / 255 + ε) ⊎ (whole 9 - ε ≤ q); blend px py T rest)
+      or do
+        𝟙 / 255 - ε ≤ α
+        -- Slack: it covers a share and has a colour that are each off by up to ε.
+        a ← near ε α
+        c ← any Vec
+        near ε s.color.x c.x × near ε s.color.y c.y × near ε s.color.z c.z
+        let left = T * (𝟙 - a)
+        -- Slack: if it would leave less than 1/10000 of the light, near enough, it and all
+        -- behind it may be dropped, and the background gets what was left before it. The
+        -- reference does so. What is dropped weighs T < (1/10000 + ε) / (1 - ceiling - ε).
+        (do left < 𝟙 / 10000 + ε; only (rgb camera.background ⊛ T))
+          or do only (c ⊛ (a * T) ⊕ (← blend px py left rest))
+
+  unfoldable pub pixel : (order : List ℕ) (at : ℕ) → May Color
+  pixel order at = do
+    light ← blend (whole (at Nat.% camera.width)) (whole (at Nat./ camera.width)) 𝟙 order
+    only {A = Color}
+        (record { red = (← develop ε light.x); green = (← develop ε light.y); blue = (← develop ε light.z) })
+
+-- The pictures that take no more slack than the tolerance, row by row from the top left.
+-- Slack: α is capped at 0.99 by the reference and at 0.999 by gsplat, so at either or between.
+--
+-- Two of them differ, before rounding, by at most about (1000 C + 4) ε in each channel, where C
+-- bounds the colours and the background (each α and colour moves a pixel by at most 2 C T and
+-- T, and the T of the splats drawn add up to at most about 255), except
+-- * where a splat is within ε of a threshold (α at 1/255, q at 9, depth at 0.2) or two depths
+--   are within ε: there one splat, or the order of two, makes a difference not small in ε, as
+--   it does between real rasterizers;
+-- * where one stops early and the other doesn't: at most C (1/10000 + ε) / (1 - ceiling - ε), and
+--   much less unless the splat that stops it has α near the ceiling;
+-- * where α reaches the ceiling, if the two caps differ: at most 2 C (0.999 - 0.99).
+unfoldable pub picture : (tolerance : ℝ) → Scene → Camera → May (List Color)
+picture tolerance scene camera = do
+  ε ← In 𝟘 tolerance
+  ceiling ← In (whole 99 / 100) (whole 999 / 1000)
+  order ← any (List ℕ)
+  Order ε scene camera order
+  each (camera.width Nat.* camera.height) (pixel ε ceiling scene camera order)
+
+-- How a contract writes its tolerance.
+infix 70 ◌÷◌
+abbrev pub ◌÷◌ : ℕ → ℕ → ℝ
+a ÷ b = whole a / b

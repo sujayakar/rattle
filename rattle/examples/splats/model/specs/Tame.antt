@@ -1,0 +1,68 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The scenes and cameras that the renderers promise to draw. `picture` itself needs only that fx
+-- and fy aren't 0, but floats need every number finite, none so large that they lose track of
+-- it, rotations that are rotations up to rounding, and a field of view below about 150°.
+--
+-- The bounds are those of real scenes with room to spare: a world 8 km across, pictures up to
+-- 32768 pixels wide. They don't bound how thin a Gaussian is, so no renderer may count on its
+-- covariance in pixels being well conditioned.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.model.specs.Space use
+    abs, real, vector, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌·◌, ◌≤◌
+from Rattle.model.types use Camera, Gaussian, Quaternion, Rgb, Scene, Vector
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use Float
+from native.List use length
+from std.List use List, Mem
+
+abbrev pub Within : (bound : ℕ) → Float → Type 0
+Within bound a = IsFinite a × (abs (real a) ≤ whole bound)
+
+abbrev pub Small : ℕ → Vector → Type 0
+Small bound v = Within bound v.x × Within bound v.y × Within bound v.z
+
+abbrev pub Dim : Rgb → Type 0
+Dim c = Within 4096 c.red × Within 4096 c.green × Within 4096 c.blue
+
+-- x is 1, or 0, give or take 1/1024.
+abbrev pub IsOne : ℝ → Type 0
+IsOne x = abs (x - 𝟙) ≤ 𝟙 / 1024
+
+abbrev pub IsZero : ℝ → Type 0
+IsZero x = abs x ≤ 𝟙 / 1024
+
+abbrev pub TameGaussian : Gaussian → Type 0
+TameGaussian g =
+    Small 4096 g.pos
+    × Small 4096 g.scale × (𝟘 ≤ real g.scale.x) × (𝟘 ≤ real g.scale.y) × (𝟘 ≤ real g.scale.z)
+    × Within 2 g.rot.w × Within 2 g.rot.x × Within 2 g.rot.y × Within 2 g.rot.z
+    × IsOne (real g.rot.w * real g.rot.w + real g.rot.x * real g.rot.x
+        + real g.rot.y * real g.rot.y + real g.rot.z * real g.rot.z)
+    × Within 1 g.opacity × (𝟘 ≤ real g.opacity)
+    × ((c : Rgb) → Mem c g.sh → Dim c)
+
+abbrev pub TameCamera : Camera → Type 0
+TameCamera camera =
+    let r = vector camera.right in
+    let d = vector camera.down in
+    let a = vector camera.ahead in
+    (1 Nat.≤ camera.width) × (camera.width Nat.≤ 32768)
+    × (1 Nat.≤ camera.height) × (camera.height Nat.≤ 32768)
+    × Within 65536 camera.fx × (whole camera.width ≤ whole 8 * real camera.fx)
+    × Within 65536 camera.fy × (whole camera.height ≤ whole 8 * real camera.fy)
+    × Within 65536 camera.cx × Within 65536 camera.cy
+    × Small 2 camera.right × Small 2 camera.down × Small 2 camera.ahead
+    × IsOne (r · r) × IsOne (d · d) × IsOne (a · a) × IsZero (r · d) × IsZero (r · a) × IsZero (d · a)
+    × Small 4096 camera.shift
+    × Dim camera.background
+
+abbrev pub Tame : Scene → Camera → Type 0
+Tame scene camera =
+    (length scene.gaussians Nat.< 4294967296)
+    × (scene.sh_degree Nat.≤ 3)
+    × ((g : Gaussian) → Mem g scene.gaussians → TameGaussian g)
+    × TameCamera camera

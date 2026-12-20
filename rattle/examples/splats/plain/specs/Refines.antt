@@ -1,0 +1,96 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The floats of a splat shadow the reals of the spec's. The plain renderer spends its slack on
+-- rounding, and on nothing else.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.model.specs.Space use
+    abs, near, real, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.model.specs.Splat use Splat, depth, distance, project
+from Rattle.model.specs.Tame use IsOne
+from Rattle.model.types use Camera, Gaussian, Scene
+from Rattle.plain.types use project-Splat
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use Float
+from native.List use get_elem?
+from std.List use List, Mem, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The renderer's tolerance, and what each number of a splat may be off by.
+abbrev pub ε : ℝ
+ε = 𝟙 / 1000000
+
+-- The reference's ceiling on α.
+abbrev pub ceiling : ℝ
+ceiling = whole 99 / 100
+
+abbrev pub δ : ℝ
+δ = ε / 1024
+
+-- The near plane, as a renderer may see it.
+abbrev pub Culled : Camera → Gaussian → Type 0
+Culled camera g = depth camera g ≤ whole 2 / 10 + ε
+
+abbrev pub Kept : Camera → Gaussian → Type 0
+Kept camera g = whole 2 / 10 - ε < depth camera g
+
+-- For `check`: a float stands for a whole number, or is no larger than another.
+abbrev pub Means : Float → ℕ → Type 1
+Means a n = real a ≡ whole n
+
+abbrev pub Bounded : (bound x : Float) → Type 0
+Bounded bound x = IsFinite x × (abs (real x) ≤ real bound)
+
+abbrev pub IsUnit : (a b c d : Float) → Type 0
+IsUnit a b c d = IsOne (real a * real a + real b * real b + real c * real c + real d * real d)
+
+abbrev pub Close : Float → ℝ → Type 0
+Close a x = IsFinite a × near δ x (real a)
+
+-- A pixel's value, after rounding, is near enough to the spec's to be developed in its stead.
+abbrev pub Approx : Float → ℝ → Type 0
+Approx a x = IsFinite a × near (ε / 2) x (real a)
+
+-- The distance as the plain renderer finds it: along the splat's long axis (ax, ay), and across.
+abbrev pub form : project-Splat → (px py : ℝ) → ℝ
+form splat px py =
+    let dx = px - real splat.x in
+    let dy = py - real splat.y in
+    let along = dx * real splat.ax + dy * real splat.ay in
+    let across = dy * real splat.ax - dx * real splat.ay in
+    along * along * real splat.along + across * across * real splat.across
+
+-- The tiles of 16 by 16 pixels that the splat skips: those its 3σ circle doesn't reach.
+abbrev pub Skips : project-Splat → (px py : ℕ) → Type 0
+Skips splat px py =
+    (px Nat./ 16 Nat.< splat.x0) ⊎ (splat.x1 Nat.≤ px Nat./ 16)
+    ⊎ (py Nat./ 16 Nat.< splat.y0) ⊎ (splat.y1 Nat.≤ py Nat./ 16)
+
+pub record Shadows (splat : project-Splat) (s : Splat) : Type 1 where
+  pub depth : Close splat.depth s.depth
+  pub x : Close splat.x s.x
+  pub y : Close splat.y s.y
+  pub opacity : Close splat.opacity s.opacity
+  pub red : Close splat.red s.color.x
+  pub green : Close splat.green s.color.y
+  pub blue : Close splat.blue s.color.z
+  -- The error in the distance grows with it, and never with how thin the splat is.
+  pub form : (px py : ℝ) → near (δ * (𝟙 + distance s px py)) (distance s px py) (form splat px py)
+  pub skips : (px py : ℕ) → Skips splat px py → whole 9 - ε ≤ distance s (whole px) (whole py)
+
+-- The Gaussian that a splat is made of, and what the spec makes of it.
+abbrev pub Shadow : Scene → Camera → project-Splat → Type 1
+Shadow scene camera splat =
+    (g : Gaussian) × (get_elem? scene.gaussians splat.index ≡ some g)
+    × (s : Splat) × project camera scene.sh_degree g s × Shadows splat s
+
+abbrev pub AllShadow : Scene → Camera → List project-Splat → Type 1
+AllShadow scene camera splats = (splat : project-Splat) → Mem splat splats → Shadow scene camera splat
+
+abbrev pub indices : List project-Splat → List ℕ
+indices [] = []
+indices (splat ∷ rest) = splat.index ∷ indices rest

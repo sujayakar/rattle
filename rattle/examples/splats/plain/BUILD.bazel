@@ -1,0 +1,15 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# The contracts are stated in full, but not yet proved.
+rattle_library(
+    name = "plain",
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//examples/splats/model",
+        "//library/std",
+    ],
+)
