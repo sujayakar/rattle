@@ -1,0 +1,167 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `draw_all`'s chunks: every splat copied in is finite.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Draw ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌, min
+from native.Nat use add-mul, mul-le-mul_right
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.List use List, [], ◌∷◌
+from native.List use get_elem?, length, length-replicate, length-set, replicate, set, take, drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set
+from native.Bits use bit_and-two-pow-sub-one
+from Rattle.fast.specs.Stages use Finite
+from Rattle.fast.types use project-Splat
+
+-- Every element of `replicate n x` is x.
+replicate_same : (n : ℕ) (x c : project-Splat) (j : ℕ) → get_elem? (replicate n x) j ≡ some c → c ≡ x
+unfolding replicate
+replicate_same zero _ _ _ found = absurd (grind only found)
+replicate_same (suc _) x c zero found = let e : x ≡ c = grind only found in sym e
+replicate_same (suc n) x c (suc j) found = replicate_same n x c j found
+
+abbrev AllFinite : List project-Splat → Type 0
+AllFinite chunk = (k : ℕ) (s : project-Splat) → get_elem? chunk k ≡ some s → Finite s
+
+all_replicate : (n : ℕ) (x : project-Splat) → Finite x → AllFinite (replicate n x)
+all_replicate n x fx k s found = subst Finite (sym (replicate_same n x s k found)) fx
+
+all_set : (chunk : List project-Splat) (j : ℕ) (v : project-Splat) → Finite v → AllFinite chunk
+    → AllFinite (set chunk j v)
+all_set chunk j v fv all k s found =
+    elim (at_set chunk j k v found) [
+      inl same ↦ subst Finite (sym same.1) fv
+    | inr other ↦ all k s other.1
+    ]
+
+pub raster-impl-Tile-draw_all-loop-i-init {𝓁} : needs.raster-impl-Tile-draw_all-loop-i-init-goal {𝓁}
+raster-impl-Tile-draw_all-loop-i-init known =
+    let first = known.requires.finite 0 known.element-list.value known.element-splats.value
+        known.element-list.is known.element-splats.is in
+    ( all_replicate 128 known.element-splats.value first
+    , length-replicate 128 known.element-splats.value
+    , omega tt
+    , omega tt
+    , omega tt
+    , inl refl
+    )
+
+pub raster-impl-Tile-draw_all-loop-j-preserved {𝓁} : needs.raster-impl-Tile-draw_all-loop-j-preserved-goal {𝓁}
+raster-impl-Tile-draw_all-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let fresh = known.requires.finite (known.loop-i.i + known.loop-j.j) known.element-list-2.value
+        known.element-splats-2.value known.element-list-2.is known.element-splats-2.is in
+    ( all_set known.loop-j.chunk known.loop-j.j known.element-splats-2.value fresh inv.0
+    , length-set known.loop-j.chunk known.loop-j.j known.element-splats-2.value ∙ inv.1
+    , omega (known.loop-j-test.is, known.j.is)
+    , inv.3
+    , inv.4
+    , inv.5
+    )
+
+-- The ids that `list` names are inside `splats` (`ids`).
+pub raster-impl-Tile-draw_all-in_bounds-splats {𝓁} : needs.raster-impl-Tile-draw_all-in_bounds-splats-goal {𝓁}
+raster-impl-Tile-draw_all-in_bounds-splats known =
+    known.requires.ids 0 known.element-list.value known.element-list.is
+
+pub raster-impl-Tile-draw_all-in_bounds-splats-2 {𝓁} : needs.raster-impl-Tile-draw_all-in_bounds-splats-2-goal {𝓁}
+raster-impl-Tile-draw_all-in_bounds-splats-2 known =
+    known.requires.ids (known.loop-i.i + known.loop-j.j) known.element-list-2.value known.element-list-2.is
+
+-- ---- `Frame::raster`'s drawing closure: a tile's part of the list.
+
+pub get_drop : {A : Type 0} (l : List A) (a k : ℕ) → get_elem? (drop a l) k ≡ get_elem? l (a + k)
+get_drop l zero k = let e : k ≡ 0 + k = omega tt in ap (get_elem? l) e
+get_drop [] (suc a) k = refl
+get_drop (x ∷ l) (suc a) k =
+    let e : suc (a + k) ≡ suc a + k = omega tt in
+    get_drop l a k ∙ ap (get_elem? (x ∷ l)) e
+
+pub get_take : {A : Type 0} (l : List A) (b j : ℕ) (x : A) → get_elem? (take b l) j ≡ some x → get_elem? l j ≡ some x
+get_take l zero j x h = absurd (grind only h)
+get_take [] (suc b) j x h = absurd (grind only h)
+get_take (y ∷ l) (suc b) zero x h = h
+get_take (y ∷ l) (suc b) (suc j) x h = get_take l b j x h
+
+-- The k-th id of a tile's part is the (start + k)-th of the whole list.
+in_part : (list part : List ℕ) (a b k id : ℕ) → part ≡ drop a (take b list) → get_elem? part k ≡ some id
+    → get_elem? list (a + k) ≡ some id
+in_part list part a b k id e at =
+    get_take list b (a + k) id (sym (get_drop (take b list) a k) ∙ ap (λ l. get_elem? l k) (sym e) ∙ at)
+
+pub impl-Frame-raster-each-requires-draw_all-requires-clause-ids {𝓁} : needs.impl-Frame-raster-each-requires-draw_all-requires-clause-ids-goal {𝓁}
+impl-Frame-raster-each-requires-draw_all-requires-clause-ids known i lt w = record { lower = λ before.
+    let drawable = known.requires.drawable known.if-crowded.is in
+    let list_is : known.index-2.result.now ≡ known.args.self.old.list =
+      ap (λ s. s.now) known.index-2.ensures.value ∙ known.deref-2.ensures.value in
+    let found_is : known.index.result.now ≡ known.args.self.old.found =
+      ap (λ s. s.now) known.index.ensures.value ∙ known.deref.ensures.value in
+    λ k id at.
+      let whole = in_part known.index-2.result.now before.index-list.result.now
+        before.element-value-starts.value before.element-value-starts-2.value k id
+        before.index-list.ensures at in
+      subst (λ l. id < length l) (sym found_is)
+        (drawable.7 (before.element-value-starts.value + k) id (ap (λ l. get_elem? l (before.element-value-starts.value + k)) (sym list_is) ∙ whole)) }
+
+pub impl-Frame-raster-each-requires-draw_all-requires-clause-finite {𝓁} : needs.impl-Frame-raster-each-requires-draw_all-requires-clause-finite-goal {𝓁}
+impl-Frame-raster-each-requires-draw_all-requires-clause-finite known i lt w = record { lower = λ before.
+    let drawable = known.requires.drawable known.if-crowded.is in
+    let list_is : known.index-2.result.now ≡ known.args.self.old.list =
+      ap (λ s. s.now) known.index-2.ensures.value ∙ known.deref-2.ensures.value in
+    let found_is : known.index.result.now ≡ known.args.self.old.found =
+      ap (λ s. s.now) known.index.ensures.value ∙ known.deref.ensures.value in
+    λ k id s at at_s.
+      let whole = in_part known.index-2.result.now before.index-list.result.now
+        before.element-value-starts.value before.element-value-starts-2.value k id
+        before.index-list.ensures at in
+      drawable.8 (before.element-value-starts.value + k) id s
+        (ap (λ l. get_elem? l (before.element-value-starts.value + k)) (sym list_is) ∙ whole)
+        (ap (λ l. get_elem? l id) (sym found_is) ∙ at_s) }
+
+-- ---- `bins::bin`'s binning closure: a place with a two-way box has its row ranges (`Boxed`).
+
+pub bins-bin-each-requires-in_bounds-ranges {𝓁} : needs.bins-bin-each-requires-in_bounds-ranges-goal {𝓁}
+bins-bin-each-requires-in_bounds-ranges known i lt w = record { lower = λ before.
+    let p = before.element-places.value in
+    let b = known.requires.boxed _ p before.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, before.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, before.if-y0-y1.is) in
+    let got = b.4 xs ys p.y0 (omega tt) b.2 in
+    at_bound known.args.ranges.now (p.at / 2 ^ 28) got.2 }
+
+pub bins-bin-each-requires-index-rows-requires {𝓁} : needs.bins-bin-each-requires-index-rows-requires-goal {𝓁}
+bins-bin-each-requires-index-rows-requires known i lt w = record { lower = λ before.
+    let p = before.element-places.value in
+    let b = known.requires.boxed _ p before.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, before.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, before.if-y0-y1.is) in
+    let got = b.4 xs ys p.y0 (omega tt) b.2 in
+    let row_is : before.element-ranges.value ≡ got.0 = grind only (before.element-ranges.is, got.2) in
+    let inside : p.at % 2 ^ 28 + (p.y0 - p.y0) < length got.0 = at_bound got.0 _ got.3 in
+    let d : before.deref.result.now ≡ before.element-ranges.value = before.deref.ensures in
+    omega (bit_and-two-pow-sub-one 28 p.at, inside, ap length (d ∙ row_is)) }
+
+-- A row of tiles' pixels are inside what is left of the picture: the rows before it took r·64
+-- whole rows of pixels (`loop-r-3`), and r < rows, so r·64 < height.
+pub impl-Frame-raster-take-pixels-requires {𝓁} : needs.impl-Frame-raster-take-pixels-requires-goal {𝓁}
+impl-Frame-raster-take-pixels-requires known =
+    let dr = known.requires.drawable known.if-crowded.is in
+    let cam = dr.2 known.in-Some.field-0 known.in-Some.is in
+    let w = known.in-Some.field-0.width in
+    let h = known.in-Some.field-0.height in
+    let r = known.loop-r-3.r in
+    let rows : known.args.self.old.rows ≡ (h + 64 - 1) / 64 = cam.5 in
+    let below : r * 64 < h = omega (rows, known.loop-r-3-test.is) in
+    let d : known.min.result - r * 64 ≤ h - r * 64 = omega (known.min.ensures.value, below) in
+    let le : (known.min.result - r * 64) * w ≤ (h - r * 64) * w = mul-le-mul_right w d in
+    let eh : (h - r * 64) + r * 64 ≡ h = omega (below) in
+    let hw : h * w ≡ (h - r * 64) * w + (r * 64) * w =
+      ap (λ x. x * w) (sym eh) ∙ add-mul (h - r * 64) (r * 64) w in
+    let left : length known.loop-r-3.rest.old + (r * 64) * w ≡ h * w =
+      known.loop-r-3.invariant.3 known.loop-r-3-test.is in
+    omega (le, hw, left)

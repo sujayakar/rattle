@@ -19,3 +19,11 @@ pub mod Sort
 
 -- The frame between the stages.
 pub mod Frame
+
+-- `draw_all`'s chunks of splats, and why its numbers are no NaN.
+pub mod Draw
+
+-- `Frame::sort` leaves `Binnable`.
+pub mod Binnable
+pub mod Runs
+pub mod Bands

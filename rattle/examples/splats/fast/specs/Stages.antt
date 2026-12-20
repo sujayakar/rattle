@@ -104,6 +104,11 @@ Spans workers keys = (k key : ℕ) → get_elem? keys k ≡ some key
     → ((i : ℕ) × (w : Worker) × (get_elem? workers i ≡ some w) × (w.found ≡ true) × (w.low ≤ top key))
       × ((i : ℕ) × (w : Worker) × (get_elem? workers i ≡ some w) × (w.found ≡ true) × (top key ≤ w.high))
 
+-- Two lists of workers, of the same length, whose counts are the same worker by worker.
+abbrev pub SameCounts : List Worker → List Worker → Type 0
+SameCounts a b = (length a ≡ length b)
+    × ((i : ℕ) (w v : Worker) → get_elem? a i ≡ some w → get_elem? b i ≡ some v → w.counts ≡ v.counts)
+
 -- The workers' counts of the splats that meet tile t, summed.
 abbrev pub tally : List Worker → ℕ → ℕ
 tally [] _ = 0
@@ -112,13 +117,26 @@ tally (w ∷ rest) t = get_or w.counts t 0 + tally rest t
 -- What `bin` needs of `project` (FACT counts, bins): every box inside the picture's tiles, a
 -- wide box's columns stored for each of its rows of tiles inside the box, and each tile's count
 -- exactly the places that meet it.
+abbrev pub BoxedOne : List (List ℕ) → (columns rows : ℕ) → project-Place → Type 0
+BoxedOne ranges columns rows p =
+    (p.x0 ≤ p.x1) × (p.x1 < columns) × (p.y0 ≤ p.y1) × (p.y1 < rows)
+    × (p.x0 < p.x1 → p.y0 < p.y1 → (ty : ℕ) → p.y0 ≤ ty → ty ≤ p.y1
+        → (row : List ℕ) × (range : ℕ) × (get_elem? ranges (p.at / 2 ^ 28) ≡ some row)
+          × (get_elem? row (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some range)
+          × (range / 2 ^ 16 ≤ p.x1))
+
 abbrev pub Boxed : List (List ℕ) → List project-Place → (columns rows : ℕ) → Type 0
 Boxed ranges places columns rows = (k : ℕ) (p : project-Place) → get_elem? places k ≡ some p
-    → (p.x0 ≤ p.x1) × (p.x1 < columns) × (p.y0 ≤ p.y1) × (p.y1 < rows)
-      × (p.x0 < p.x1 → p.y0 < p.y1 → (ty : ℕ) → p.y0 ≤ ty → ty ≤ p.y1
-          → (row : List ℕ) × (range : ℕ) × (get_elem? ranges (p.at / 2 ^ 28) ≡ some row)
-            × (get_elem? row (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some range)
-            × (range / 2 ^ 16 ≤ p.x1))
+    → BoxedOne ranges columns rows p
+
+-- The places at the keys' slots, in the keys' order (a slot outside `from` names none).
+abbrev pub at_one : Option project-Place → List project-Place → List project-Place
+at_one (some p) rest = p ∷ rest
+at_one none rest = rest
+
+abbrev pub at_slots : List project-Place → List ℕ → List project-Place
+at_slots _ [] = []
+at_slots from (key ∷ rest) = at_one (get_elem? from (slot key)) (at_slots from rest)
 
 abbrev pub Counted : List Worker → List (List ℕ) → List project-Place → (columns rows : ℕ) → Type 0
 Counted workers ranges places columns rows =
@@ -129,16 +147,24 @@ Counted workers ranges places columns rows =
 -- What `Frame::project` leaves for `Frame::sort` (the frame's invariant between the two): the
 -- workers, at most 16 (a place has 4 bits for its worker); the visible keys, `visible` of them,
 -- with room for them in the keys, the spare keys and the places; the workers' bounds over them;
--- each visible key's slot inside the found places; and each chunk's visible keys inside the keys.
+-- each visible key's slot inside the found places; each chunk's visible keys inside the keys;
+-- and what `bin` needs of the visible places (`Binnable`), which the sort only reorders: the
+-- tiles' count, each visible place boxed, and the workers' counts of the places at the visible
+-- keys' slots.
 abbrev pub Sortable :
-    List Worker → (counts keys spare : List ℕ) → (from places : List project-Place) → ℕ → Type 0
-Sortable workers counts keys spare from places visible =
+    List Worker → (counts keys spare : List ℕ) → (from places : List project-Place) → ℕ
+    → List (List ℕ) → (columns rows : ℕ) → Type 0
+Sortable workers counts keys spare from places visible ranges columns rows =
     (0 < length workers) × (length workers ≤ 16)
     × (length (shown 0 counts keys) ≡ visible)
     × (visible ≤ length keys) × (visible ≤ length spare) × (visible ≤ length places)
     × Spans workers (shown 0 counts keys)
     × ((k key : ℕ) → get_elem? (shown 0 counts keys) k ≡ some key → slot key < length from)
     × ((j c : ℕ) → get_elem? counts j ≡ some c → j * chunk + c ≤ length keys)
+    × (columns * rows < 2 ^ 31)
+    × ((k key : ℕ) → get_elem? (shown 0 counts keys) k ≡ some key → (p : project-Place)
+        → get_elem? from (slot key) ≡ some p → BoxedOne ranges columns rows p)
+    × Counted workers ranges (at_slots from (shown 0 counts keys)) columns rows
 
 -- What `Frame::sort` leaves for `Frame::bin` (the frame's invariant between the two): 1 to 16
 -- workers, and the places' facts over the first `visible` places, which are now in depth order.

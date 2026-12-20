@@ -8,7 +8,8 @@
 
 use std::thread;
 
-ghost { from native.List use get_elem? };
+ghost { from native.List use get_elem?, take, drop };
+ghost { from std.List use ◌++◌ };
 
 /// Calls `work(i, &mut parts[i])` for every i, each on a thread of its own (this one does the
 /// last), and returns once all have returned.
@@ -73,6 +74,9 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
 pub fn take<'a, T>(rest: &mut &'a mut [T], len: usize) -> &'a mut [T]
     requires { len ≤ length rest.old.old }
     ensures lengths { length result.old ≡ len × length rest.new.old + len ≡ length rest.old.old }
+    ensures front { result.old ≡ take len rest.old.old }
+    ensures back { rest.new.old ≡ drop len rest.old.old }
+    ensures writes_back { rest.old.new ≡ result.new ++ rest.new.new }
 {
     let all = core::mem::take(rest);
     let (part, others) = all.split_at_mut(len);

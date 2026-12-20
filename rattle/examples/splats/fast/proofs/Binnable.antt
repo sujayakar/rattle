@@ -1,0 +1,327 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Frame::sort` leaves `Binnable`: the sort only reorders the visible places, and touches no
+-- worker's counts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Binnable ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Nat use suc-ne-zero, suc_inj, zero-lt-suc
+from native.Bool use eqb
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ∥∥₁_elim
+from std.Bool use Bool, cond, false, true
+from native.Bridge use le_prop
+from native.List use get_elem?, get_or, length, length-append, length-set, length-take_of_le, set, take, drop, take_left, Perm-length-eq
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Option use Option, none, some
+from Rattle.fast.types use Worker, project-Place
+from Rattle.fast.specs.Stages use BoxedOne, Counted, SameCounts, at_one, at_slots, listed, shown, slot, tally
+from Rattle.fast.crate.proofs.Frame use listed_length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_take, has_some
+
+-- ---- Workers with the same counts.
+
+pub same_refl : (l : List Worker) → SameCounts l l
+same_refl l = (refl, λ i x y hx hy. let e : x ≡ y = grind only (hx, hy) in ap (λ z. z.counts) e)
+
+cons_counts : (w v : Worker) (l m : List Worker) → w.counts ≡ v.counts
+    → ((i : ℕ) (x y : Worker) → get_elem? l i ≡ some x → get_elem? m i ≡ some y → x.counts ≡ y.counts)
+    → (i : ℕ) (x y : Worker) → get_elem? (w ∷ l) i ≡ some x → get_elem? (v ∷ m) i ≡ some y
+    → x.counts ≡ y.counts
+cons_counts w v l m c rest zero x y hx hy =
+    let ex : w ≡ x = grind only hx in
+    let ey : v ≡ y = grind only hy in
+    ap (λ z. z.counts) (sym ex) ∙ c ∙ ap (λ z. z.counts) ey
+cons_counts w v l m c rest (suc i) x y hx hy = rest i x y hx hy
+
+pub same_cons : (w v : Worker) (l m : List Worker) → w.counts ≡ v.counts → SameCounts l m
+    → SameCounts (w ∷ l) (v ∷ m)
+same_cons w v l m c s = (ap suc s.0, cons_counts w v l m c s.1)
+
+pub same_trans : (a b c : List Worker) → SameCounts a b → SameCounts b c → SameCounts a c
+same_trans a b c s t =
+    ( s.0 ∙ t.0
+    , λ i x z hx hz.
+        let lt : i < length b = subst (λ n. i < n) s.0 (at_bound a i hx) in
+        let found = has_some b i lt in
+        s.1 i x found.0 hx found.1 ∙ t.1 i found.0 z found.1 hz )
+
+pub same_set : (l : List Worker) (j : ℕ) (w' : Worker)
+    → ((w : Worker) → get_elem? l j ≡ some w → w.counts ≡ w'.counts)
+    → SameCounts l (set l j w')
+same_set l j w' h =
+    ( sym (length-set l j w')
+    , λ i x y hx hy. elim (at_set l j i w' hy) [
+        inl same ↦ h x (subst (λ n. get_elem? l n ≡ some x) same.0 hx) ∙ ap (λ z. z.counts) (sym same.1)
+      | inr other ↦ let e : x ≡ y = grind only (hx, other.1) in ap (λ z. z.counts) e
+      ] )
+
+same_prefix : (p : ℕ) (l a : List Worker) → SameCounts (take p l) a → SameCounts l (a ++ drop p l)
+same_prefix zero l [] _ = same_refl l
+same_prefix zero _ (_ ∷ a) s = absurd (suc-ne-zero (length a) (sym s.0))
+same_prefix (suc _) [] [] _ = same_refl []
+same_prefix (suc _) [] (_ ∷ a) s = absurd (suc-ne-zero (length a) (sym s.0))
+same_prefix (suc p) (w ∷ l) [] s = absurd (suc-ne-zero (length (take p l)) s.0)
+same_prefix (suc p) (w ∷ l) (v ∷ a) s =
+    same_cons w v l (a ++ drop p l) (s.1 0 w v refl refl)
+      (same_prefix p l a (suc_inj s.0, λ i x y hx hy. s.1 (suc i) x y hx hy))
+
+tally_same : (a b : List Worker) → SameCounts a b → (t : ℕ) → tally a t ≡ tally b t
+tally_same [] [] _ _ = refl
+tally_same [] (_ ∷ b) s _ = absurd (suc-ne-zero (length b) (sym s.0))
+tally_same (_ ∷ a) [] s _ = absurd (suc-ne-zero (length a) s.0)
+tally_same (w ∷ a) (v ∷ b) s t =
+    ap (λ cs. get_or cs t 0 + tally a t) (s.1 0 w v refl refl)
+    ∙ ap (λ n. get_or v.counts t 0 + n) (tally_same a b (suc_inj s.0, λ i x y hx hy. s.1 (suc i) x y hx hy) t)
+
+counted_move : (a b : List Worker) (ranges : List (List ℕ)) (places : List project-Place) (columns rows : ℕ)
+    → SameCounts a b → Counted a ranges places columns rows → Counted b ranges places columns rows
+counted_move a b ranges places columns rows s c =
+    ( λ i w hw.
+        let lt : i < length a = subst (λ n. i < n) (sym s.0) (at_bound b i hw) in
+        let found = has_some a i lt in
+        subst (λ cs. columns * rows ≤ length cs) (s.1 i found.0 w found.1 hw) (c.0 i found.0 found.1)
+    , λ tx ty bx bty. sym (tally_same a b s (ty * columns + tx)) ∙ c.1 tx ty bx bty )
+
+-- ---- Where a key of a permutation is in the other list: by counting it, which is a number.
+
+abbrev occurs : ℕ → List ℕ → ℕ
+occurs _ [] = 0
+occurs key (x ∷ rest) = cond (eqb x key) 1 0 + occurs key rest
+
+occurs_step : (key x : ℕ) (rest : List ℕ) → occurs key (x ∷ rest) ≡ cond (eqb x key) 1 0 + occurs key rest
+occurs_step _ _ _ = refl
+
+occurs_at : (list : List ℕ) (k key : ℕ) → get_elem? list k ≡ some key → 0 < occurs key list
+occurs_at [] _ _ h = absurd (grind only h)
+occurs_at (x ∷ rest) zero key h =
+    let e : x ≡ key = grind only h in
+    let one : eqb x key ≡ true = grind only e in
+    omega (occurs_step key x rest, ap {B = ℕ} (λ b. cond b 1 0) one)
+occurs_at (x ∷ rest) (suc k) key h = omega (occurs_step key x rest, occurs_at rest k key h)
+
+occurs_perm : (key : ℕ) {s t : List ℕ} → Permᴰ s t → occurs key s ≡ occurs key t
+occurs_perm _ Permᴰ.nil = refl
+occurs_perm key (Permᴰ.cons {a} {b} {l₁} {l₂} same rest) =
+    omega (occurs_step key a l₁, occurs_step key b l₂, ap {B = ℕ} (λ z. cond (eqb z key) 1 0) same,
+      occurs_perm key rest)
+occurs_perm key (Permᴰ.swap {a} {b} {a'} {b'} {l} one other) =
+    let f : ℕ → ℕ = λ z. cond (eqb z key) 1 0 in
+    omega (occurs_step key a (b ∷ l), occurs_step key b l, occurs_step key a' (b' ∷ l),
+      occurs_step key b' l, ap f one, ap f other)
+occurs_perm key (Permᴰ.trans first second) = occurs_perm key first ∙ occurs_perm key second
+
+occurs_case : (x key : ℕ) (rest : List ℕ) (b : Bool) → eqb x key ≡ b → 0 < occurs key (x ∷ rest)
+    → (0 < occurs key rest → (k : ℕ) × (get_elem? rest k ≡ some key))
+    → (k : ℕ) × (get_elem? (x ∷ rest) k ≡ some key)
+occurs_case x key rest true is _ _ = let e : x ≡ key = grind only is in (0, ap some e)
+occurs_case x key rest false is h later =
+    let found = later (omega (h, occurs_step key x rest, ap {B = ℕ} (λ b. cond b 1 0) is)) in
+    (suc found.0, found.1)
+
+occurs_find : (list : List ℕ) (key : ℕ) → 0 < occurs key list → (k : ℕ) × (get_elem? list k ≡ some key)
+occurs_find [] _ h = absurd (omega only h)
+occurs_find (x ∷ rest) key h = occurs_case x key rest (eqb x key) refl h (occurs_find rest key)
+
+-- ---- The places at the keys' slots.
+
+abbrev AllIn : List project-Place → List ℕ → Type 0
+AllIn from keys = (k key : ℕ) → get_elem? keys k ≡ some key → slot key < length from
+
+at_slots_length : (from : List project-Place) (keys : List ℕ) → AllIn from keys
+    → length (at_slots from keys) ≡ length keys
+at_slots_length _ [] _ = refl
+at_slots_length from (key ∷ rest) inside =
+    let found = has_some from (slot key) (inside 0 key refl) in
+    ap (λ o. length (at_one o (at_slots from rest))) found.1
+    ∙ ap suc (at_slots_length from rest (λ k key' h. inside (suc k) key' h))
+
+at_slots_at : (from : List project-Place) (keys : List ℕ) → AllIn from keys
+    → (i key : ℕ) → get_elem? keys i ≡ some key → get_elem? (at_slots from keys) i ≡ get_elem? from (slot key)
+at_slots_at _ [] _ _ _ h = absurd (grind only h)
+at_slots_at from (k0 ∷ rest) inside zero key h =
+    let found = has_some from (slot k0) (inside 0 k0 refl) in
+    let e : k0 ≡ key = grind only h in
+    ap (λ o. get_elem? (at_one o (at_slots from rest)) 0) found.1 ∙ sym found.1
+    ∙ ap (λ z. get_elem? from (slot z)) e
+at_slots_at from (k0 ∷ rest) inside (suc i) key h =
+    let found = has_some from (slot k0) (inside 0 k0 refl) in
+    ap (λ o. get_elem? (at_one o (at_slots from rest)) (suc i)) found.1
+    ∙ at_slots_at from rest (λ k key' h'. inside (suc k) key' h') i key h
+
+perm_refl : (l : List project-Place) → Permᴰ l l
+perm_refl [] = Permᴰ.nil
+perm_refl (x ∷ rest) = Permᴰ.cons refl (perm_refl rest)
+
+one_cons : (o : Option project-Place) {l m : List project-Place} → Permᴰ l m → Permᴰ (at_one o l) (at_one o m)
+one_cons (some _) h = Permᴰ.cons refl h
+one_cons none h = h
+
+one_swap : (o q : Option project-Place) (l : List project-Place)
+    → Permᴰ (at_one o (at_one q l)) (at_one q (at_one o l))
+one_swap (some _) (some _) _ = Permᴰ.swap refl refl
+one_swap (some p) none l = perm_refl (p ∷ l)
+one_swap none (some q) l = perm_refl (q ∷ l)
+one_swap none none l = perm_refl l
+
+perm_at_slots : (from : List project-Place) {s t : List ℕ} → Permᴰ s t → Permᴰ (at_slots from s) (at_slots from t)
+perm_at_slots _ Permᴰ.nil = Permᴰ.nil
+perm_at_slots from (Permᴰ.cons {a} {b} {l₁} {l₂} same rest) =
+    subst (λ z. Permᴰ (at_slots from (a ∷ l₁)) (at_one (get_elem? from (slot z)) (at_slots from l₂))) same
+      (one_cons (get_elem? from (slot a)) (perm_at_slots from rest))
+perm_at_slots from (Permᴰ.swap {a} {b} {a'} {b'} {l} one other) =
+    let g : ℕ → Option project-Place = λ z. get_elem? from (slot z) in
+    let L = at_slots from l in
+    subst (λ z. Permᴰ (at_one (g a) (at_one (g b) L)) (at_one (g z) (at_one (g b') L))) other
+      (subst (λ z. Permᴰ (at_one (g a) (at_one (g b) L)) (at_one (g b) (at_one (g z) L))) one
+        (one_swap (g a) (g b) L))
+perm_at_slots from (Permᴰ.trans first second) =
+    Permᴰ.trans (perm_at_slots from first) (perm_at_slots from second)
+
+ext_at : (s t : List project-Place) → length s ≡ length t
+    → ((i : ℕ) → i < length s → get_elem? s i ≡ get_elem? t i) → s ≡ t
+ext_at [] [] _ _ = refl
+ext_at [] (_ ∷ t) e _ = absurd (suc-ne-zero (length t) (sym e))
+ext_at (_ ∷ s) [] e _ = absurd (suc-ne-zero (length s) e)
+ext_at (x ∷ s) (y ∷ t) e h =
+    let head : x ≡ y = grind only (h 0 (zero-lt-suc (length s))) in
+    let tail : s ≡ t = ext_at s t (suc_inj e) (λ i b. h (suc i) (omega only b)) in
+    λ i. head i ∷ tail i
+
+-- ---- `Frame::sort`.
+
+pub impl-Frame-sort-returns-clause-binnable {𝓁} : needs.impl-Frame-sort-returns-clause-binnable-goal {𝓁}
+impl-Frame-sort-returns-clause-binnable known =
+    let r = known.requires.ready in
+    let visible = known.args.self.old.visible in
+    let from = known.args.self.old.found_places in
+    let ranges = known.args.self.old.ranges in
+    let columns = known.args.self.old.columns in
+    let rows = known.args.self.old.rows in
+    -- The workers: worker 0 refolded with its own counts, then `sort`'s, which keeps counts.
+    let w0 = known.args.self.old.workers in
+    let first = known.borrow-first.new in
+    let x0 : known.deref_mut-first.result.old ≡ w0 = known.deref_mut-first.ensures.before in
+    let x1 : known.deref_mut.result.old ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.before in
+    let x2 : known.deref_mut-first.result.new ≡ known.borrow-deref_mut.new = known.deref_mut-first.ensures.after in
+    let w1_is : known.deref_mut.result.old ≡ set w0 0 first =
+      x1 ∙ sym x2 ∙ known.end-value ∙ ap (λ l. set l 0 first) x0 in
+    let s01 : SameCounts w0 known.deref_mut.result.old =
+      subst (SameCounts w0) (sym w1_is) (same_set w0 0 first (λ w hw.
+        let at0 : get_elem? known.deref_mut-first.result.old 0 ≡ some w = ap (λ l. get_elem? l 0) x0 ∙ hw in
+        let e : known.element-value-4.value ≡ w = grind only (known.element-value-4.is, at0) in
+        ap (λ z. z.counts) (sym e) ∙ sym (ap (λ z. z.counts) known.end-first))) in
+    let lend = known.index.ensures.value in
+    let sorted_counts : SameCounts (take known.if-visible-lt100000.parts known.deref_mut.result.old) known.borrow.new =
+      subst (λ l. SameCounts l known.borrow.new) lend.0 known.sort-in_spare.ensures.counts in
+    let w_new : known.borrow-deref_mut-2.new
+        ≡ known.borrow.new ++ drop known.if-visible-lt100000.parts known.deref_mut.result.old =
+      sym known.deref_mut.ensures.after ∙ lend.1 ∙ ap (λ l. l ++ drop known.if-visible-lt100000.parts known.deref_mut.result.old) known.end-value-2 in
+    let s12 = same_prefix known.if-visible-lt100000.parts known.deref_mut.result.old known.borrow.new sorted_counts in
+    let workers : SameCounts w0 known.borrow-deref_mut-2.new =
+      subst (SameCounts w0) (sym w_new) (same_trans _ _ _ s01 s12) in
+    -- The places: the first `visible` are the gathered ones.
+    let g = known.borrow-2.new in
+    let p_lend = known.index-3.ensures.value in
+    let p0 : known.deref_mut-4.result.old ≡ known.args.self.old.places = known.deref_mut-4.ensures.before in
+    let len_old : length known.index-3.result.old ≡ visible =
+      ap length (p_lend.0 ∙ ap (take visible) p0) ∙ length-take_of_le visible known.args.self.old.places r.5 in
+    let len_g : length g ≡ visible = known.gather.ensures.same_length ∙ len_old in
+    let rest = drop visible known.deref_mut-4.result.old in
+    let p_new : known.borrow-deref_mut-5.new ≡ g ++ rest =
+      sym known.deref_mut-4.ensures.after ∙ p_lend.1 ∙ ap (λ l. l ++ rest) known.end-value-3 in
+    let front : take visible known.borrow-deref_mut-5.new ≡ g =
+      ap (take visible) p_new ∙ subst (λ n. take n (g ++ rest) ≡ g) len_g (take_left g rest) in
+    -- The sorted keys, and the visible keys as `Sortable` names them.
+    let spare = known.deref_mut-3.result.new in
+    let keys = known.deref_mut-2.result.new in
+    let sorted = take visible (cond known.sort-in_spare.result spare keys) in
+    let named : known.if-in_spare.sorted.now ≡ cond known.sort-in_spare.result spare keys =
+      elim known.if-in_spare.branch [
+        inl way ↦
+          ap (λ s. s.now) way.sorted-is ∙ ap (λ s. s.now) way.index-sorted.ensures.value
+          ∙ way.deref-then-in_spare.ensures.value ∙ sym known.deref_mut-3.ensures.after
+          ∙ sym (ap (λ b. cond b spare keys) way.if-in_spare.is)
+      | inr way ↦
+          ap (λ s. s.now) way.sorted-is ∙ ap (λ s. s.now) way.index-sorted-else-in_spare.ensures.value
+          ∙ way.deref-else-in_spare.ensures.value ∙ sym known.deref_mut-2.ensures.after
+          ∙ sym (ap (λ b. cond b spare keys) way.if-in_spare.is)
+      ] in
+    let shown_old = shown 0 known.args.self.old.found_counts known.args.self.old.keys in
+    let ks : shown 0 known.deref-5.result.now known.deref_mut-2.result.old ≡ shown_old =
+      ap (λ c. shown 0 c known.deref_mut-2.result.old) known.deref-5.ensures.value
+      ∙ ap (λ ks. shown 0 known.args.self.old.found_counts ks) known.deref_mut-2.ensures.before in
+    let stage = known.sort-in_spare.ensures.stage in
+    let len_sorted : length sorted ≡ visible =
+      sym (Perm-length-eq stage.0) ∙ ap length ks ∙ r.2 in
+    let from_is : known.index-2.result.now ≡ from =
+      ap (λ s. s.now) known.index-2.ensures.value ∙ known.deref-6.ensures.value in
+    -- A sorted key is a visible key.
+    let seen : (k key : ℕ) → get_elem? sorted k ≡ some key → (j : ℕ) × (get_elem? shown_old j ≡ some key) =
+      λ k key at.
+        let many : 0 < occurs key shown_old =
+          ∥∥₁_elim stage.0 le_prop (λ d.
+            omega (occurs_at sorted k key at, occurs_perm key d, ap (occurs key) ks)) in
+        occurs_find shown_old key many in
+    let inside : AllIn from sorted = λ k key at. let j = seen k key at in r.7 j.0 key j.1 in
+    -- The gathered place k is the found place at sorted key k's slot.
+    let gathered : (k : ℕ) (p : project-Place) → get_elem? g k ≡ some p
+        → (key : ℕ) × (get_elem? sorted k ≡ some key) × (get_elem? from (slot key) ≡ some p) =
+      λ k p at.
+        let k_lt : k < visible = subst (λ n. k < n) len_g (at_bound g k at) in
+        let key = has_some sorted k (subst (λ n. k < n) (sym len_sorted) k_lt) in
+        let at_s : get_elem? known.if-in_spare.sorted.now k ≡ some key.0 =
+          ap (λ l. get_elem? l k) named ∙ sym (at_take (cond known.sort-in_spare.result spare keys) visible k k_lt)
+          ∙ key.1 in
+        (key.0, key.1, ap (λ l. get_elem? l (slot key.0)) (sym from_is) ∙ known.gather.ensures.gathered k key.0 at_s p at) in
+    let g_is : g ≡ at_slots from sorted =
+      ext_at g (at_slots from sorted) (len_g ∙ sym len_sorted ∙ sym (at_slots_length from sorted inside))
+        (λ i lt.
+          let p = has_some g i lt in
+          let it = gathered i p.0 p.1 in
+          p.1 ∙ sym it.2 ∙ sym (at_slots_at from sorted inside i it.0 it.1)) in
+    let counted_g : Counted known.borrow-deref_mut-2.new ranges g columns rows =
+      let c = counted_move w0 known.borrow-deref_mut-2.new ranges (at_slots from shown_old) columns rows workers r.11 in
+      ( c.0
+      , λ tx ty bx bty.
+          let same_len : length (listed ranges (at_slots from shown_old) tx ty) ≤ length (listed ranges g tx ty) =
+            ∥∥₁_elim stage.0 le_prop (λ d.
+              let moved = perm_at_slots from (subst (λ l. Permᴰ l sorted) ks d) in
+              omega (listed_length ranges tx ty moved, ap (λ l. length (listed ranges l tx ty)) g_is)) in
+          let same_len' : length (listed ranges g tx ty) ≤ length (listed ranges (at_slots from shown_old) tx ty) =
+            ∥∥₁_elim stage.0 le_prop (λ d.
+              let moved = perm_at_slots from (subst (λ l. Permᴰ l sorted) ks d) in
+              omega (listed_length ranges tx ty moved, ap (λ l. length (listed ranges l tx ty)) g_is)) in
+          omega (c.1 tx ty bx bty, same_len, same_len') ) in
+    let se = known.end-self in
+    let n_workers : known.args.self.new.workers ≡ known.borrow-deref_mut-2.new = ap (λ s. s.workers) se in
+    let n_places : known.args.self.new.places ≡ known.borrow-deref_mut-5.new = ap (λ s. s.places) se in
+    let n_visible : known.args.self.new.visible ≡ visible = ap (λ s. s.visible) se in
+    let n_ranges : known.args.self.new.ranges ≡ ranges = ap (λ s. s.ranges) se in
+    let n_columns : known.args.self.new.columns ≡ columns = ap (λ s. s.columns) se in
+    let n_rows : known.args.self.new.rows ≡ rows = ap (λ s. s.rows) se in
+    let boxed : (k : ℕ) (p : project-Place) → get_elem? g k ≡ some p → BoxedOne ranges columns rows p =
+      λ k p at. let it = gathered k p at in let j = seen k it.0 it.1 in r.10 j.0 it.0 j.1 p it.2 in
+    let front' : take known.args.self.new.visible known.args.self.new.places ≡ g =
+      ap (λ v. take v known.args.self.new.places) n_visible ∙ ap (take visible) n_places ∙ front in
+    let n_area : known.args.self.new.columns * known.args.self.new.rows ≡ columns * rows =
+      ap (λ s. s.columns * s.rows) se in
+    ( omega (workers.0, r.0, ap length n_workers)
+    , omega (workers.0, r.1, ap length n_workers)
+    , omega (r.9, n_area)
+    , omega (ap length p_new, length-append g rest, len_g, n_visible, ap length n_places)
+    , subst (λ l. (k : ℕ) (p : project-Place) → get_elem? l k ≡ some p
+          → BoxedOne known.args.self.new.ranges known.args.self.new.columns known.args.self.new.rows p) (sym front')
+        (subst (λ a. (k : ℕ) (p : project-Place) → get_elem? g k ≡ some p → BoxedOne a known.args.self.new.columns known.args.self.new.rows p) (sym n_ranges)
+          (subst (λ b. (k : ℕ) (p : project-Place) → get_elem? g k ≡ some p → BoxedOne ranges b known.args.self.new.rows p) (sym n_columns)
+            (subst (λ c. (k : ℕ) (p : project-Place) → get_elem? g k ≡ some p → BoxedOne ranges columns c p) (sym n_rows) boxed)))
+    , subst (λ l. Counted known.args.self.new.workers known.args.self.new.ranges l known.args.self.new.columns known.args.self.new.rows) (sym front')
+        (subst (λ w. Counted w known.args.self.new.ranges g known.args.self.new.columns known.args.self.new.rows) (sym n_workers)
+          (subst (λ a. Counted known.borrow-deref_mut-2.new a g known.args.self.new.columns known.args.self.new.rows) (sym n_ranges)
+            (subst (λ b. Counted known.borrow-deref_mut-2.new ranges g b known.args.self.new.rows) (sym n_columns)
+              (subst (λ c. Counted known.borrow-deref_mut-2.new ranges g columns c) (sym n_rows) counted_g))))
+    )

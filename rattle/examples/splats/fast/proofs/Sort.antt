@@ -13,6 +13,7 @@ from native.Bits use two-pow-le-two-pow, two-pow-pos
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr
 from Rattle.fast.specs.Stages use shown
+from Rattle.fast.crate.proofs.Binnable use same_refl
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 
 -- At most 12 bits a digit: 1 pass of up to 12 bits, 2 of up to 24, or 3 of up to 32.
@@ -44,7 +45,7 @@ bins-sort-loop-pass-init known =
     let p : 2 ^ w.result ≤ 2 ^ 12 = two-pow-le-two-pow w.result 12 wide.0 in
     let r : 2 ^ w.result % 4294967296 ≡ 2 ^ w.result = mod-eq_of_lt (omega p) in
     let q : 1 * 2 ^ w.result ≡ 2 ^ w.result = omega in
-    (omega, wide.1, wide.0, omega (m.is, r, p, q), refl, refl)
+    (omega, wide.1, wide.0, omega (m.is, r, p, q), refl, refl, same_refl known.args.workers.old)
 
 pub bins-sort-overflow_sub-mask {𝓁} : needs.bins-sort-overflow_sub-mask-goal {𝓁}
 bins-sort-overflow_sub-mask known =
@@ -133,3 +134,4 @@ bins-sort-overflow_mul-j-then-pass-eq0 known =
     let c = has_some known.args.counts.now known.loop-j.j below in
     let fits = known.requires.chunked known.loop-j.j c.0 c.1 in
     omega (fits, known.ranges.keys-length)
+

@@ -1,0 +1,385 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `bins::bin`'s bands: each worker's first and last rows are at most `rows`, so the starts of
+-- its tiles are inside `starts`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bands ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌, max
+from native.Nat use mul-le-mul_right
+from native.List use get_elem?, length, length-set, set, take, drop
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from std.Option use some, some-injective
+from Rattle.fast.types use Worker
+from Rattle.fast.crate.invariants use Banded, Below, Chained, Ends, Rising, Started
+from Rattle.fast.crate.proofs.Draw use get_drop, get_take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same
+
+-- Setting worker i leaves the workers before it.
+banded_set : (rows : ℕ) (ws : List Worker) (i : ℕ) (x : Worker) → Banded rows ws i
+    → Banded rows (set ws i x) i
+banded_set rows ws i x b j w lt h = elim (at_set ws i j x h) [
+    inl same ↦ absurd (omega (same.0, lt))
+  | inr other ↦ b j w lt other.1
+  ]
+
+-- Worker i, once set, is the one set.
+set_here : (ws : List Worker) (i : ℕ) (x w : Worker) → get_elem? (set ws i x) i ≡ some w → w ≡ x
+set_here ws i x w h = elim (at_set ws i i x h) [
+    inl same ↦ same.1
+  | inr other ↦ absurd (other.0 refl)
+  ]
+
+-- Setting worker i within bounds adds it to the band.
+banded_extend : (rows : ℕ) (ws : List Worker) (i : ℕ) (x : Worker) → Banded rows ws i
+    → x.at ≤ rows → x.count ≤ rows → Banded rows (set ws i x) (i + 1)
+banded_extend rows ws i x b a c j w lt h = elim (at_set ws i j x h) [
+    inl same ↦ let e : w ≡ x = same.1 in (omega (a, ap (λ v. v.at) e), omega (c, ap (λ v. v.count) e))
+  | inr other ↦ b j w (omega (lt, other.0)) other.1
+  ]
+
+banded_next : (rows : ℕ) (ws : List Worker) (i n : ℕ) (x : Worker) → Banded rows ws i
+    → x.at ≤ rows → x.count ≤ rows → n ≡ i + 1 → Banded rows (set ws i x) n
+banded_next rows ws i n x b a c e j w lt h = banded_extend rows ws i x b a c j w (omega (lt, e)) h
+
+-- Setting worker i keeps the chain of the workers before it.
+chained_set : (ws : List Worker) (i : ℕ) (x : Worker) → Chained ws i → Chained (set ws i x) i
+chained_set ws i x c j w v lt hw hv = elim (at_set ws i j x hw) [
+    inl same ↦ absurd (omega (same.0, lt))
+  | inr ow ↦ elim (at_set ws i (j + 1) x hv) [
+        inl same ↦ absurd (omega (same.0, lt))
+      | inr ov ↦ c j w v lt ow.1 ov.1
+      ]
+  ]
+
+started_set : (ws : List Worker) (i r : ℕ) (x : Worker) → Started ws i r → Started (set ws i x) i r
+started_set ws i r x st =
+    ( st.0
+    , λ w lt h. elim (at_set ws i 0 x h) [
+          inl same ↦ absurd (omega (same.0, lt))
+        | inr o ↦ st.1 w lt o.1
+        ]
+    , λ j w e h. elim (at_set ws i j x h) [
+          inl same ↦ absurd (omega (same.0, e))
+        | inr o ↦ st.2 j w e o.1
+        ] )
+
+-- Worker i, set to start where the last ended and to end no lower, extends the chain.
+chained_step : (ws : List Worker) (i r : ℕ) (x : Worker) → Chained ws i → Started ws i r
+    → x.at ≡ r → r ≤ x.count → Chained (set ws i x) (i + 1)
+chained_step ws i r x c st a le j w v lt hw hv = elim (at_set ws i (j + 1) x hv) [
+    inl at_i ↦ elim (at_set ws i j x hw) [
+        inl both ↦ absurd (omega (both.0, at_i.0))
+      | inr ow ↦
+          let s = st.2 j w (omega (at_i.0)) ow.1 in
+          let ev : v ≡ x = at_i.1 in
+          (omega (ap (λ u. u.at) ev, a, s.0), s.1)
+      ]
+  | inr ov ↦ elim (at_set ws i j x hw) [
+        inl at_j ↦ absurd (omega (at_j.0, lt, ov.0))
+      | inr ow ↦ c j w v (omega (lt, ov.0)) ow.1 ov.1
+      ]
+  ]
+
+started_step : (ws : List Worker) (i r : ℕ) (x : Worker) → Started ws i r
+    → x.at ≡ r → r ≤ x.count → Started (set ws i x) (i + 1) x.count
+started_step ws i r x st a le =
+    ( λ e. absurd (omega e)
+    , λ w lt h. elim (at_set ws i 0 x h) [
+          inl same ↦ let ew : w ≡ x = same.1 in
+            let z : r ≡ 0 = st.0 (omega (same.0)) in omega (ap (λ u. u.at) ew, a, z)
+        | inr o ↦ st.1 w (omega (o.0)) o.1
+        ]
+    , λ j w e h. let ji : j ≡ i = omega e in
+        let ew : w ≡ x = set_here ws i x w (subst (λ k. get_elem? (set ws i x) k ≡ some w) ji h) in
+        (ap (λ u. u.count) ew, omega (ap (λ u. u.at) ew, ap (λ u. u.count) ew, a, le)) )
+
+started_next : (ws : List Worker) (i n r : ℕ) (x : Worker) → Started ws i r
+    → x.at ≡ r → r ≤ x.count → n ≡ i + 1 → Started (set ws i x) n x.count
+started_next ws i n r x st a le e = subst (λ k. Started (set ws i x) k x.count) (sym e) (started_step ws i r x st a le)
+
+pub bins-bin-loop-row-init {𝓁} : needs.bins-bin-loop-row-init-goal {𝓁}
+bins-bin-loop-row-init known =
+    let inv = known.loop-i-2.invariant in
+    ( inv.1
+    , banded_set _ known.loop-i-2.workers known.loop-i-2.i _ inv.2
+    , λ w h. let e = set_here known.loop-i-2.workers known.loop-i-2.i _ w h in
+        omega (inv.1, ap (λ v. v.at) e)
+    , inv.3
+    , chained_set known.loop-i-2.workers known.loop-i-2.i _ inv.4
+    , started_set known.loop-i-2.workers known.loop-i-2.i known.loop-i-2.row _ inv.5
+    , λ w h. let e = set_here known.loop-i-2.workers known.loop-i-2.i _ w h in ap (λ v. v.at) e
+    , omega tt
+    , inv.6 )
+
+pub bins-bin-loop-i-2-preserved {𝓁} : needs.bins-bin-loop-i-2-preserved-goal {𝓁}
+bins-bin-loop-i-2-preserved known =
+    let inv = known.loop-i-2.invariant in
+    let rinv = known.loop-row.invariant in
+    let at_ok : known.element-workers-2.value.at ≤ known.args.rows_count =
+      rinv.2 known.element-workers-2.value known.element-workers-2.is in
+    let at_is : known.element-workers-2.value.at ≡ known.loop-i-2.row =
+      rinv.6 known.element-workers-2.value known.element-workers-2.is in
+    let e1 : known.i.result ≡ known.loop-i-2.i + 1 = known.i.is in
+    ( omega (known.i.is, known.loop-i-2-test.is)
+    , rinv.0
+    , banded_next _ _ known.loop-i-2.i _ _ rinv.1 at_ok rinv.0 known.i.is
+    , rinv.3
+    , subst (Chained _) (sym e1) (chained_step _ known.loop-i-2.i known.loop-i-2.row _ rinv.4 rinv.5 at_is rinv.7)
+    , started_next _ known.loop-i-2.i _ known.loop-i-2.row _ rinv.5 at_is rinv.7 e1
+    , rinv.8 )
+
+-- The workers left after the first: the chain, and the last ending no lower than it starts,
+-- carry over.
+shifted : (l m : List Worker) (j : ℕ) (w : Worker) → m ≡ drop 1 l → get_elem? m j ≡ some w
+    → get_elem? l (j + 1) ≡ some w
+shifted l m j w e h =
+    let k : 1 + j ≡ j + 1 = omega tt in
+    sym (ap (get_elem? l) k) ∙ sym (get_drop l 1 j) ∙ ap (λ n. get_elem? n j) (sym e) ∙ h
+
+chained_drop : (l m : List Worker) → m ≡ drop 1 l → length m + 1 ≡ length l
+    → Chained l (length l) → Chained m (length m)
+chained_drop l m e n c j w v lt hw hv =
+    let hv2 : get_elem? l ((j + 1) + 1) ≡ some v = shifted l m (j + 1) v e hv in
+    c (j + 1) w v (omega (lt, n)) (shifted l m j w e hw) hv2
+
+abbrev Last : List Worker → Type 0
+Last ws = (j : ℕ) (w : Worker) → j + 1 ≡ length ws → get_elem? ws j ≡ some w → w.at ≤ w.count
+
+last_drop : (l m : List Worker) → m ≡ drop 1 l → length m + 1 ≡ length l → Last l → Last m
+last_drop l m e n f j w lt h = f (j + 1) w (omega (lt, n)) (shifted l m j w e h)
+
+-- The first worker left starts no lower than it ends.
+first_ordered : (l : List Worker) (w : Worker) → Chained l (length l) → Last l
+    → get_elem? l 0 ≡ some w → w.at ≤ w.count
+first_ordered [] w c f h = absurd (grind only h)
+first_ordered (x ∷ []) w c f h = let one : 0 + 1 ≡ length (x ∷ []) = omega tt in f 0 w one h
+first_ordered (x ∷ y ∷ r) w c f h =
+    let two : 0 + 1 < length (x ∷ y ∷ r) = omega tt in (c 0 w y two h refl).1
+
+-- The worker that `take` lends next is the first of those left, so inside the band.
+first_banded : (rows : ℕ) (ws res : List Worker) (w : Worker) → Banded rows ws (length ws)
+    → res ≡ take 1 ws → get_elem? res 0 ≡ some w → (w.at ≤ rows) × (w.count ≤ rows)
+first_banded rows ws res w b e h =
+    let at : get_elem? ws 0 ≡ some w = get_take ws 1 0 w (ap (λ l. get_elem? l 0) (sym e) ∙ h) in
+    b 0 w (at_bound ws 0 at) at
+
+pub bins-bin-cast-r0 {𝓁} : needs.bins-bin-cast-r0-goal {𝓁}
+bins-bin-cast-r0 known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    omega (b.0, known.ranges.rows_count)
+
+pub bins-bin-cast-r0-2 {𝓁} : needs.bins-bin-cast-r0-2-goal {𝓁}
+bins-bin-cast-r0-2 known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    omega (b.1, known.ranges.rows_count)
+
+-- The band's first row, and its last (at least its first), times the columns, are tiles: inside
+-- `starts`, which has one start a tile and one more.
+band_row : (rows columns r : ℕ) → r ≤ rows → columns * rows < 2 ^ 31 → r * columns ≤ columns * rows
+band_row rows columns r le size = let m : r * columns ≤ rows * columns = mul-le-mul_right columns le in omega (m)
+
+pub bins-bin-overflow_mul-r0 {𝓁} : needs.bins-bin-overflow_mul-r0-goal {𝓁}
+bins-bin-overflow_mul-r0 known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    omega (band_row known.args.rows_count known.args.columns_count _ b.0 known.requires.size, known.requires.size)
+
+pub bins-bin-overflow_mul-max {𝓁} : needs.bins-bin-overflow_mul-max-goal {𝓁}
+bins-bin-overflow_mul-max known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    let m : known.max.result ≤ known.args.rows_count = omega (known.max.ensures.value, b.0, b.1) in
+    omega (band_row known.args.rows_count known.args.columns_count _ m known.requires.size, known.requires.size)
+
+pub bins-bin-in_bounds-value-6 {𝓁} : needs.bins-bin-in_bounds-value-6-goal {𝓁}
+bins-bin-in_bounds-value-6 known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    let s2 = known.deref_mut-2.ensures in
+    let len : length known.deref-2.result.now ≡ known.tiles.result + 1 =
+      ap length (known.deref-2.ensures.value ∙ sym s2.after ∙ known.end-value)
+      ∙ length-set known.deref_mut-2.result.old known.tiles.result known.loop-t.sum
+      ∙ ap length s2.before ∙ known.loop-t.invariant.1 in
+    omega (band_row known.args.rows_count known.args.columns_count _ b.0 known.requires.size, len, known.tiles.is)
+
+pub bins-bin-in_bounds-value-7 {𝓁} : needs.bins-bin-in_bounds-value-7-goal {𝓁}
+bins-bin-in_bounds-value-7 known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    let m : known.max.result ≤ known.args.rows_count = omega (known.max.ensures.value, b.0, b.1) in
+    let s2 = known.deref_mut-2.ensures in
+    let len : length known.deref-3.result.now ≡ known.tiles.result + 1 =
+      ap length (known.deref-3.ensures.value ∙ sym s2.after ∙ known.end-value)
+      ∙ length-set known.deref_mut-2.result.old known.tiles.result known.loop-t.sum
+      ∙ ap length s2.before ∙ known.loop-t.invariant.1 in
+    omega (band_row known.args.rows_count known.args.columns_count _ m known.requires.size, len, known.tiles.is)
+
+-- ---- The starts rise: each is the sum so far, which only grows.
+
+rising_set : (starts : List ℕ) (t sum : ℕ) → Rising starts t → Below starts t sum
+    → Rising (set starts t sum) (t + 1)
+rising_set starts t sum r b a c x y le lt hx hy = elim (at_set starts t c sum hy) [
+    inl at_t ↦ elim (at_set starts t a sum hx) [
+        inl both ↦ omega (ap (λ v. v) both.1, at_t.1)
+      | inr before ↦ omega (b a x (omega (le, at_t.0, before.0)) before.1, at_t.1)
+      ]
+  | inr other ↦ elim (at_set starts t a sum hx) [
+        inl at_a ↦ absurd (omega (le, lt, at_a.0, other.0))
+      | inr before ↦ r a c x y le (omega (lt, other.0)) before.1 other.1
+      ]
+  ]
+
+below_set : (starts : List ℕ) (t sum : ℕ) → Below starts t sum → Below (set starts t sum) (t + 1) sum
+below_set starts t sum b a x lt h = elim (at_set starts t a sum h) [
+    inl at_t ↦ omega (at_t.1)
+  | inr other ↦ b a x (omega (lt, other.0)) other.1
+  ]
+
+-- Setting start t to the sum keeps the first start 0: either it was 0 already, or t is 0 and so
+-- is the sum.
+zero_set : (starts : List ℕ) (n t sum : ℕ) → length starts ≡ n + 1
+    → (0 < t → get_elem? starts 0 ≡ some 0) → (t ≡ 0 → sum ≡ 0) → get_elem? (set starts t sum) 0 ≡ some 0
+zero_set starts n zero sum len z0 z1 =
+    let pos : 0 < length starts = omega (len) in
+    let e : sum ≡ 0 = z1 refl in
+    subst (λ v. get_elem? (set starts 0 sum) 0 ≡ some v) e (at_set_same starts 0 sum pos)
+zero_set starts n (suc t) sum len z0 z1 =
+    let pos : 0 < suc t = omega tt in
+    at_set_other starts (suc t) 0 sum (λ e. omega only e) ∙ z0 pos
+
+pub bins-bin-loop-i-init {𝓁} : needs.bins-bin-loop-i-init-goal {𝓁}
+bins-bin-loop-i-init known =
+    let inv = known.loop-t.invariant in
+    let d = known.deref_mut.ensures in
+    let is : known.borrow-deref_mut.new ≡ set known.loop-t.starts known.loop-t.t known.loop-t.sum =
+      sym d.after ∙ known.end-value ∙ ap (λ l. set l known.loop-t.t known.loop-t.sum) d.before in
+    ( omega tt
+    , omega (known.if-sum.is)
+    , subst (λ l. Rising l (known.loop-t.t + 1)) (sym is) (rising_set _ _ _ inv.2 inv.3)
+    , subst (λ l. Below l (known.loop-t.t + 1) known.loop-t.sum) (sym is) (below_set _ _ _ inv.3)
+    , subst (λ l. get_elem? l 0 ≡ some 0) (sym is) (zero_set _ known.tiles.result _ _ inv.1 inv.4 inv.5) )
+
+pub bins-bin-loop-i-2-init {𝓁} : needs.bins-bin-loop-i-2-init-goal {𝓁}
+bins-bin-loop-i-2-init known =
+    let inv = known.loop-t.invariant in
+    let d = known.deref_mut-2.ensures in
+    let is : known.borrow-deref_mut-2.new ≡ set known.loop-t.starts known.tiles.result known.loop-t.sum =
+      sym d.after ∙ known.end-value ∙ ap (λ l. set l known.tiles.result known.loop-t.sum) d.before in
+    let t_is : known.loop-t.t ≡ known.tiles.result = omega (inv.0, known.loop-t-test.is) in
+    let r : Rising known.loop-t.starts known.tiles.result = subst (Rising known.loop-t.starts) t_is inv.2 in
+    let b : Below known.loop-t.starts known.tiles.result known.loop-t.sum =
+      subst (λ n. Below known.loop-t.starts n known.loop-t.sum) t_is inv.3 in
+    let z0 : 0 < known.tiles.result → get_elem? known.loop-t.starts 0 ≡ some 0 =
+      λ p. let q : 0 < known.loop-t.t = omega (p, t_is) in inv.4 q in
+    let z1 : known.tiles.result ≡ 0 → known.loop-t.sum ≡ 0 =
+      λ p. let q : known.loop-t.t ≡ 0 = omega (p, t_is) in inv.5 q in
+    let below : known.tiles.result < length known.loop-t.starts = omega (inv.1) in
+    let tot : known.loop-t.sum ≡ known.total.result = sym known.total.is in
+    ( omega tt
+    , omega tt
+    , λ j w lt h. absurd (omega lt)
+    , subst (λ l. Rising l (known.tiles.result + 1)) (sym is) (rising_set _ _ _ r b)
+    , λ j w v lt. absurd (omega lt)
+    , ( λ _. refl, λ w lt. absurd (omega lt), λ j w e. absurd (omega e) )
+    , subst (λ l. Ends l known.tiles.result known.total.result) (sym is)
+        ( zero_set known.loop-t.starts known.tiles.result known.tiles.result known.loop-t.sum inv.1 z0 z1
+        , subst (λ v. get_elem? (set known.loop-t.starts known.tiles.result known.loop-t.sum) known.tiles.result ≡ some v)
+            tot (at_set_same known.loop-t.starts known.tiles.result known.loop-t.sum below) ) )
+
+-- A band's first start is at most its last.
+pub bins-bin-overflow_sub-out {𝓁} : needs.bins-bin-overflow_sub-out-goal {𝓁}
+bins-bin-overflow_sub-out known =
+    let b = first_banded known.args.rows_count known.loop-ws.ws.old known.take-worker.result.old
+      known.element-value-2.value known.loop-ws.invariant.0 known.take-worker.ensures.front known.element-value-2.is in
+    let r0 = known.element-value-2.value.at in
+    let m : known.max.result ≤ known.args.rows_count = omega (known.max.ensures.value, b.0, b.1) in
+    let le : r0 ≤ known.max.result = omega (known.max.ensures.value) in
+    let cols = known.args.columns_count in
+    let le_c : r0 * cols ≤ known.max.result * cols = mul-le-mul_right cols le in
+    let inside : known.max.result * cols < known.tiles.result + 1 =
+      omega (band_row known.args.rows_count cols _ m known.requires.size, known.tiles.is) in
+    let s3 : known.deref-2.result.now ≡ known.borrow-deref_mut-2.new = known.deref-2.ensures.value in
+    let s4 : known.deref-3.result.now ≡ known.borrow-deref_mut-2.new = known.deref-3.ensures.value in
+    known.loop-ws.invariant.1 (r0 * cols) (known.max.result * cols) _ _ le_c inside
+      (ap (λ l. get_elem? l (r0 * cols)) (sym s3) ∙ known.element-value-3.is)
+      (ap (λ l. get_elem? l (known.max.result * cols)) (sym s4) ∙ known.element-value-4.is)
+
+-- A band's run of `list` ends inside what is left of it: its last start is at most the total,
+-- where the runs left end.
+pub bins-bin-take-out-requires {𝓁} : needs.bins-bin-take-out-requires-goal {𝓁}
+bins-bin-take-out-requires known =
+    let inv = known.loop-ws.invariant in
+    let ws = known.loop-ws.ws.old in
+    let w = known.element-value-2.value in
+    let at0 : get_elem? ws 0 ≡ some w =
+      get_take ws 1 0 w (ap (λ l. get_elem? l 0) (sym known.take-worker.ensures.front) ∙ known.element-value-2.is) in
+    let b = first_banded known.args.rows_count ws known.take-worker.result.old w inv.0
+      known.take-worker.ensures.front known.element-value-2.is in
+    let ord : w.at ≤ w.count = first_ordered ws w inv.2 inv.4 at0 in
+    let cols = known.args.columns_count in
+    let m : known.max.result ≤ known.args.rows_count = omega (known.max.ensures.value, b.0, b.1) in
+    let inside : known.max.result * cols < known.tiles.result + 1 =
+      omega (band_row known.args.rows_count cols _ m known.requires.size, known.tiles.is) in
+    let s3 : known.deref-2.result.now ≡ known.borrow-deref_mut-2.new = known.deref-2.ensures.value in
+    let s4 : known.deref-3.result.now ≡ known.borrow-deref_mut-2.new = known.deref-3.ensures.value in
+    let h3 = ap (λ l. get_elem? l (w.at * cols)) (sym s3) ∙ known.element-value-3.is in
+    let h4 = ap (λ l. get_elem? l (known.max.result * cols)) (sym s4) ∙ known.element-value-4.is in
+    let lim : known.tiles.result < known.tiles.result + 1 = omega tt in
+    let top : known.element-value-4.value ≤ known.total.result =
+      inv.1 (known.max.result * cols) known.tiles.result _ _ (omega (inside)) lim h4 inv.3.1 in
+    let left : length known.loop-ws.rest.old + known.element-value-3.value ≡ known.total.result =
+      inv.5 w known.element-value-3.value at0 h3 in
+    omega (top, left)
+
+pub bins-bin-loop-ws-preserved {𝓁} : needs.bins-bin-loop-ws-preserved-goal {𝓁}
+bins-bin-loop-ws-preserved known =
+    let inv = known.loop-ws.invariant in
+    let t = known.take-worker.ensures in
+    let ws = known.loop-ws.ws in
+    let nws = known.borrow-take.new.old in
+    let n : length nws + 1 ≡ length ws.old = t.lengths.1 in
+    let w = known.element-value-2.value in
+    let at0 : get_elem? ws.old 0 ≡ some w =
+      get_take ws.old 1 0 w (ap (λ l. get_elem? l 0) (sym t.front) ∙ known.element-value-2.is) in
+    let b = first_banded known.args.rows_count ws.old known.take-worker.result.old w inv.0
+      t.front known.element-value-2.is in
+    let ord : w.at ≤ w.count = first_ordered ws.old w inv.2 inv.4 at0 in
+    let cols = known.args.columns_count in
+    let mx : known.max.result ≡ w.count = omega (known.max.ensures.value, ord) in
+    let m : known.max.result ≤ known.args.rows_count = omega (known.max.ensures.value, b.0, b.1) in
+    let inside : known.max.result * cols < known.tiles.result + 1 =
+      omega (band_row known.args.rows_count cols _ m known.requires.size, known.tiles.is) in
+    let le_c : w.at * cols ≤ known.max.result * cols = mul-le-mul_right cols (omega (known.max.ensures.value)) in
+    let s3 : known.deref-2.result.now ≡ known.borrow-deref_mut-2.new = known.deref-2.ensures.value in
+    let s4 : known.deref-3.result.now ≡ known.borrow-deref_mut-2.new = known.deref-3.ensures.value in
+    let h3 = ap (λ l. get_elem? l (w.at * cols)) (sym s3) ∙ known.element-value-3.is in
+    let h4 = ap (λ l. get_elem? l (known.max.result * cols)) (sym s4) ∙ known.element-value-4.is in
+    let rises : known.element-value-3.value ≤ known.element-value-4.value =
+      inv.1 (w.at * cols) (known.max.result * cols) _ _ le_c inside h3 h4 in
+    let left : length known.loop-ws.rest.old + known.element-value-3.value ≡ known.total.result =
+      inv.5 w known.element-value-3.value at0 h3 in
+    let took = known.take-out.ensures.lengths.1 in
+    ( λ j w lt h.
+        let at : get_elem? ws.old (1 + j) ≡ some w =
+          sym (get_drop ws.old 1 j) ∙ ap (λ l. get_elem? l j) (sym t.back) ∙ h in
+        inv.0 (1 + j) w (omega (lt, t.lengths.1)) at
+    , inv.1
+    , chained_drop ws.old nws t.back n inv.2
+    , inv.3
+    , last_drop ws.old nws t.back n inv.4
+    , λ v s hv hs.
+        let hv1 : get_elem? ws.old (0 + 1) ≡ some v = shifted ws.old nws 0 v t.back hv in
+        let two : 0 + 1 < length ws.old = omega (at_bound nws 0 hv, n) in
+        let c = inv.2 0 w v two at0 hv1 in
+        let same : v.at * cols ≡ known.max.result * cols = ap (λ r. r * cols) (c.0 ∙ sym mx) in
+        let hs4 : get_elem? known.borrow-deref_mut-2.new (known.max.result * cols) ≡ some s =
+          subst (λ k. get_elem? known.borrow-deref_mut-2.new k ≡ some s) same hs in
+        let eq : s ≡ known.element-value-4.value = some-injective s known.element-value-4.value (sym hs4 ∙ h4) in
+        omega (eq, took, rises, left) )

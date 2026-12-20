@@ -175,6 +175,7 @@ impl Tile {
         l >= 1,
         logic l
         requires { columns ≤ 16 × 1 ≤ rows × rows ≤ 64 }
+        requires ids { (k id : ℕ) → get_elem? list.now k ≡ Some id → id < length splats.now }
         requires finite {
             (k id : ℕ) (s : SplatOf) → get_elem? list.now k ≡ Some id → get_elem? splats.now id ≡ Some s
             → Finite s

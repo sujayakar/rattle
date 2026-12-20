@@ -865,6 +865,159 @@ as `draw_all`'s 24, which need the splat `Finite` with range bounds; its loops a
 (`first ≤ row < 64`). The guard `row < 64` in its loop never cuts (rows are below 64), and
 spares `draw_all` a float-to-integer requires.
 
+### Round five, fifth part: `Tame`'s corners, and the sort stage proved
+
+**Search at `Tame`'s corners: no miss.** `fast-proof-scratch/corners/` judges scenes exactly
+through `fast::render`'s own path (the demo, which says when it hands a scene to
+`plain::render`; no scene here did). `judge.py` projects with `oracle.spec_project` in
+rationals, takes α by mpmath at 30 digits, and runs an interval search over everything the spec
+allows: every order its `Before` allows (all permutations up to 5 splats), the near plane's
+in-or-out within ε, skip or draw at 1/255 ± ε, the halt at T < 10⁻⁴ + ε, and a and colour each
+±ε. It also checks `develop`'s byte rule. A pixel's ratio is |byte − exact| ÷ the distance to the
+first byte not allowed, so 1 is a miss and about 1/3 is rounding. The judge finds `cex.py`'s
+`far` scene: 48 misses against the build before the fix, 0 now. `families.py DEMO fast 1e-3
+FAMILY --n N`:
+
+| family | what | scenes | misses | worst ratio |
+|---|---|---|---|---|
+| near | depth 0.2 ± 6 f32 steps, by position, by camera shift, and one in front of another | 25 | 0 | 0.333 |
+| ties | 2 or 3 splats at depths within ±5 f32 steps (inside and outside 2⁻²²), at z 0.75 to 4000, shuffled | 25 | 0 | 0.333 |
+| alpha | the 0.99 cap; opacity at 1/255 ± 2000·64 steps, with colours 0, 1 and 1000; α near 1/255 by the falloff | 25 | 0 | 0.333 |
+| layers | 8 to 120 layers, under a background of 100, 1000 or 4096, so T near 10⁻⁴ shows | 12 | 0 | 0.434 |
+| sizes | 1×1, 17×65, 23×9, 100×3, 65×1, 1×70, 31×129, 15×63, 129×17; scale 0 at tile edges, scale up to 4096, splats just off the edges | 25 | 0 | 0.333 |
+| cameras | fx or fy 65536 with the other at size/8; cx, cy ±65536; R and q off by up to 0.98/1024 | 24 | 0 | 0.333 |
+| colours | SH degree 3, coefficients up to ±4096 cancelling to 0..300 (sh0 kept to ±4096); background 0, 0.5 and 4096 | 25 | 0 | 0.351 |
+
+The widest margins (0.43, 0.35) are pixels whose allowed range is wide (a halt allowed, or a
+colour near a byte boundary), not near misses. Plain at 10⁻⁶, 5 scenes each of sizes, cameras,
+near, alpha, ties and colours and 4 of layers: 0 misses, worst 0.333. A second seed (`--seed 11`, 20 scenes a family, 16 for
+cameras and 10 for layers): 126 scenes, 0 misses, 0 fallbacks, worst 0.457 (layers, a wide
+allowed range again).
+
+Upright needles, with |dy| ≥ 2²⁴ towards the 2.2·10⁻⁴ bound (FACT rows). A full render of these
+is too large for the judge. Instead, `corners/upright.py` emulates the close route's f32 line on
+a grid of s and dy (far < 256). Its worst line error is 4.92·10⁻⁵ px, 0.40 of 2⁻¹³, at
+log₂|dy| = 24.07 with s ≈ 1.4·10⁻⁵, so α is within 5.5·10⁻⁵. The stated 2·10⁻⁴ px (α 2.2·10⁻⁴)
+holds with room; it is loose by about 4. All 7 lanes are lost only from |dy| ≥ 2²⁷, where
+far < 256 forces s ≤ 256/2²⁷.
+
+**`Frame::sort` proved.** Its `binnable` is proved (`proofs/Binnable.antt`), so the whole
+function is.
+
+- `Sortable` now carries what `Binnable` needs. That is columns·rows < 2³¹, each visible key's
+  found place `BoxedOne` (each place's box is inside its range list's tiles), and `Counted` over
+  the found places at the visible keys' slots, in key order (`at_slots`). `Frame::project`'s
+  `ready` (open) now states that.
+- The proof goes like this. The places after `gather` are `at_slots from sorted`, by `Gathered`
+  and extensionality. The sorted keys are a permutation of the visible keys, so each is a visible
+  key: occurrence counts are kept by `Permᴰ`, and a positive count gives an index. `at_slots`
+  carries the permutation across to the places, and `listed`'s length is the same for permuted
+  places, so `Counted` moves across.
+- The workers' counts are kept, which `bins::sort` now ensures (`counts`, `SameCounts`).
+  `Frame::sort`'s fold sets worker 0 with its own counts.
+- `self.new` is reached through `known.end-self`, a field at a time.
+
+**`bins::sort`'s `counts` proved** (`proofs/Runs.antt`).
+
+- `threads::take` now also ensures the two parts' contents and the prophecy: `result.old ≡ take
+  len rest.old.old`, `rest.new.old ≡ drop len rest.old.old`, and `rest.old.new ≡ result.new ++
+  rest.new.new`. `auto` proves these from `split_at_mut`.
+- Both `each` closures in `sort` now state `counts`. The histogram closure keeps the worker's
+  counts. The scatter closure keeps the run's worker prophecy and its counts. That needs the
+  scatter closure to have a contract, so it now also requires mask < 4096, shift < 32 and
+  `chunked`, as the histogram closure does. Its goals are the same 6 as the `each` requires goals
+  it had before.
+- The runs loops (`loop-ws`, `loop-d-2`, `loop-i-2`) keep two facts. The workers' prophecy is
+  `news runs ++ ws.new`, the runs' workers as they will be given back. The original workers have
+  the same counts as `olds runs ++ ws.old`.
+- `drop(runs)` gives each run's worker `new ≡ old`, so after the scatter the workers are `olds`
+  of the runs. `loop-pass` keeps `SameCounts` of the original workers for both `parts`.
+
+**`draw_all`'s ids.** `draw_all` now requires `ids` (each listed id < length splats), which
+closes its two `splats[list[..]]` bounds goals.
+
+**Closure goals about captured state** (`proofs/Draw.antt`). An `each` requires goal on an
+uncontracted closure is a `Lift` over the closure's context at that point (`record { lower = λ
+before. … }`). It is answerable when what it asks is about what the closure captured rather than
+its own part.
+
+- `Frame::raster`'s drawing closure: `draw_all`'s `ids` and `finite`. The tile's list is
+  `between list starts[t] starts[t+1]` of the frame's list, so its k-th id is the list's
+  (starts[t] + k)-th (`get_drop`, `get_take`, `in_part`), and `Drawable` gives both.
+- `bins::bin`'s closure: the range list's index (`at / 2²⁸ < length ranges`) and the row's
+  start (`at & (2²⁸ − 1) ≤ length row`). The branch has x0 ≠ x1 and y0 ≠ y1, so `Boxed` gives
+  the row at ty = y0.
+- `bins::bin`'s own band goals (`proofs/Bands.antt`, 7). The bands loop, its row loop and the
+  lending loop keep `Banded`: each worker banded so far has at ≤ rows and count ≤ rows. The
+  lending loop keeps it for the workers left to lend, through `take`'s new `back`. The starts
+  loop keeps `Rising` (starts[a] ≤ starts[b] for a ≤ b < t) and `Below` (each ≤ the running
+  sum). Setting starts[tiles] = sum makes all tiles + 1 rise, which the band loops carry. So
+  r0·columns and max(r1, r0)·columns are at most columns·rows < 2³¹ (`mul-le-mul_right`), are
+  inside `starts`, whose length is tiles + 1 through the `set`, and the band's first start is at
+  most its last.
+- `take`'s length for the band's output (`last − first ≤ length rest`) is now proved too. The
+  bands loop and its row loop keep `Chained` (worker j+1's `at` is worker j's `count`, and each
+  `at ≤ count`) and `Started` (worker 0's `at` is 0, and the last banded worker's `count` is
+  `row`). The starts loops keep starts[0] = 0, and setting starts[tiles] gives `Ends`
+  (starts[0] = 0, starts[tiles] = total). The lending loop keeps the chain for the workers left
+  and that the run left of `list` is exactly what the bands left need: `length rest + starts[at
+  of the next worker · columns] ≡ total`. `take`'s `lengths` moves that on to the next worker,
+  whose `at` is this one's `count`. So the band's last start is at most starts[tiles] = total.
+  The `init`s and the row loop's `preserved` go through `auto`.
+- `Frame::raster`'s `take` of a row of tiles' pixels, the same way. Its dealing loop keeps
+  `length rest + r·64·width ≡ height·width` while r < rows (`auto` proves `init` and
+  `preserved`). `Drawable` gives rows = ⌈height / 64⌉, so r·64 < height, and the row's
+  (min((r+1)·64, height) − r·64)·width is at most (height − r·64)·width (`add-mul`,
+  `mul-le-mul_right`).
+- Still open of this kind: `bins::bin`'s `ty − y0` and `rows[ty − y0]`. They need `y0 ≤ ty ≤ y1`
+  across the closure's `ty` loop, and an uncontracted closure's loops have invariant ⊤. The rest
+  of these closures' goals are about their part (the band's rows, the drawing rows' `ty`), so
+  they wait for `each` to be narrowed.
+
+**`draw_all`'s chunk** (`proofs/Draw.antt`). Every loop of `draw_all` carries `Keeps`: the copied
+splats are `Finite`, 128 of them, with next ≤ filled ≤ 128, i + filled ≤ len + next, and filled a
+multiple of 32 unless at the end. The copy loop's `init` and `preserved` are answered with
+`all_set` and `all_replicate`. That is the first half of what its 24 NaN goals need.
+
+What blocks the NaN goals (`draw_all` 23, `far_reached` 7). Each is "this f32 or f64 operation is
+not NaN". It needs the splat's fields finite (now carried in `chunk`) and bounds on their
+magnitudes: |x| < 2³⁴ in pixels, s up to about 2⁹⁰, and w finite as f32. It also needs lemmas
+that u32 → f64, f32 → f64 and f64 → u32 conversions keep finiteness and bounds. There are none
+in the library or `facts/`, and `RattleSep.Proofs.Ieee.Nan`'s lemmas take finiteness as given.
+`draw_all`'s float-to-integer casts and row overflows (`first + 8 j`, `last ≤ 63`) need the same
+conversion lemmas, through `top`, `bottom` and `last_row`.
+
+What is open in the stage chain, and why:
+
+- `Frame::project`'s `ready`, `gather`'s `Gathered`, and through them `Frame::bin`'s `drawable`.
+  The pieces and parts are `Vec`s of `&mut` borrows that `each` fills. Proving them is the same
+  shape as `bins::sort`'s runs above (prophecy lists, `drop` resolving them). But each closure
+  also has to say what it wrote at its own part, which needs `each` narrowed to `parts[i]`
+  ("What `each` should say next", above). `Gathered` also needs a lemma for indexing a
+  concatenation of pieces whose lengths are `part`'s quotients.
+- `Frame::bin`'s `drawable` also needs `bins::bin` to ensure the starts' length, order and bound
+  (only `Bins` is stated). It also needs `Binnable` to carry the camera's size and the places'
+  ids and finiteness, which `Sortable` would have to carry first.
+
+Goals after this part (`dev.sh`, whole crate): **103** `goal` lines (102 by `classify.py`,
+which leaves out a local named `goal` in `bins::bin`), against 122 at the start of this part.
+All the `fast/src` changes in this part are contracts
+(`requires`, `ensures`, closure contracts), and the demo binary is byte-identical to this part's
+starting build (`cmp`), so no gate, `cex.py` or A/B rerun was needed.
+
+| function | goals | change |
+|---|---|---|
+| `draw_all` | 37 | −6 (chunk invariant 4, ids 2) |
+| `bins::bin` | 18 | −10 (its closure's range index and row start, the 7 band goals, `take`'s length) |
+| `Frame::raster` | 9 | −2 (`ids` at the call, new, and `finite`, both answered from `Drawable`; the pixels' `take`) |
+| `far_reached` | 7 | |
+| `Frame::project` | 6 | |
+| sort's scatter closure | 6 | was 6 `each` requires goals in `sort` |
+| `bins::sort` | 4 | −6 (those 6) +0 (`counts` stated and proved; loop goals all answered) |
+| `scatter_runs`, `scatter`, sort's histogram closure | 4, 3, 2 | |
+| `render`, `render_capped`, `gather`, `Frame::bin`, `project_all`, `develop` | 1 each | |
+| `Frame::sort` | 0 | −1 (`binnable`) |
+
 ## The spec, from a fast renderer's side
 
 Nothing in the spec stood in the way of speed. Every optimisation kept here is inside it with

@@ -12,7 +12,7 @@ use crate::project::{Place, TILE};
 use crate::threads::{self, take};
 
 ghost { from native.List use get_elem? };
-ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, Sorts, Spans, shown };
+ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, SameCounts, Sorts, Spans, shown };
 
 /// Sorts the visible splats by depth, stably, by the keys' upper halves (the bits of the f32 of
 /// the depth, FACT order in NOTES.md), in passes of up to 12 bits over the bits in which the
@@ -26,6 +26,7 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
     requires spans { Spans workers.old (shown 0 counts.now keys.old) }
     requires chunked { (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length keys.old }
     ensures stage { Sorts counts.now keys.old (take visible (cond result spare.new keys.new)) }
+    ensures counts { SameCounts workers.old workers.new }
 {
     let parts = workers.len();
     let (mut low, mut high) = (u32::MAX, 0u32);
@@ -56,6 +57,7 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
                 pass.now ≡ 0 → (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length from.now
             }
             requires room { visible.now ≤ length from.now }
+            ensures counts { worker.new.counts ≡ worker.old.counts }
         {
             // Copies of what the closure borrows, which the stores below can't be seen not to
             // change otherwise.
@@ -126,7 +128,16 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
                 d += 1;
             }
         }
-        threads::each(&mut runs, &|_i: usize, part: &mut Scatter| {
+        threads::each(&mut runs, &|_i: usize, part: &mut Scatter|
+            requires { mask.now < 4096 × shift.now < 32 }
+            requires chunked {
+                pass.now ≡ 0 → (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length from.now
+            }
+            ensures counts {
+                part.new.worker.new ≡ part.old.worker.new
+                × part.new.worker.old.counts ≡ part.old.worker.old.counts
+            }
+        {
             let (start, count) = (part.worker.at, part.worker.count);
             if pass == 0 {
                 let mut j = start;

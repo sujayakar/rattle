@@ -298,7 +298,8 @@ impl Frame {
         }
         ensures ready {
             Sortable self.new.workers self.new.found_counts self.new.keys self.new.spare
-                self.new.found_places self.new.places self.new.visible
+                self.new.found_places self.new.places self.new.visible self.new.ranges
+                self.new.columns self.new.rows
         }
     {
         // A `Place` has 4 bits for its worker.
@@ -424,7 +425,8 @@ impl Frame {
     pub fn sort(&mut self)
         requires ready {
             Sortable self.old.workers self.old.found_counts self.old.keys self.old.spare
-                self.old.found_places self.old.places self.old.visible
+                self.old.found_places self.old.places self.old.visible self.old.ranges
+                self.old.columns self.old.rows
         }
         ensures binnable {
             Binnable self.new.workers self.new.ranges self.new.places self.new.visible

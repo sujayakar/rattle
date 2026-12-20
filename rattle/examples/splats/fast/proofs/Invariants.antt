@@ -14,7 +14,57 @@ from std.Bool use true
 from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 
 from native.List use length
+from std.List use List
 from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
+from Prim.Native.Nat use ◌%◌
+from Rattle.fast.specs.Stages use Finite, SameCounts
+from Rattle.fast.contracts use bins-Scatter-Value
+from std.List use [], ◌∷◌, ◌++◌
+
+from Rattle.fast.types use project-Splat
+
+-- The workers that `sort`'s runs lend, as they will be when the runs end, and as they are now.
+abbrev pub news : List bins-Scatter-Value → List Worker
+news [] = []
+news (x ∷ rest) = x.worker.new ∷ news rest
+
+abbrev pub olds : List bins-Scatter-Value → List Worker
+olds [] = []
+olds (x ∷ rest) = x.worker.old ∷ olds rest
+
+
+-- `bins::bin`'s bands: the workers before i start and end at most `rows` rows down.
+abbrev pub Banded : ℕ → List Worker → ℕ → Type 0
+Banded rows workers i = (j : ℕ) (w : Worker) → j < i → get_elem? workers j ≡ some w
+    → (w.at ≤ rows) × (w.count ≤ rows)
+
+-- `bins::bin`'s starts: the first n rise, and the first n are at most `sum`.
+abbrev pub Rising : List ℕ → ℕ → Type 0
+Rising starts n = (a b x y : ℕ) → a ≤ b → b < n → get_elem? starts a ≡ some x → get_elem? starts b ≡ some y
+    → x ≤ y
+
+abbrev pub Below : List ℕ → ℕ → ℕ → Type 0
+Below starts n sum = (a x : ℕ) → a < n → get_elem? starts a ≡ some x → x ≤ sum
+
+-- The bands chain: each starts where the one before ended, ends no higher than it starts, and
+-- the first starts at row 0 (`row` is where the last one ended).
+abbrev pub Chained : List Worker → ℕ → Type 0
+Chained workers i = (j : ℕ) (w v : Worker) → j + 1 < i → get_elem? workers j ≡ some w
+    → get_elem? workers (j + 1) ≡ some v → (v.at ≡ w.count) × (w.at ≤ w.count)
+
+abbrev pub Started : List Worker → ℕ → ℕ → Type 0
+Started workers i row = ((i ≡ 0) → row ≡ 0)
+    × ((w : Worker) → 0 < i → get_elem? workers 0 ≡ some w → w.at ≡ 0)
+    × ((j : ℕ) (w : Worker) → j + 1 ≡ i → get_elem? workers j ≡ some w → (w.count ≡ row) × (w.at ≤ w.count))
+
+-- The starts begin at 0 and end at the total.
+abbrev pub Ends : List ℕ → ℕ → ℕ → Type 0
+Ends starts tiles total = (get_elem? starts 0 ≡ some 0) × (get_elem? starts tiles ≡ some total)
+
+-- Every splat in a list is finite.
+abbrev pub AllFinite : List project-Splat → Type 0
+AllFinite chunk = (k : ℕ) (s : project-Splat) → get_elem? chunk k ≡ some s → Finite s
 
 -- `develop` writes rows of the picture inside `out`, and columns inside each row.
 abbrev pub raster-impl-Tile-develop {𝓁} : given.raster-impl-Tile-develop-given {𝓁, _}
@@ -24,6 +74,29 @@ raster-impl-Tile-develop = record {
       × (length now.out.old ≡ length now.args.out.old);
   loop-lane = λ now. (now.r < now.rows) × (length now.line.old ≡ now.columns)
       × (length now.out.old ≡ length now.args.out.old);
+}
+
+-- `draw_all` copies splats in by chunks of 128: every one copied is finite, and the next one to
+-- draw is in the chunk (a chunk short of 128 is the last).
+abbrev pub Keeps : List project-Splat → ℕ → ℕ → ℕ → ℕ → Type 0
+Keeps chunk next filled i len =
+    AllFinite chunk × (length chunk ≡ 128) × (next ≤ filled) × (filled ≤ 128)
+    × (i + filled ≤ len + next) × ((filled % 32 ≡ 0) ⊎ (i + filled ≡ len + next))
+
+abbrev pub raster-impl-Tile-draw_all {𝓁} : given.raster-impl-Tile-draw_all-given {𝓁, _}
+raster-impl-Tile-draw_all = record {
+  loop-v = λ now. ⊤;
+  loop-i = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-j = λ now. AllFinite now.chunk × (length now.chunk ≡ 128) × (now.j ≤ now.filled)
+      × (now.filled ≤ 128) × (now.i + now.filled ≤ length now.list.now)
+      × ((now.filled % 32 ≡ 0) ⊎ (now.i + now.filled ≡ length now.list.now));
+  loop-first = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-v-2 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-v-3 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-v-then-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-m = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-v-else-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-m-else-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
 }
 
 -- `far_reached` walks the rows from `first`, below 64.
@@ -39,15 +112,20 @@ abbrev pub bins-sort {𝓁} : given.bins-sort-given {𝓁, _}
 bins-sort = record {
   loop-pass = λ now. (now.pass ≤ now.passes) × (now.passes ≤ 3) × (now.width ≤ 12)
       × (now.mask < 4096) × (length now.keys.old ≡ length now.args.keys.old)
-      × (length now.spare.old ≡ length now.args.spare.old);
+      × (length now.spare.old ≡ length now.args.spare.old)
+      × SameCounts now.args.workers.old now.workers.old;
   loop-i = λ now. (now.i ≤ now.parts) × (now.workers.old ≡ now.args.workers.old)
       × ((j : ℕ) (w : Worker) → j < now.i → get_elem? now.workers.old j ≡ some w → w.found ≡ true
           → (now.low ≤ w.low) × (w.high ≤ now.high));
   loop-d = λ now. ⊤;
   loop-j = λ now. ⊤;
-  loop-ws = λ now. length now.runs + length now.ws.old ≡ now.parts;
-  loop-d-2 = λ now. length now.runs ≡ now.parts;
-  loop-i-2 = λ now. (now.i ≤ now.parts) × (length now.runs ≡ now.parts);
+  loop-ws = λ now. (length now.runs + length now.ws.old ≡ now.parts)
+      × (now.workers.old ≡ news now.runs ++ now.ws.new)
+      × SameCounts now.args.workers.old (olds now.runs ++ now.ws.old);
+  loop-d-2 = λ now. (length now.runs ≡ now.parts)
+      × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs);
+  loop-i-2 = λ now. (now.i ≤ now.parts) × (length now.runs ≡ now.parts)
+      × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs);
 }
 
 -- `Frame::sort` folds the workers' bounds into locals, which then bound every worker that found
@@ -83,7 +161,8 @@ impl-Frame-raster = record {
   loop-i = λ now. (now.least < now.i) × (now.i ≤ now.threads) × (length now.load ≡ now.threads);
   loop-workers = λ now. length now.parts + length now.workers.old ≡ now.threads;
   loop-r-3 = λ now. (now.r ≤ now.rows_count) × (length now.owner ≡ now.rows_count)
-      × ((j x : ℕ) → get_elem? now.owner j ≡ some x → x < length now.parts);
+      × ((j x : ℕ) → get_elem? now.owner j ≡ some x → x < length now.parts)
+      × (now.r < now.rows_count → length now.rest.old + (now.r * 64) * now.width ≡ now.height * now.width);
   loop-i-2 = λ now. ⊤;
   loop-j = λ now. ⊤;
 }
@@ -115,9 +194,25 @@ impl-Frame-project = record {
 -- `bin` keeps one start a tile and one past the last.
 abbrev pub bins-bin {𝓁} : given.bins-bin-given {𝓁, _}
 bins-bin = record {
-  loop-t = λ now. (now.t ≤ now.tiles) × (length now.starts.old ≡ now.tiles + 1);
-  loop-i = λ now. (now.i ≤ now.parts) × (now.sum ≤ 4294967295 + now.i * 4294967296);
-  loop-i-2 = λ now. now.i ≤ now.parts;
-  loop-row = λ now. ⊤;
-  loop-ws = λ now. ⊤;
+  loop-t = λ now. (now.t ≤ now.tiles) × (length now.starts.old ≡ now.tiles + 1)
+      × Rising now.starts.old now.t × Below now.starts.old now.t now.sum
+      × (0 < now.t → get_elem? now.starts.old 0 ≡ some 0) × (now.t ≡ 0 → now.sum ≡ 0);
+  loop-i = λ now. (now.i ≤ now.parts) × (now.sum ≤ 4294967295 + now.i * 4294967296)
+      × Rising now.starts.old (now.t + 1) × Below now.starts.old (now.t + 1) now.sum
+      × (get_elem? now.starts.old 0 ≡ some 0);
+  loop-i-2 = λ now. (now.i ≤ now.parts) × (now.row ≤ now.rows_count)
+      × Banded now.rows_count now.workers.old now.i × Rising now.starts.old (now.tiles + 1)
+      × Chained now.workers.old now.i × Started now.workers.old now.i now.row
+      × Ends now.starts.old now.tiles now.total;
+  loop-row = λ now. (now.row ≤ now.rows_count) × Banded now.rows_count now.workers.old now.i
+      × ((w : Worker) → get_elem? now.workers.old now.i ≡ some w → w.at ≤ now.rows_count)
+      × Rising now.starts.old (now.tiles + 1)
+      × Chained now.workers.old now.i × Started now.workers.old now.i now.row-initial
+      × ((w : Worker) → get_elem? now.workers.old now.i ≡ some w → w.at ≡ now.row-initial)
+      × (now.row-initial ≤ now.row) × Ends now.starts.old now.tiles now.total;
+  loop-ws = λ now. Banded now.rows_count now.ws.old (length now.ws.old) × Rising now.starts.old (now.tiles + 1)
+      × Chained now.ws.old (length now.ws.old) × Ends now.starts.old now.tiles now.total
+      × ((j : ℕ) (w : Worker) → j + 1 ≡ length now.ws.old → get_elem? now.ws.old j ≡ some w → w.at ≤ w.count)
+      × ((w : Worker) (s : ℕ) → get_elem? now.ws.old 0 ≡ some w → get_elem? now.starts.old (w.at * now.columns_count) ≡ some s
+          → length now.rest.old + s ≡ now.total);
 }
