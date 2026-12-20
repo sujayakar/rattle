@@ -32,6 +32,9 @@ ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Sp
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
+ghost { use Rattle.model.specs.Splat as spec };
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.model.types use Camera as SpecCamera };
 
 /// A Gaussian as the rasterizer sees it, in 64 bytes.
 #[derive(Clone, Copy)]
@@ -411,7 +414,7 @@ fn tile_of(at: f64, size: u32, count: u32) -> u16 {
 /// The splat of a Gaussian, or None where it can't be drawn at any pixel: behind the near plane,
 /// fainter than 1/255 everywhere, or wholly off the picture.
 #[inline(always)]
-pub fn project(
+pub fn project<level l>(
     view: &View,
     g: &Gaussian,
     id: u32,
@@ -421,7 +424,14 @@ pub fn project(
     ranges: &mut Vec<u32>,
     worker: u32,
 ) -> bool
+where
+    l >= 1,
+    logic l
     requires { Sane view.now × TameGaussian g.now }
+    ensures exists {
+        result ≡ true → (camera : SpecCamera) → TameCamera camera → ViewOf view.now camera
+        → (degree : ℕ) → (sp : spec.Splat) × spec.project camera degree g.now sp
+    }
 {
     let p = vector(g.pos);
     // The camera-space centre m = R p + t, by compensated sums (FACT centre).

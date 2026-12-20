@@ -29,6 +29,12 @@ from RattleSep.Proofs.Ieee.Class use fits
 from reals.Rational.Dec use T
 from RattleIeee.Float use binary32
 from RattleIeee.Float use binary64
+from Rattle.fast.specs.Projection use Shifted
+from Rattle.lemmas.specs.Floats use lt_true
+from RattleIeee.Bits use of_bits
+from Rattle.lemmas.specs.Reals use by_margin
+from Rattle.facts.specs.Estimates use fifth_value
+from Rattle.facts.specs.Exists use projects
 
 mod _ where
   unfolding follows
@@ -172,3 +178,29 @@ mod _ where
         widened_same _ _ r.camera-fy.0 t.6.0 known.cast-2.ensures.value,
         widened_same _ _ r.camera-cx.0 t.8.0 known.cast-3.ensures.value,
         widened_same _ _ r.camera-cy.0 t.9.0 known.cast-4.ensures.value))
+
+  -- A row moved along equal floats is the same row.
+  pub shifted_at : {rx ry rz px py pz t cx cy cz qx qy qz s a : Float}
+      → rx ≡ cx → ry ≡ cy → rz ≡ cz → px ≡ qx → py ≡ qy → pz ≡ qz → t ≡ s
+      → Shifted rx ry rz px py pz t a → Shifted cx cy cz qx qy qz s a
+  shifted_at {rx} {ry} {rz} {px} {py} {pz} {t} {cx} {cy} {cz} {qx} {qy} {qz} {s} {a} e1 e2 e3 e4 e5 e6 e7 h =
+      let h1 = subst (λ z. Shifted z ry rz px py pz t a) e1 h in
+      let h2 = subst (λ z. Shifted cx z rz px py pz t a) e2 h1 in
+      let h3 = subst (λ z. Shifted cx cy z px py pz t a) e3 h2 in
+      let h4 = subst (λ z. Shifted cx cy cz z py pz t a) e4 h3 in
+      let h5 = subst (λ z. Shifted cx cy cz qx z pz t a) e5 h4 in
+      let h6 = subst (λ z. Shifted cx cy cz qx qy z t a) e6 h5 in
+      subst (λ z. Shifted cx cy cz qx qy qz z a) e7 h6
+
+  -- m.z passed the near plane at 0.2 and is the spec's depth within 2⁻³⁸, so the depth is
+  -- positive and the spec's `project` has a splat (`projects`).
+  pub project-project-returns-clause-exists {𝓁} : needs.project-project-returns-clause-exists-goal {𝓁}
+  project-project-returns-clause-exists known _ camera tc vo degree =
+      let tg = known.requires.1 in
+      let w = known.vector-p.ensures.value in
+      let h = known.exact_row-mz.ensures.value in
+      let at = shifted_at vo.6 vo.7 vo.8 (w.1 tg.0.0.0) (w.2 tg.0.1.0) (w.3 tg.0.2.0) vo.11 h in
+      let above = lt_true (of_bits binary64 4596373779694328218) known.exact_row-mz.result tt h.0
+        known.if-not-mz-gt.is in
+      projects camera degree known.args.g.now tc tg
+        (by_margin 3 (linear (≤±_of_abs-≤ _ _ at.2 & at.1 & above & of_≡ fifth_value) (reify atom)))
