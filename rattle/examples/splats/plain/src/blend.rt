@@ -11,14 +11,18 @@ use model::{Camera, Color, Scene};
 ghost { from Rattle.model.specs.May use ◌∈◌ };
 ghost { use Rattle.model.specs.Picture as spec };
 ghost { from Rattle.plain.specs.Refines use AllShadow, Approx, ceiling, indices, ε };
+ghost { from Rattle.model.specs.Tame use Tame };
 
 /// Pixel `at`, counting row by row from the top left.
 pub fn pixel<level l>(scene: &Scene, camera: &Camera, splats: &[Splat], at: u32) -> Color
 where
     l >= 1,
     logic l
+    // `Tame` bounds the background, each splat's opacity and colour, and how many splats there
+    // are, which the float errors of the sums grow with; `render` has it.
     requires {
-        AllShadow scene.now camera.now splats.now
+        Tame scene.now camera.now
+        × AllShadow scene.now camera.now splats.now
         × spec.Order (spec.strict ε) ε scene.now camera.now (indices splats.now)
         × at < camera.now.width * camera.now.height
     }

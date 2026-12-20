@@ -1,0 +1,1727 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Toward `blend::pixel`: the bounds that its loop keeps on `left` and `light` (plain/NOTES.md,
+-- round 9). The number of splats a pixel draws has no bound, so the errors are carried against a
+-- ghost ρ with T ≤ ρ⁴ that falls by a factor (1 − a/8) at each splat drawn with share a ≥ 1/256:
+-- `left` within K ρ of T, and each channel's sum within K' (1 − ρ) + H (1 − T) of the spec's.
+from RattleGenerated.Prelude use ThisTarget
+mod Pixel ⦃this_target : ThisTarget⦄ where
+from Rattle.lemmas.specs.Prelude use
+    abs-≤, atom, follows, linear, of_≡, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌,
+    ◌-◌, ◌+◌, ≤±-abs, ≤±-mul
+from Rattle.model.specs.Space use abs, whole, 𝟙, ◌/◌
+from Rattle.lemmas.specs.Prelude use square, ◌✕◌, multiple, to_≡
+from Rattle.lemmas.specs.Reals use by_squares
+from Rattle.core.specs.Numbers.F64.Operators use IsSum
+from Rattle.lemmas.specs.Floats use add_rounds, limits, mul_rounds, rat-neg, rat_inward, sub_rounds
+from RattleFloats.Proofs.Rounding use fl-neg, fl_nonneg
+from Prim.Native.Nat use ◌^◌
+from Rattle.lemmas.specs.Prelude use binary64, rat, ap₂, sym, ◌∙◌, ≤_trans
+from Rattle.facts.specs.Sums use own64, settle
+from RattleFloats.Proofs.ErrorFree use Good, Held-val
+from RattleFloats.Proofs.Held use fl_nearest
+from RattleFloats.Proofs.Real use rat_mono, rat_reflects, stable, ℝ_algebra
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use real
+from RattleFloats.Value use fl, largest, val
+from RattleIeee.Float use Float
+from reals.Field.Size use ≤±_of_abs-≤, ≤_cases, ≤±_stable
+use RattleFloats.Ieee as F
+from Rattle.model.specs.Space use exp, neg, ℝ_archimedean, ℝ_complete
+from reals.Analysis.Exp use exp-add, exp-neg, exp-neg-≤, exp-≤-one, exp_lower, exp_mono, exp_nonneg, exp_upper
+from Rattle.lemmas.specs.Prelude use min-eq_left, min-eq_right
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.model.specs.Space use min
+from Rattle.plain.specs.Refines use Approx, ceiling, qslack, δ
+from reals.Solver.Order use abs-square, abs_nonneg, abs_of_nonneg
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct
+from Rattle.facts.specs.Sums use difference_relative, product_relative, sum_relative
+from Rattle.lemmas.specs.Floats use IsFinite, tiny
+from reals.Rational.Dec use T
+from RattleSep.Proofs.Ieee.Class use fits
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfResults use Gave, from_to, minus_one, of64, one, ones
+use Rattle.core.specs.Numbers.Elementary as Elementary
+from Rattle.core.specs.Numbers.Elementary use Near64
+from Rattle.lemmas.specs.Floats use Rounds, rounding_error
+from Rattle.lemmas.specs.Near use ulp
+from Rattle.lemmas.specs.Prelude use Format, In, binary32, fin, prec, refl, suc, zero, ◌//◌
+from RattleFloats.Proofs.RoundRat use val-round_rat
+from reals.Field.Stable use obtain
+from RattleFloats.Proofs.Bounds use Loosely
+use Prim.Native.Nat as Nat
+from RattleIeee.Bits use of_bits
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.plain.crate.proofs.Develop use Is, Is-min
+from std.Path use subst
+from Rattle.plain.crate.proofs.Forms use weighted_squares
+from Rattle.plain.crate.proofs.Tame use one64_value
+use reals.Rational.Rat as Q
+from std.Path use ap
+from std.List use List, Mem, Pairwise, [], ◌∷◌
+from std.List use mem-cons_self, mem-cons_of_mem
+use std.List.Nodup
+use std.List.Pairwise
+use std.List.Subperm
+from native.List use length, take
+from Rattle.model.specs.Splat use weigh, harmonics, shade
+from Rattle.model.types use Rgb
+from Rattle.plain.crate.proofs.Colour use Each, each_dim, unit_bounds
+from Rattle.lemmas.specs.Prelude use max-eq_left, max-eq_right
+from Rattle.model.specs.Space use max
+from std.Logic use inl, inr, ◌≢◌
+from native.Nat use eq-or-lt_of_le
+use std.Nat as SN
+from native.Bridge use from_ℕ, from_le
+use std.List as SL
+from Prim.Native.Nat use ℕ
+from Rattle.plain.specs.Refines use indices
+from Rattle.plain.types use project-Splat
+from Rattle.model.specs.Tame use Tame, TameCamera, TameGaussian, Small, Within
+from Rattle.model.specs.Space use vector
+from Rattle.model.types use Vector
+from Rattle.model.specs.Splat use depth, seen
+from Rattle.model.specs.Picture use Order, strict
+from Rattle.model.types use Camera, Scene
+from Rattle.plain.specs.Refines use ε
+from Rattle.plain.specs.Refines use UnitAxis, Weights, Shadows, form, AllShadow
+from Rattle.core.specs.Numbers.F64.Operators use IsQuotient
+from Rattle.facts.specs.Sums use quotient_relative
+from Rattle.lemmas.specs.Floats use lt_true, lt_false
+from Rattle.lemmas.specs.Prelude use ◌≺◌
+from Rattle.lemmas.specs.Reals use by_margin
+from Rattle.plain.crate.proofs.Splats use index_mem
+from Rattle.plain.crate.proofs.Loops use mem_at
+from Rattle.model.specs.Space use ◌·◌, Vec
+from Rattle.model.types use Gaussian
+from Rattle.lemmas.specs.Prelude use whole_mono, whole_nonneg
+from Rattle.plain.crate.proofs.Lights use Channel, PixelLoop
+from Rattle.facts.specs.Blending use Shown, shown_skip
+from Rattle.model.specs.Picture use gaussian
+from Rattle.facts.specs.Blending use shown_draw
+from Rattle.model.specs.Space use ◌⊕◌, ◌⊛◌
+from Rattle.lemmas.specs.Reals use min_below
+from Rattle.model.specs.May use ◌>>=◌, ◌∈◌
+from Rattle.model.specs.Splat use Splat, alpha, distance, project
+from reals.Field.Size use whole-suc
+from reals.Field.FieldLaws use ≤_of_<
+from Rattle.model.specs.Space use ◌<◌
+
+-- (1 − a/8)⁴ ≥ 1 − a for a share a in [0, 1]: Bernoulli twice, (1 − x)² ≥ 1 − 2x.
+pub quartic_room : (a : ℝ) → 𝟘 ≤ a → a ≤ 𝟙
+    → 𝟙 - a ≤ (𝟙 - a * (whole 1 / 8)) * (𝟙 - a * (whole 1 / 8)) * ((𝟙 - a * (whole 1 / 8)) * (𝟙 - a * (whole 1 / 8)))
+unfolding follows
+quartic_room a a0 a1 =
+    let x = a * (whole 1 / 8) in
+    let s = (𝟙 - x) * (𝟙 - x) in
+    let low : 𝟙 - whole 2 * x ≤ s = linear (square x) (reify atom) in
+    let pos : 𝟘 ≤ 𝟙 - whole 2 * x = linear a1 (reify atom) in
+    let gap : 𝟘 ≤ s - (𝟙 - whole 2 * x) = linear low (reify atom) in
+    let sum : 𝟘 ≤ s + (𝟙 - whole 2 * x) = linear (low & pos) (reify atom) in
+    let sq : (𝟙 - whole 2 * x) * (𝟙 - whole 2 * x) ≤ s * s = linear (gap ✕ sum) (reify atom) in
+    linear (sq & square (whole 2 * x) & a0) (reify atom)
+
+-- A quantity below both μ⁴ and T, with T ≤ ρ⁴, is below μ³ ρ: min(μ⁴, T) ≤ μ³ T^(1/4).
+pub root_room : (m T ρ μ : ℝ) → 𝟘 ≤ m → 𝟘 ≤ ρ → 𝟘 ≤ μ
+    → m ≤ μ * μ * (μ * μ) → m ≤ T → T ≤ ρ * ρ * (ρ * ρ)
+    → m ≤ μ * μ * μ * ρ
+unfolding follows
+root_room m T ρ μ m0 r0 u0 mu mt tr =
+    let μ4 = μ * μ * (μ * μ) in
+    let g1 : 𝟘 ≤ μ4 - m = linear mu (reify atom) in
+    let u4 : 𝟘 ≤ μ4 = linear (m0 & mu) (reify atom) in
+    let t0 : 𝟘 ≤ T = linear (m0 & mt) (reify atom) in
+    let g3 : 𝟘 ≤ T - m = linear mt (reify atom) in
+    let g4 : 𝟘 ≤ ρ * ρ * (ρ * ρ) - T = linear tr (reify atom) in
+    -- m⁴ ≤ μ⁴ μ⁴ m T ≤ μ¹² T ≤ μ¹² ρ⁴, one factor at a time.
+    let s1 : 𝟘 ≤ m * m * m * (μ4 - m) = linear (((m0 ✕ m0) ✕ m0) ✕ g1) (reify atom) in
+    let s2 : 𝟘 ≤ m * m * μ4 * (μ4 - m) = linear (((m0 ✕ m0) ✕ u4) ✕ g1) (reify atom) in
+    let s3 : 𝟘 ≤ m * μ4 * μ4 * (T - m) = linear (((m0 ✕ u4) ✕ u4) ✕ g3) (reify atom) in
+    let s4 : 𝟘 ≤ T * μ4 * μ4 * (μ4 - m) = linear (((t0 ✕ u4) ✕ u4) ✕ g1) (reify atom) in
+    let s5 : 𝟘 ≤ μ4 * μ4 * μ4 * (ρ * ρ * (ρ * ρ) - T) = linear (((u4 ✕ u4) ✕ u4) ✕ g4) (reify atom) in
+    let y = μ * μ * μ * ρ in
+    let y0 : 𝟘 ≤ y = linear (((u0 ✕ u0) ✕ u0) ✕ r0) (reify atom) in
+    let yy : 𝟘 ≤ y * y = linear (y0 ✕ y0) (reify atom) in
+    let fourth : (m * m) * (m * m) ≤ (y * y) * (y * y) = linear (s1 & s2 & s3 & s4 & s5) (reify atom) in
+    let half : m * m ≤± y * y = by_squares (yy, fourth) in
+    let sq : m * m ≤ y * y = linear half (reify atom) in
+    let root : m ≤± y = by_squares (y0, sq) in
+    linear root (reify atom)
+
+-- `left` after a splat of share a ≥ 1/256: it was within K ρ + N of T, and the step rounds it by a
+-- relative r (two roundings: 1 − α and the product) and an absolute τ; with K ≥ 600 r it is within
+-- K ρ (1 − a/8) + N + τ of T (1 − a), as the relative rounding, at most 2 r ρ + r N, is below the
+-- 7 a K ρ / 8 + a N that the share frees.
+pub left_step : (l l' T ρ a K r N τ : ℝ)
+    → 𝟘 ≤ T → T ≤ ρ → ρ ≤ 𝟙 → whole 1 / 256 ≤ a → a ≤ 𝟙 → 𝟘 ≤ r → whole 600 * r ≤ K → K ≤ 𝟙
+    → 𝟘 ≤ N
+    → l - T ≤± K * ρ + N
+    → l' - l * (𝟙 - a) ≤± r * (l * (𝟙 - a)) + τ
+    → l' - T * (𝟙 - a) ≤± K * (ρ * (𝟙 - a * (whole 1 / 8))) + (N + τ)
+unfolding follows
+left_step l l' T ρ a K r N τ t0 tr r1 alow a1 r0 rk k1 n0 near round =
+    let b0 : 𝟘 ≤ 𝟙 - a = linear a1 (reify atom) in
+    let ρ0 : 𝟘 ≤ ρ = linear (t0 & tr) (reify atom) in
+    let k0 : 𝟘 ≤ K = linear (r0 & rk) (reify atom) in
+    let same : 𝟙 - a ≤± 𝟙 - a = linear b0 (reify atom) in
+    let moved = ≤±-mul _ _ _ _ same near in
+    -- l (1 − a) r ≤ r (T + K ρ + N) ≤ 2 r ρ + r N
+    let up : 𝟘 ≤ T + K * ρ + N - l = linear near (reify atom) in
+    let p1 : 𝟘 ≤ r * (𝟙 - a) * (T + K * ρ + N - l) = linear ((r0 ✕ b0) ✕ up) (reify atom) in
+    let tk : 𝟘 ≤ T + K * ρ + N = linear (t0 & n0 & (k0 ✕ ρ0)) (reify atom) in
+    let a0 : 𝟘 ≤ a = linear alow (reify atom) in
+    let p2 : 𝟘 ≤ r * a * (T + K * ρ + N) = linear ((r0 ✕ a0) ✕ tk) (reify atom) in
+    let g1 : 𝟘 ≤ ρ - T = linear tr (reify atom) in
+    let p3 : 𝟘 ≤ r * (ρ - T) = linear (r0 ✕ g1) (reify atom) in
+    let g2 : 𝟘 ≤ 𝟙 - K = linear k1 (reify atom) in
+    let p4 : 𝟘 ≤ r * ρ * (𝟙 - K) = linear ((r0 ✕ ρ0) ✕ g2) (reify atom) in
+    -- a K ρ ≥ K ρ / 256 ≥ 600 r ρ / 256, and a N ≥ r N
+    let g3 : 𝟘 ≤ a - whole 1 / 256 = linear alow (reify atom) in
+    let p5 : 𝟘 ≤ (a - whole 1 / 256) * K * ρ = linear ((g3 ✕ k0) ✕ ρ0) (reify atom) in
+    let g4 : 𝟘 ≤ K - whole 600 * r = linear rk (reify atom) in
+    let p6 : 𝟘 ≤ (K - whole 600 * r) * ρ = linear (g4 ✕ ρ0) (reify atom) in
+    let g5 : 𝟘 ≤ a - r = linear (alow & rk & k1) (reify atom) in
+    let p7 : 𝟘 ≤ (a - r) * N = linear (g5 ✕ n0) (reify atom) in
+    let p8 : 𝟘 ≤ a * N = linear (a0 ✕ n0) (reify atom) in
+    let free : r * (l * (𝟙 - a)) ≤ K * ρ * (whole 7 / 8) * a + a * N - (a * N - r * N) =
+      linear (p1 & p2 & p3 & p4 & p5 & p6 & (r0 ✕ ρ0) & p8) (reify atom) in
+    linear (moved & round & free & p7) (reify atom)
+
+-- A channel of `light`, v, after a splat of share a: it was within Kl (1 − ρ) + H (1 − T) + N of the
+-- spec's L, the term added is within a T E₁ + a ρ E₂ + τ of the spec's c (a T), and the sum rounds
+-- by at most a ρ E₃ + τ. With H ≥ E₁ and Kl ≥ 8 (E₂ + E₃) the share pays for both: T falls by a T
+-- and ρ by a ρ / 8. Only the absolute τ (the floor of subnormal rounding) is counted per splat.
+pub light_step : (v v' L t c a T ρ Kl H N τ E₁ E₂ E₃ : ℝ)
+    → 𝟘 ≤ a → 𝟘 ≤ T → 𝟘 ≤ ρ → E₁ ≤ H → whole 8 * (E₂ + E₃) ≤ Kl
+    → v - L ≤± Kl * (𝟙 - ρ) + H * (𝟙 - T) + N
+    → t - c * (a * T) ≤± a * T * E₁ + a * ρ * E₂ + τ
+    → v' - (v + t) ≤± a * ρ * E₃ + τ
+    → v' - (L + c * (a * T))
+      ≤± Kl * (𝟙 - ρ * (𝟙 - a * (whole 1 / 8))) + H * (𝟙 - T * (𝟙 - a)) + (N + whole 2 * τ)
+unfolding follows
+light_step v v' L t c a T ρ Kl H N τ E₁ E₂ E₃ a0 t0 r0 h k old term sum =
+    let g1 : 𝟘 ≤ H - E₁ = linear h (reify atom) in
+    let p1 : 𝟘 ≤ a * T * (H - E₁) = linear ((a0 ✕ t0) ✕ g1) (reify atom) in
+    let g2 : 𝟘 ≤ Kl - whole 8 * (E₂ + E₃) = linear k (reify atom) in
+    let p2 : 𝟘 ≤ a * ρ * (Kl - whole 8 * (E₂ + E₃)) = linear ((a0 ✕ r0) ✕ g2) (reify atom) in
+    linear (old & term & sum & p1 & p2) (reify atom)
+
+-- A sum rounds by no more than its smaller term: the float a is a candidate for the nearest float
+-- to a + b, which is b away. (With the relative bound, this makes a term far below an ulp of the
+-- sum cost no more than itself, which `light`'s potential needs.)
+pub sum_nearest : (a b c : Float) → Good a → Good b → IsSum binary64 a b c
+    → abs (real a + real b) ≤ whole (2 ^ 100)
+    → abs (real c - (real a + real b)) ≤ abs (real b)
+sum_nearest a b c A B is size =
+    let step = add_rounds binary64 a b A.0 B.0 in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±_of_abs-≤ _ _ size & of_≡ step.2 & limits binary64) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let c_is : c ≡ F.add binary64 a b =
+      settle c (F.add binary64 a b) (is ∙ ap₂ (λ p q. F.add binary64 p q) (own64 a A) (own64 b B)) finite in
+    let near = rat_mono _ _ (fl_nearest binary64 step.0 (val a) (Held-val a A)) in
+    let moved = simp (rat-abs ℝ_algebra, rat_inward, ← value, step.2, ← c_is) at near in
+    let back : abs (real a - (real a + real b)) ≤ abs (real b) =
+      abs-≤ _ _ (unfold follows in linear (≤±-abs (real b)) (reify atom)) in
+    ≤_trans _ _ _ moved back
+
+-- The term a channel adds, t = (X a) l rounded twice, against the spec's c (a T): X is the float
+-- colour, within 2⁻¹⁶ of c (|c| ≤ C), a the float share, and l within K ρ + N of T. Its error is
+-- a T E₁ + a ρ E₂ + τ in `light_step`'s form, with E₁ = 2⁻¹⁶ + 3u (C + 1), E₂ = 2 K (C + 1), and
+-- τ = 3 (C + 1) N + 5 u w, u w being each rounding's floor.
+pub term_close : (X a l P t c T ρ K N u w C : ℝ)
+    → 𝟘 ≤ a → a ≤ 𝟙 → 𝟘 ≤ T → T ≤ 𝟙 → 𝟘 ≤ ρ → K * ρ ≤ 𝟙 → 𝟘 ≤ K → 𝟘 ≤ N → N ≤ 𝟙
+    → 𝟘 ≤ u → u ≤ whole 1 / 1024 → 𝟘 ≤ w → 𝟘 ≤ C
+    → abs c ≤ C → X - c ≤± whole 1 / 65536 → l - T ≤± K * ρ + N
+    → P - X * a ≤± u * (abs (X * a) + w)
+    → t - P * l ≤± u * (abs (P * l) + w)
+    → t - c * (a * T)
+      ≤± a * T * (whole 1 / 65536 + whole 3 * u * (C + 𝟙)) + a * ρ * (whole 2 * K * (C + 𝟙))
+         + (whole 3 * (C + 𝟙) * N + whole 5 * (u * w))
+unfolding follows
+term_close X a l P t c T ρ K N u w C a0 a1 t0 t1 r0 kr1 k0 n0 n1 u0 u1 w0 c0 cb xc lt pr tr =
+    let L = T + K * ρ + N in
+    let kρ : 𝟘 ≤ K * ρ = linear (k0 ✕ r0) (reify atom) in
+    let L0 : 𝟘 ≤ L = linear (t0 & kρ & n0) (reify atom) in
+    let lL : l ≤± L = linear (lt & t0) (reify atom) in
+    -- |X| ≤ C + 1, |X a| ≤ (C + 1) a
+    let cc = ≤±_of_abs-≤ _ _ cb in
+    let xb : X ≤± C + 𝟙 = linear (xc & cc) (reify atom) in
+    let aa : a ≤± a = linear a0 (reify atom) in
+    let xa = ≤±-mul _ _ _ _ xb aa in
+    let axa : abs (X * a) ≤ (C + 𝟙) * a = abs-≤ _ _ xa in
+    -- P within (C + 1) a u + u w of X a, so |P| ≤ 2 (C + 1) a + u w
+    let pxa : P - X * a ≤± u * ((C + 𝟙) * a) + u * w =
+      let g : 𝟘 ≤ (C + 𝟙) * a - abs (X * a) = linear axa (reify atom) in
+      linear (pr & (u0 ✕ g)) (reify atom) in
+    let c1 : 𝟘 ≤ C + 𝟙 = linear c0 (reify atom) in
+    let ca0 : 𝟘 ≤ (C + 𝟙) * a = linear (c1 ✕ a0) (reify atom) in
+    let uw0 : 𝟘 ≤ u * w = linear (u0 ✕ w0) (reify atom) in
+    let BP = (C + 𝟙) * a * (𝟙 + u) + u * w in
+    let pb : P ≤± BP = linear (pxa & xa & (u0 ✕ ca0) & uw0) (reify atom) in
+    let pl = ≤±-mul _ _ _ _ pb lL in
+    let apl : abs (P * l) ≤ BP * L = abs-≤ _ _ pl in
+    let e1 : t - P * l ≤± u * (BP * L) + u * w =
+      let g : 𝟘 ≤ BP * L - abs (P * l) = linear apl (reify atom) in
+      linear (tr & (u0 ✕ g)) (reify atom) in
+    let e2 = ≤±-mul _ _ _ _ pxa lL in
+    let al = ≤±-mul _ _ _ _ aa lL in
+    let e3 = ≤±-mul _ _ _ _ xc al in
+    let alt = ≤±-mul _ _ _ _ aa lt in
+    let e4 = ≤±-mul _ _ _ _ cc alt in
+    -- what is left over is a sum of products of nonnegative factors
+    let u2 : 𝟘 ≤ whole 1 / 1024 - u = linear u1 (reify atom) in
+    let small : 𝟘 ≤ 𝟙 - whole 2 * u - u * u = linear (u1 & u0 & (u0 ✕ u2)) (reify atom) in
+    let one_u : 𝟘 ≤ 𝟙 - u = linear u1 (reify atom) in
+    let b16 : 𝟘 ≤ 𝟙 - whole 1 / 65536 = linear tt (reify atom) in
+    let a1' : 𝟘 ≤ 𝟙 - a = linear a1 (reify atom) in
+    let L3 : 𝟘 ≤ whole 3 - L = linear (t1 & kr1 & n1) (reify atom) in
+    let uu : 𝟘 ≤ whole 2 * u + u * u = linear (u0 & (u0 ✕ u0)) (reify atom) in
+    let aT : 𝟘 ≤ a * T = linear (a0 ✕ t0) (reify atom) in
+    let aK : 𝟘 ≤ a * (K * ρ) = linear (a0 ✕ kρ) (reify atom) in
+    let m1 : 𝟘 ≤ a * T * u * (C + 𝟙) * (𝟙 - u) = linear ((((aT ✕ u0) ✕ c1) ✕ one_u)) (reify atom) in
+    let m2 : 𝟘 ≤ a * (K * ρ) * (C + 𝟙) * (𝟙 - whole 2 * u - u * u) = linear ((aK ✕ c1) ✕ small) (reify atom) in
+    let m3 : 𝟘 ≤ a * (K * ρ) * (𝟙 - whole 1 / 65536) = linear (aK ✕ b16) (reify atom) in
+    let m4 : 𝟘 ≤ N * (C + 𝟙) * (𝟙 - whole 2 * u - u * u) = linear ((n0 ✕ c1) ✕ small) (reify atom) in
+    let m5 : 𝟘 ≤ N * (𝟙 - whole 1 / 65536) = linear (n0 ✕ b16) (reify atom) in
+    let m6 : 𝟘 ≤ N * (𝟙 - a) * (C + 𝟙) * (whole 2 * u + u * u) = linear (((n0 ✕ a1') ✕ c1) ✕ uu) (reify atom) in
+    let m7 : 𝟘 ≤ N * (𝟙 - a) * C = linear ((n0 ✕ a1') ✕ c0) (reify atom) in
+    let m8 : 𝟘 ≤ N * (𝟙 - a) * (whole 1 / 65536) = linear (n0 ✕ a1') (reify atom) in
+    let m9 : 𝟘 ≤ N * (C + 𝟙) * (whole 2 * u + u * u) = linear ((n0 ✕ c1) ✕ uu) (reify atom) in
+    let up1 : 𝟘 ≤ 𝟙 + u = linear u0 (reify atom) in
+    let u3 : 𝟘 ≤ 𝟙 - whole 3 * u = linear u1 (reify atom) in
+    let m10 : 𝟘 ≤ u * w * (whole 3 - L) * (𝟙 + u) = linear ((uw0 ✕ L3) ✕ up1) (reify atom) in
+    let m11 : 𝟘 ≤ u * w * (𝟙 - whole 3 * u) = linear (uw0 ✕ u3) (reify atom) in
+    linear (e1 & e2 & e3 & e4 & m1 & m2 & m3 & m4 & m5 & m6 & m7 & m8 & m9 & m10 & m11) (reify atom)
+
+-- The rounding of a channel's sum v + t, in `light_step`'s form: it is at most U (a relative
+-- bound on a sum no larger than the light can be) and at most |t| (`sum_nearest`), and t is at
+-- most a (G T + G₂ ρ) + τ. Where T ≤ μ⁴ the second is below a G μ³ ρ (`root_room`); elsewhere the
+-- first is, as a ≥ 1/256 and 256 U ≤ G μ⁴ ≤ G μ³ ρ.
+pub sum_close : (v t s a T ρ G G₂ τ U μ : ℝ)
+    → whole 1 / 256 ≤ a → 𝟘 ≤ T → 𝟘 ≤ ρ → 𝟘 ≤ μ → 𝟘 ≤ G → 𝟘 ≤ G₂ → 𝟘 ≤ τ
+    → T ≤ ρ * ρ * (ρ * ρ)
+    → whole 256 * U ≤ G * (μ * μ * (μ * μ))
+    → s - (v + t) ≤± U
+    → abs (s - (v + t)) ≤ abs t
+    → abs t ≤ a * (G * T + G₂ * ρ) + τ
+    → s - (v + t) ≤± a * ρ * (G * (μ * μ * μ) + G₂) + τ
+unfolding follows
+sum_close v t s a T ρ G G₂ τ U μ alow t0 r0 u0 g0 g20 τ0 tr gu rel nearest tb =
+    let a0 : 𝟘 ≤ a = linear alow (reify atom) in
+    let ag2 : 𝟘 ≤ a * G₂ * ρ = linear ((a0 ✕ g20) ✕ r0) (reify atom) in
+    let μ4 = μ * μ * (μ * μ) in
+    let u4 : 𝟘 ≤ μ4 = linear ((u0 ✕ u0) ✕ (u0 ✕ u0)) (reify atom) in
+    ≤_cases T μ4 (≤±_stable _ _)
+      (λ small.
+        let room : T ≤ μ * μ * μ * ρ = root_room T T ρ μ t0 r0 u0 small (linear tt (reify atom)) tr in
+        let g : 𝟘 ≤ μ * μ * μ * ρ - T = linear room (reify atom) in
+        let m : 𝟘 ≤ a * G * (μ * μ * μ * ρ - T) = linear ((a0 ✕ g0) ✕ g) (reify atom) in
+        let e : abs (s - (v + t)) ≤ a * ρ * (G * (μ * μ * μ) + G₂) + τ =
+          linear (nearest & tb & m) (reify atom) in
+        ≤±_of_abs-≤ _ _ e)
+      (λ big.
+        let room : μ4 ≤ μ * μ * μ * ρ = root_room μ4 T ρ μ u4 r0 u0 (linear tt (reify atom)) big tr in
+        let g : 𝟘 ≤ μ * μ * μ * ρ - μ4 = linear room (reify atom) in
+        let m1 : 𝟘 ≤ a * G * (μ * μ * μ * ρ - μ4) = linear ((a0 ✕ g0) ✕ g) (reify atom) in
+        let ga : 𝟘 ≤ a - whole 1 / 256 = linear alow (reify atom) in
+        let m2 : 𝟘 ≤ (a - whole 1 / 256) * (G * μ4) = linear (ga ✕ (g0 ✕ u4)) (reify atom) in
+        linear (rel & gu & m1 & m2 & ag2 & τ0) (reify atom))
+
+-- ---- α: how far e^(−q/2) moves with q, and the most that the moves can cost.
+
+-- e^(1/32) ≥ 33/32 (`exp_lower`), squared four times and five: e^(1/2) ≥ 1.6355 and e ≥ 2.6748.
+pub exp_half_one : (whole 16355 / 10000 ≤ exp (𝟙 {R = ℝ} / 2)) × (whole 26748 / 10000 ≤ exp (𝟙 {R = ℝ}))
+unfolding follows
+exp_half_one =
+    let x1 : ℝ = 𝟙 / 32 in
+    let x2 = x1 + x1 in
+    let x4 = x2 + x2 in
+    let x8 = x4 + x4 in
+    let x16 = x8 + x8 in
+    let x32 = x16 + x16 in
+    let e1 : whole 33 / 32 ≤ exp x1 = linear (exp_lower x1) (reify atom) in
+    let twice : (x : ℝ) (b : ℝ) → 𝟘 ≤ b → b ≤ exp x → b * b ≤ exp (x + x) = λ x b sign h.
+      let up : 𝟘 ≤ exp x - b = linear h (reify atom) in
+      linear (of_≡ (exp-add x x) & (up ✕ up) & (sign ✕ up)) (reify atom) in
+    let e2 : whole 10634765625 / 10000000000 ≤ exp x2 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x1 _ (linear tt (reify atom)) e1) in
+    let e4 : whole 11309 / 10000 ≤ exp x4 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x2 _ (linear tt (reify atom)) e2) in
+    let e8 : whole 12789 / 10000 ≤ exp x8 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x4 _ (linear tt (reify atom)) e4) in
+    let e16 : whole 16355 / 10000 ≤ exp x16 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x8 _ (linear tt (reify atom)) e8) in
+    let e32 : whole 26748 / 10000 ≤ exp x32 =
+      ≤_trans _ _ _ (linear tt (reify atom)) (twice x16 _ (linear tt (reify atom)) e16) in
+    let half : x16 ≡ 𝟙 {R = ℝ} / 2 = to_≡ (linear tt (reify atom)) in
+    let one : x32 ≡ 𝟙 {R = ℝ} = to_≡ (linear tt (reify atom)) in
+    (linear (e16 & of_≡ (ap exp half)) (reify atom), linear (e32 & of_≡ (ap exp one)) (reify atom))
+
+-- q e^(−q/2) ≤ 2/e < 0.7478: e^(q/2 − 1) ≥ q/2.
+pub peak_q : (q : ℝ) → q * exp (neg (q / 2)) ≤ whole 7478 / 10000
+unfolding follows
+peak_q q =
+    let E = exp (neg (q / 2)) in
+    let y = q / 2 - 𝟙 in
+    let e0 : 𝟘 ≤ E = exp_nonneg _ in
+    let ey : 𝟘 ≤ exp y = exp_nonneg _ in
+    let low : 𝟘 ≤ exp y - q / 2 = linear (exp_lower y) (reify atom) in
+    let m1 : 𝟘 ≤ (exp y - q / 2) * E = linear (low ✕ e0) (reify atom) in
+    let ee : 𝟘 ≤ exp 𝟙 - whole 26748 / 10000 = linear exp_half_one.1 (reify atom) in
+    let m2 : 𝟘 ≤ exp y * (exp 𝟙 - whole 26748 / 10000) * E = linear ((ey ✕ ee) ✕ e0) (reify atom) in
+    let split : y + 𝟙 ≡ q / 2 = to_≡ (linear tt (reify atom)) in
+    let whole' : exp (q / 2) ≡ exp y * exp 𝟙 = ap exp (sym split) ∙ exp-add y 𝟙 in
+    let one : exp y * exp 𝟙 * E ≡ 𝟙 = ap (λ z. z * E) (sym whole') ∙ exp-neg (q / 2) in
+    linear (m1 & m2 & of_≡ one) (reify atom)
+
+-- (1 + q) e^(−q/2) ≤ 2 e^(−1/2) < 1.2229: e^((q − 1)/2) ≥ (1 + q)/2.
+pub peak_form : (q : ℝ) → (𝟙 + q) * exp (neg (q / 2)) ≤ whole 12229 / 10000
+unfolding follows
+peak_form q =
+    let E = exp (neg (q / 2)) in
+    let y = q / 2 - 𝟙 / 2 in
+    let e0 : 𝟘 ≤ E = exp_nonneg _ in
+    let ey : 𝟘 ≤ exp y = exp_nonneg _ in
+    let low : 𝟘 ≤ exp y - (𝟙 + q) / 2 = linear (exp_lower y) (reify atom) in
+    let m1 : 𝟘 ≤ (exp y - (𝟙 + q) / 2) * E = linear (low ✕ e0) (reify atom) in
+    let ee : 𝟘 ≤ exp (𝟙 / 2) - whole 16355 / 10000 = linear exp_half_one.0 (reify atom) in
+    let m2 : 𝟘 ≤ exp y * (exp (𝟙 / 2) - whole 16355 / 10000) * E = linear ((ey ✕ ee) ✕ e0) (reify atom) in
+    let split : y + 𝟙 / 2 ≡ q / 2 = to_≡ (linear tt (reify atom)) in
+    let whole' : exp (q / 2) ≡ exp y * exp (𝟙 / 2) = ap exp (sym split) ∙ exp-add y (𝟙 / 2) in
+    let one : exp y * exp (𝟙 / 2) * E ≡ 𝟙 = ap (λ z. z * E) (sym whole') ∙ exp-neg (q / 2) in
+    linear (m1 & m2 & of_≡ one) (reify atom)
+
+-- e^(−q'/2) against e^(−q/2), for q' within D ≤ 1 of q: e^x − 1 is between x and x + x².
+pub exp_shift : (q q' D : ℝ) → q' - q ≤± D → D ≤ 𝟙
+    → exp (neg (q' / 2)) - exp (neg (q / 2)) ≤± exp (neg (q / 2)) * (D / 2 + D * D / 4)
+unfolding follows
+exp_shift q q' D near d1 =
+    let E = exp (neg (q / 2)) in
+    let x = (q - q') / 2 in
+    let hx : x ≤± D / 2 = linear near (reify atom) in
+    let x1 : x ≤± 𝟙 = linear (near & d1) (reify atom) in
+    let e0 : 𝟘 ≤ E = exp_nonneg _ in
+    let lo : 𝟘 ≤ exp x - 𝟙 - x = linear (exp_lower x) (reify atom) in
+    let hi : 𝟘 ≤ 𝟙 + x + x * x - exp x = linear (exp_upper x x1) (reify atom) in
+    let xx : x * x ≤± D / 2 * (D / 2) = ≤±-mul _ _ _ _ hx hx in
+    let gx : 𝟘 ≤ D / 2 - x = linear hx (reify atom) in
+    let gx' : 𝟘 ≤ D / 2 + x = linear hx (reify atom) in
+    let gxx : 𝟘 ≤ D / 2 * (D / 2) - x * x = linear xx (reify atom) in
+    let shift : neg (q / 2) + x ≡ neg (q' / 2) = to_≡ (linear tt (reify atom)) in
+    let moved : exp (neg (q' / 2)) ≡ E * exp x = ap exp (sym shift) ∙ exp-add (neg (q / 2)) x in
+    linear (of_≡ moved & (e0 ✕ lo) & (e0 ✕ hi) & (e0 ✕ gx) & (e0 ✕ gx') & (e0 ✕ gxx)) (reify atom)
+
+-- min moves by no more than its arguments do.
+pub min_close : (a b c d e : ℝ) → a - c ≤± e → b - d ≤± e → min a b - min c d ≤± e
+unfolding follows
+min_close a b c d e ac bd =
+    ≤_cases a b (≤±_stable _ _)
+      (λ ab. ≤_cases c d (≤±_stable _ _)
+        (λ cd. linear (ac & of_≡ (min-eq_left ℝ a b ab) & of_≡ (min-eq_left ℝ c d cd)) (reify atom))
+        (λ dc. linear (ac & bd & ab & dc & of_≡ (min-eq_left ℝ a b ab) & of_≡ (min-eq_right ℝ c d dc))
+          (reify atom)))
+      (λ ba. ≤_cases c d (≤±_stable _ _)
+        (λ cd. linear (ac & bd & ba & cd & of_≡ (min-eq_right ℝ a b ba) & of_≡ (min-eq_left ℝ c d cd))
+          (reify atom))
+        (λ dc. linear (bd & of_≡ (min-eq_right ℝ a b ba) & of_≡ (min-eq_right ℝ c d dc)) (reify atom)))
+
+-- α as `blend` finds it, min(0.99, o' e'), against the spec's min(99/100, o e^(−q/2)), where q' is
+-- within qslack (1 + q) + k q + t of q (`form`'s part and blend's own, k = 2u √(C/L) ≤ 8.8 · 10⁻⁷, and
+-- t ≤ 10⁻¹² for the floors of the roundings), the
+-- opacity within δ, and exp, the product and 0.99 each within 2⁻⁵⁰: within 9.52 · 10⁻⁷. Where q ≤ 64
+-- that is 0.6115 qslack + 0.3739 k (`peak_form`, `peak_q`) and little more; past 64 both are
+-- below 2⁻³⁰.
+pub alpha_close : (q q' k t o o' e' m c' : ℝ)
+    → 𝟘 ≤ q → 𝟘 ≤ k → k ≤ whole 88 / 100000000 → 𝟘 ≤ t → t ≤ whole 1 / 1000000000000
+    → q' - q ≤± qslack * (𝟙 + q) + k * q + t
+    → 𝟘 ≤ o → o ≤ 𝟙 → o' - o ≤± δ
+    → e' - exp (neg (q' / 2)) ≤± bit 50
+    → m - o' * e' ≤± bit 50
+    → c' - ceiling ≤± bit 50
+    → min c' m - min ceiling (o * exp (neg (q / 2))) ≤± 𝟙 / 1050000
+unfolding follows
+alpha_close q q' k t o o' e' m c' q0 k0 k1 t0 t1 hq o0 o1 ho he hm hc =
+    let E = exp (neg (q / 2)) in
+    let F = exp (neg (q' / 2)) in
+    let e0 : 𝟘 ≤ E = exp_nonneg _ in
+    let f0 : 𝟘 ≤ F = exp_nonneg _ in
+    let ob : o' ≤± 𝟙 + δ = linear (ho & o0 & o1) (reify atom) in
+    let oe : o' * (e' - F) ≤± (𝟙 + δ) * bit 50 = ≤±-mul _ _ _ _ ob he in
+    let gk : 𝟘 ≤ whole 88 / 100000000 - k = linear k1 (reify atom) in
+    let kq : 𝟘 ≤ (whole 88 / 100000000 - k) * q = linear (gk ✕ q0) (reify atom) in
+    let close : m - o * E ≤± 𝟙 / 1050000 =
+      ≤_cases q (whole 64) (≤±_stable _ _)
+        (λ small.
+          let D = qslack * (𝟙 + q) + k * q + t in
+          let d0 : 𝟘 ≤ D = linear (q0 & t0 & (k0 ✕ q0)) (reify atom) in
+          let dD : D ≤ whole 12 / 100000 = linear (kq & small & q0 & t1) (reify atom) in
+          let sh = exp_shift q q' D hq (linear dD (reify atom)) in
+          let qe0 : 𝟘 ≤ q * E = linear (q0 ✕ e0) (reify atom) in
+          let pq : 𝟘 ≤ whole 7478 / 10000 - q * E = linear (peak_q q) (reify atom) in
+          let m1 : 𝟘 ≤ k * (whole 7478 / 10000 - q * E) = linear (k0 ✕ pq) (reify atom) in
+          let m2 : 𝟘 ≤ (whole 88 / 100000000 - k) * (q * E) = linear (gk ✕ qe0) (reify atom) in
+          let ed : 𝟘 ≤ E * D = linear (e0 ✕ d0) (reify atom) in
+          let gD : 𝟘 ≤ whole 12 / 100000 - D = linear dD (reify atom) in
+          let m3 : 𝟘 ≤ E * D * (whole 12 / 100000 - D) = linear (ed ✕ gD) (reify atom) in
+          let e1 : E ≤ 𝟙 = exp-≤-one _ (linear q0 (reify atom)) in
+          let ge : 𝟘 ≤ 𝟙 - E = linear e1 (reify atom) in
+          let te : 𝟘 ≤ t * (𝟙 - E) = linear (t0 ✕ ge) (reify atom) in
+          let sF : F - E ≤± whole 9123 / 10000000000 =
+            linear (sh & peak_form q & pq & k1 & m1 & m2 & m3 & e0 & d0 & t0 & t1 & te & (t0 ✕ e0)) (reify atom) in
+          let e1 : E ≤ 𝟙 = exp-≤-one _ (linear q0 (reify atom)) in
+          let fb : F ≤± whole 2 = linear (sF & e1 & f0) (reify atom) in
+          let of : (o' - o) * F ≤± δ * whole 2 = ≤±-mul _ _ _ _ ho fb in
+          let o1' : o ≤± 𝟙 = linear (o0 & o1) (reify atom) in
+          let oF : o * (F - E) ≤± 𝟙 * (whole 9123 / 10000000000) = ≤±-mul _ _ _ _ o1' sF in
+          linear (hm & oe & of & oF) (reify atom))
+        (λ big.
+          let lowE : E ≤ exp (neg (whole 32)) = exp_mono _ _ (linear big (reify atom)) in
+          let low32 : exp (neg (whole {R = ℝ} 32)) * whole (2 ^ 32) ≤ 𝟙 = exp-neg-≤ ℝ 32 in
+          let lowq' : neg (q' / 2) ≤ neg (whole 31) = linear (hq & kq & big & q0 & t1) (reify atom) in
+          let lowF : F ≤ exp (neg (whole 31)) = exp_mono _ _ lowq' in
+          let low31 : exp (neg (whole {R = ℝ} 31)) * whole (2 ^ 31) ≤ 𝟙 = exp-neg-≤ ℝ 31 in
+          let fb : F ≤± whole 1 / 2147483648 = linear (lowF & low31 & f0) (reify atom) in
+          let oF : o' * F ≤± (𝟙 + δ) * (whole 1 / 2147483648) = ≤±-mul _ _ _ _ ob fb in
+          let g1 : 𝟘 ≤ 𝟙 - o = linear o1 (reify atom) in
+          linear (hm & oe & oF & (g1 ✕ e0) & (o0 ✕ e0) & lowE & low32 & e0) (reify atom))
+    in
+    min_close c' m ceiling (o * E) (𝟙 / 1050000) (linear hc (reify atom)) close
+
+-- ---- q as `blend` finds it, against `form`: the AM-GM step that keeps the cost at 2u √(C/L).
+
+-- C a b ≤ (s/2)(L a² + C b²) where C ≤ s² L: (L a² + C b²)² ≥ 4 L C a² b².
+pub cross_bound : (a b L C s : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ L → 𝟘 ≤ C → 𝟘 ≤ s → C ≤ s * s * L
+    → C * a * b ≤ s * (whole 1 / 2) * (L * a * a + C * b * b)
+unfolding follows
+cross_bound a b L C s a0 b0 L0 C0 s0 cs =
+    let Q = L * a * a + C * b * b in
+    let q0 : 𝟘 ≤ Q = linear ((L0 ✕ (a0 ✕ a0)) & (C0 ✕ (b0 ✕ b0))) (reify atom) in
+    let y = s * (whole 1 / 2) * Q in
+    let y0 : 𝟘 ≤ y = linear (s0 ✕ q0) (reify atom) in
+    let sq : 𝟘 ≤ (L * a * a - C * b * b) * (L * a * a - C * b * b) = square _ in
+    let ss : 𝟘 ≤ s * s = square s in
+    let m1 : 𝟘 ≤ s * s * ((L * a * a - C * b * b) * (L * a * a - C * b * b)) = linear (ss ✕ sq) (reify atom) in
+    let g : 𝟘 ≤ s * s * L - C = linear cs (reify atom) in
+    let cab : 𝟘 ≤ C * (a * a) * (b * b) = linear ((C0 ✕ (a0 ✕ a0)) ✕ (b0 ✕ b0)) (reify atom) in
+    let m2 : 𝟘 ≤ (s * s * L - C) * (C * (a * a) * (b * b)) = linear (g ✕ cab) (reify atom) in
+    let x = C * a * b in
+    let sqx : x * x ≤ y * y = linear (m1 & m2) (reify atom) in
+    linear (by_squares (y0, sqx)) (reify atom)
+
+-- (x + y + z)² ≤ 3 (x² + y² + z²).
+pub square3 : (x y z : ℝ) → (x + y + z) * (x + y + z) ≤ whole 3 * (x * x + y * y + z * z)
+unfolding follows
+square3 x y z = linear (square (x - y) & square (y - z) & square (x - z)) (reify atom)
+
+-- L a'² + C b'² against L A² + C B², where a' and b' are off by v |A| + w Sa + t₁ and v |B| + w Sb + t₁,
+-- with Sa, Sb at most √(A² + B²) (as |dx ax| + |dy ay| is, for the dx, dy that A and B are made of),
+-- C ≤ s² L and L ≤ 2C: within 2v + 3.5w + w s and second-order terms, relatively, plus t₁²
+-- terms. The cross terms are where s comes in: C |B| · w (|A| + |B|) ≤ w C B² + w (s/2) Q.
+pub own_q : (A B a' b' L C Sa Sb s v w t₁ : ℝ)
+    → 𝟘 ≤ L → L ≤ whole 4 → 𝟘 ≤ C → C ≤ whole 4 → 𝟘 ≤ s → 𝟘 ≤ v → 𝟘 ≤ w
+    → 𝟘 ≤ Sa → 𝟘 ≤ Sb → 𝟘 ≤ t₁
+    → C ≤ s * s * L → L ≤ whole 2 * C
+    → Sa * Sa ≤ A * A + B * B → Sb * Sb ≤ A * A + B * B
+    → a' - A ≤± v * abs A + w * Sa + t₁
+    → b' - B ≤± v * abs B + w * Sb + t₁
+    → L * a' * a' + C * b' * b' - (L * A * A + C * B * B)
+      ≤± (whole 2 * v + whole 4 * w + w * s + whole 1 / 1152921504606846976 + whole 3 * (v * v)
+          + whole 9 * (w * w) + whole 3 * (w * w) * (s * s)) * (L * A * A + C * B * B)
+        + (whole 24 + whole 8 * whole 1152921504606846976) * (t₁ * t₁)
+unfolding follows
+own_q A B a' b' L C Sa Sb s v w t₁ L0 L4 C0 C4 s0 v0 w0 Sa0 Sb0 t0 cs lc sa sb ha hb =
+    let η : ℝ = whole 1 / 1152921504606846976 in
+    let a = abs A in
+    let b = abs B in
+    let a0 : 𝟘 ≤ a = abs_nonneg ℝ_algebra A in
+    let b0 : 𝟘 ≤ b = abs_nonneg ℝ_algebra B in
+    let aa = of_≡ (abs-square ℝ_algebra A) in
+    let bb = of_≡ (abs-square ℝ_algebra B) in
+    let pa : 𝟘 ≤ A * A - a * a = linear aa (reify atom) in
+    let pb : 𝟘 ≤ B * B - b * b = linear bb (reify atom) in
+    let Q = L * A * A + C * B * B in
+    -- Sa, Sb ≤ |A| + |B|.
+    let ab0 : 𝟘 ≤ a + b = linear (a0 & b0) (reify atom) in
+    let sqa : Sa * Sa ≤ (a + b) * (a + b) = linear (sa & aa & bb & (a0 ✕ b0)) (reify atom) in
+    let sqb : Sb * Sb ≤ (a + b) * (a + b) = linear (sb & aa & bb & (a0 ✕ b0)) (reify atom) in
+    let ra : 𝟘 ≤ a + b - Sa = linear (by_squares (ab0, sqa)) (reify atom) in
+    let rb : 𝟘 ≤ a + b - Sb = linear (by_squares (ab0, sqb)) (reify atom) in
+    -- The cross terms.
+    let c1 = cross_bound b a C L (whole 3 / 2) b0 a0 C0 L0 (linear tt (reify atom)) (linear (lc & C0) (reify atom)) in
+    let c2 = cross_bound a b L C s a0 b0 L0 C0 s0 cs in
+    let g1 : 𝟘 ≤ whole 3 / 2 * (whole 1 / 2) * (C * b * b + L * a * a) - L * b * a = linear c1 (reify atom) in
+    let g2 : 𝟘 ≤ s * (whole 1 / 2) * (L * a * a + C * b * b) - C * a * b = linear c2 (reify atom) in
+    let w1 : 𝟘 ≤ w * (whole 3 / 2 * (whole 1 / 2) * (C * b * b + L * a * a) - L * b * a) = linear (w0 ✕ g1) (reify atom) in
+    let w2 : 𝟘 ≤ w * (s * (whole 1 / 2) * (L * a * a + C * b * b) - C * a * b) = linear (w0 ✕ g2) (reify atom) in
+    let wLa : 𝟘 ≤ w * L * (A * A - a * a) = linear ((w0 ✕ L0) ✕ pa) (reify atom) in
+    let wCb : 𝟘 ≤ w * C * (B * B - b * b) = linear ((w0 ✕ C0) ✕ pb) (reify atom) in
+    let wsLa : 𝟘 ≤ w * s * L * (A * A - a * a) = linear (((w0 ✕ s0) ✕ L0) ✕ pa) (reify atom) in
+    let wsCb : 𝟘 ≤ w * s * C * (B * B - b * b) = linear (((w0 ✕ s0) ✕ C0) ✕ pb) (reify atom) in
+    let vLa : 𝟘 ≤ v * L * (A * A - a * a) = linear ((v0 ✕ L0) ✕ pa) (reify atom) in
+    let vCb : 𝟘 ≤ v * C * (B * B - b * b) = linear ((v0 ✕ C0) ✕ pb) (reify atom) in
+    let wLS : 𝟘 ≤ w * L * a * (a + b - Sa) = linear (((w0 ✕ L0) ✕ a0) ✕ ra) (reify atom) in
+    let wCS : 𝟘 ≤ w * C * b * (a + b - Sb) = linear (((w0 ✕ C0) ✕ b0) ✕ rb) (reify atom) in
+    -- The floors: 2 L a t₁ ≤ η L a² + L t₁² / η.
+    let tL : 𝟘 ≤ L * ((η * a - t₁) * (η * a - t₁)) = linear (L0 ✕ square (η * a - t₁)) (reify atom) in
+    let tC : 𝟘 ≤ C * ((η * b - t₁) * (η * b - t₁)) = linear (C0 ✕ square (η * b - t₁)) (reify atom) in
+    let ηLa : 𝟘 ≤ L * (A * A - a * a) = linear (L0 ✕ pa) (reify atom) in
+    let ηCb : 𝟘 ≤ C * (B * B - b * b) = linear (C0 ✕ pb) (reify atom) in
+    let tt' : 𝟘 ≤ t₁ * t₁ = square t₁ in
+    let g4L : 𝟘 ≤ whole 4 - L = linear L4 (reify atom) in
+    let g4C : 𝟘 ≤ whole 4 - C = linear C4 (reify atom) in
+    let L4t : 𝟘 ≤ (whole 4 - L) * (t₁ * t₁) = linear (g4L ✕ tt') (reify atom) in
+    let C4t : 𝟘 ≤ (whole 4 - C) * (t₁ * t₁) = linear (g4C ✕ tt') (reify atom) in
+    -- First order: 2 L A (a' − A) and 2 C B (b' − B).
+    let La : L * A ≤± L * a = ≤±-mul _ _ _ _ (linear L0 (reify atom)) (≤±-abs A) in
+    let Cb : C * B ≤± C * b = ≤±-mul _ _ _ _ (linear C0 (reify atom)) (≤±-abs B) in
+    let X = v * a + w * Sa + t₁ in
+    let Y = v * b + w * Sb + t₁ in
+    let m1 : L * A * (a' - A) ≤± L * a * X = ≤±-mul _ _ _ _ La ha in
+    let m2 : C * B * (b' - B) ≤± C * b * Y = ≤±-mul _ _ _ _ Cb hb in
+    -- Second order: L (a' − A)² ≤ 3 L (v² a² + w² Sa² + t₁²), and the same for C.
+    let e1 : 𝟘 ≤ X * X - (a' - A) * (a' - A) = linear (≤±-mul _ _ _ _ ha ha) (reify atom) in
+    let e2 : 𝟘 ≤ Y * Y - (b' - B) * (b' - B) = linear (≤±-mul _ _ _ _ hb hb) (reify atom) in
+    let s1 : 𝟘 ≤ whole 3 * (v * a * (v * a) + w * Sa * (w * Sa) + t₁ * t₁) - X * X =
+      linear (square3 (v * a) (w * Sa) t₁) (reify atom) in
+    let s2 : 𝟘 ≤ whole 3 * (v * b * (v * b) + w * Sb * (w * Sb) + t₁ * t₁) - Y * Y =
+      linear (square3 (v * b) (w * Sb) t₁) (reify atom) in
+    let L1 : 𝟘 ≤ L * (X * X - (a' - A) * (a' - A)) = linear (L0 ✕ e1) (reify atom) in
+    let C1 : 𝟘 ≤ C * (Y * Y - (b' - B) * (b' - B)) = linear (C0 ✕ e2) (reify atom) in
+    let L2 : 𝟘 ≤ L * (whole 3 * (v * a * (v * a) + w * Sa * (w * Sa) + t₁ * t₁) - X * X) = linear (L0 ✕ s1) (reify atom) in
+    let C2 : 𝟘 ≤ C * (whole 3 * (v * b * (v * b) + w * Sb * (w * Sb) + t₁ * t₁) - Y * Y) = linear (C0 ✕ s2) (reify atom) in
+    let ww : 𝟘 ≤ w * w = square w in
+    let vv : 𝟘 ≤ v * v = square v in
+    let vLa2 : 𝟘 ≤ v * v * L * (A * A - a * a) = linear ((vv ✕ L0) ✕ pa) (reify atom) in
+    let vCb2 : 𝟘 ≤ v * v * C * (B * B - b * b) = linear ((vv ✕ C0) ✕ pb) (reify atom) in
+    let gsa : 𝟘 ≤ A * A + B * B - Sa * Sa = linear sa (reify atom) in
+    let gsb : 𝟘 ≤ A * A + B * B - Sb * Sb = linear sb (reify atom) in
+    let wLs : 𝟘 ≤ w * w * L * (A * A + B * B - Sa * Sa) = linear ((ww ✕ L0) ✕ gsa) (reify atom) in
+    let wCs : 𝟘 ≤ w * w * C * (A * A + B * B - Sb * Sb) = linear ((ww ✕ C0) ✕ gsb) (reify atom) in
+    let glc : 𝟘 ≤ whole 2 * C - L = linear lc (reify atom) in
+    let gcs : 𝟘 ≤ s * s * L - C = linear cs (reify atom) in
+    let wLB : 𝟘 ≤ w * w * (whole 2 * C - L) * (B * B) = linear ((ww ✕ glc) ✕ square B) (reify atom) in
+    let wCA : 𝟘 ≤ w * w * (s * s * L - C) * (A * A) = linear ((ww ✕ gcs) ✕ square A) (reify atom) in
+    -- Each term of the bound is at least 0, for the slack and the side below.
+    let LAA : 𝟘 ≤ L * (A * A) = linear (L0 ✕ square A) (reify atom) in
+    let CBB : 𝟘 ≤ C * (B * B) = linear (C0 ✕ square B) (reify atom) in
+    let ss : 𝟘 ≤ s * s = square s in
+    let ws : 𝟘 ≤ w * s = linear (w0 ✕ s0) (reify atom) in
+    let wwss : 𝟘 ≤ w * w * (s * s) = linear (ww ✕ ss) (reify atom) in
+    let below : 𝟘 ≤ L * ((a' - A) * (a' - A)) + C * ((b' - B) * (b' - B)) =
+      linear ((L0 ✕ square (a' - A)) & (C0 ✕ square (b' - B))) (reify atom) in
+    linear (m1 & m2 & L1 & C1 & L2 & C2 & vLa2 & vCb2 & wLs & wCs & wLB & wCA
+      & w1 & w2 & wLa & wCb & wsLa & wsCb & vLa & vCb & wLS & wCS & tL & tC & ηLa & ηCb & L4t & C4t & tt'
+      & below & LAA & CBB & (v0 ✕ LAA) & (v0 ✕ CBB) & (w0 ✕ LAA) & (w0 ✕ CBB) & (vv ✕ LAA) & (vv ✕ CBB)
+      & (ww ✕ LAA) & (ww ✕ CBB) & (ws ✕ LAA) & (ws ✕ CBB) & (wwss ✕ LAA) & (wwss ✕ CBB))
+      (reify atom)
+
+-- |dx| |ax| + |dy| |ay| is at most √(A² + B²), for A = dx ax + dy ay and B = dy ax − dx ay, whose
+-- squares add up to (dx² + dy²)(ax² + ay²): Cauchy's inequality, by 2 |dx ay| |dy ax| ≤ (dx ay)² + (dy ax)².
+pub cauchy_pair : (dx dy ax ay : ℝ)
+    → (abs dx * abs ax + abs dy * abs ay) * (abs dx * abs ax + abs dy * abs ay)
+      ≤ (dx * ax + dy * ay) * (dx * ax + dy * ay) + (dy * ax - dx * ay) * (dy * ax - dx * ay)
+unfolding follows
+cauchy_pair dx dy ax ay =
+    let sq = λ (x : ℝ). abs-square ℝ_algebra x in
+    let p1 : abs dx * abs dx * (abs ax * abs ax) ≡ dx * dx * (ax * ax) = ap₂ (λ x y. x * y) (sq dx) (sq ax) in
+    let p2 : abs dy * abs dy * (abs ay * abs ay) ≡ dy * dy * (ay * ay) = ap₂ (λ x y. x * y) (sq dy) (sq ay) in
+    let p3 : abs dx * abs dx * (abs ay * abs ay) ≡ dx * dx * (ay * ay) = ap₂ (λ x y. x * y) (sq dx) (sq ay) in
+    let p4 : abs dy * abs dy * (abs ax * abs ax) ≡ dy * dy * (ax * ax) = ap₂ (λ x y. x * y) (sq dy) (sq ax) in
+    linear (of_≡ p1 & of_≡ p2 & of_≡ p3 & of_≡ p4 & square (abs dx * abs ay - abs dy * abs ax)) (reify atom)
+
+-- `blend`'s along and aside, U v ± U' v' with u, u' found from U, U' by one rounding each: within
+-- u of the result and 2u of |U v| + |U' v'| (`own_q`'s v and w), twice as tight as `pair_close`.
+pub pair_tight : (u v u' v' p q r : Float) (U U' : ℝ)
+    → Good u → Good v → Good u' → Good v' → T (fits binary64 p) → T (fits binary64 q)
+    → real u - U ≤± bit 53 * (abs U + tiny / 8) → real u' - U' ≤± bit 53 * (abs U' + tiny / 8)
+    → abs U ≤ whole (2 ^ 40) → abs U' ≤ whole (2 ^ 40) → abs (real v) ≤ whole 2 → abs (real v') ≤ whole 2
+    → IsProduct binary64 u v p → IsProduct binary64 u' v' q
+    → (IsSum binary64 p q r → IsFinite r × (real r - (U * real v + U' * real v')
+        ≤± bit 53 * abs (U * real v + U' * real v')
+          + (bit 52 + bit 100) * (abs U * abs (real v) + abs U' * abs (real v')) + tiny))
+      × (IsDifference binary64 p q r → IsFinite r × (real r - (U * real v - U' * real v')
+        ≤± bit 53 * abs (U * real v - U' * real v')
+          + (bit 52 + bit 100) * (abs U * abs (real v) + abs U' * abs (real v')) + tiny))
+unfolding follows
+pair_tight u v u' v' p q r U U' Gu Gv Gu' Gv' fp fq hu hu' bU bU' bv bv' ip iq =
+    let V = real v in
+    let V' = real v' in
+    let one : (x : Float) (X : ℝ) (y : Float) (z : Float) → Good x → Good y → T (fits binary64 z)
+        → real x - X ≤± bit 53 * (abs X + tiny / 8) → abs X ≤ whole (2 ^ 40) → abs (real y) ≤ whole 2
+        → IsProduct binary64 x y z
+        → IsFinite z × (real z - X * real y ≤± (bit 52 + bit 104) * (abs X * abs (real y)) + bit 51 * tiny)
+      = λ x X y z Gx Gy fz hx bX by iz.
+        let Y = real y in
+        let ay : Y ≤± abs Y = ≤±-abs Y in
+        let xb : real x ≤± whole (2 ^ 41) = linear (hx & ≤±-abs X & bX) (reify atom) in
+        let yb : Y ≤± whole 2 = linear (ay & by) (reify atom) in
+        let xy : abs (real x * Y) ≤ whole (2 ^ 100) =
+          abs-≤ _ _ (linear (≤±-mul _ _ _ _ xb yb) (reify atom)) in
+        let hz = product_relative x y z Gx Gy iz xy in
+        let mx : (real x - X) * Y ≤± bit 53 * (abs X + tiny / 8) * abs Y = ≤±-mul _ _ _ _ hx ay in
+        let XY : X * Y ≤± abs X * abs Y = ≤±-mul _ _ _ _ (≤±-abs X) ay in
+        let axy : abs (real x * Y) ≤ abs X * abs Y + bit 53 * (abs X + tiny / 8) * abs Y =
+          abs-≤ _ _ (linear (mx & XY) (reify atom)) in
+        let ax0 : 𝟘 ≤ abs X * abs Y = linear ((abs_nonneg ℝ_algebra X) ✕ (abs_nonneg ℝ_algebra Y)) (reify atom) in
+        (hz.0, linear (hz.1 & mx & axy & ax0 & by & abs_nonneg ℝ_algebra Y) (reify atom)) in
+    let hp = one u U v p Gu Gv fp hu bU bv ip in
+    let hq = one u' U' v' q Gu' Gv' fq hu' bU' bv' iq in
+    let P : Good p = (hp.0, fp) in
+    let Q : Good q = (hq.0, fq) in
+    let a1 : 𝟘 ≤ abs U * abs V = linear ((abs_nonneg ℝ_algebra U) ✕ (abs_nonneg ℝ_algebra V)) (reify atom) in
+    let a2 : 𝟘 ≤ abs U' * abs V' = linear ((abs_nonneg ℝ_algebra U') ✕ (abs_nonneg ℝ_algebra V')) (reify atom) in
+    let gU : 𝟘 ≤ whole (2 ^ 40) - abs U = linear bU (reify atom) in
+    let gU' : 𝟘 ≤ whole (2 ^ 40) - abs U' = linear bU' (reify atom) in
+    let m1 : 𝟘 ≤ (whole (2 ^ 40) - abs U) * abs V = linear (gU ✕ abs_nonneg ℝ_algebra V) (reify atom) in
+    let m2 : 𝟘 ≤ (whole (2 ^ 40) - abs U') * abs V' = linear (gU' ✕ abs_nonneg ℝ_algebra V') (reify atom) in
+    let s1 : U * V ≤± abs U * abs V = ≤±-mul _ _ _ _ (≤±-abs U) (≤±-abs V) in
+    let s2 : U' * V' ≤± abs U' * abs V' = ≤±-mul _ _ _ _ (≤±-abs U') (≤±-abs V') in
+    let base = hp.1 & hq.1 & a1 & a2 & m1 & m2 & s1 & s2 & bv & bv' in
+    ((λ is.
+       let S = U * V + U' * V' in
+       let bs : abs (real p + real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
+       let aps : abs (real p + real q)
+           ≤ abs S + (bit 52 + bit 104) * (abs U * abs V + abs U' * abs V') + bit 50 * tiny =
+         abs-≤ _ _ (linear (base & ≤±-abs S) (reify atom)) in
+       let hr = sum_relative p q r P Q is bs in
+       (hr.0, linear (hr.1 & aps & base) (reify atom))),
+     (λ id.
+       let S = U * V - U' * V' in
+       let bs : abs (real p - real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
+       let aps : abs (real p - real q)
+           ≤ abs S + (bit 52 + bit 104) * (abs U * abs V + abs U' * abs V') + bit 50 * tiny =
+         abs-≤ _ _ (linear (base & ≤±-abs S) (reify atom)) in
+       let hr = difference_relative p q r P Q id bs in
+       (hr.0, linear (hr.1 & aps & base) (reify atom))))
+
+-- blend's q against the spec's, from `pair_tight` (along a', aside b'), `weighted_squares` (q') and
+-- `form`: within qslack (1 + q) + 8.71 · 10⁻⁷ q + 9 · 10⁻¹³, as `alpha_float` takes it. The weights need
+-- only C ≤ s² L with s = 3.921 · 10⁹ (across ≤ (10/3)(1 + 2⁻²⁰), along ≥ 2⁻⁶²) and L ≤ 2C, and the
+-- axis nothing: Cauchy's inequality holds for any (ax, ay).
+pub q_tight : (X Y ax ay a' b' L C q' q : ℝ)
+    → 𝟘 ≤ L → L ≤ whole 4 → 𝟘 ≤ C → C ≤ whole 4
+    → C ≤ whole 3921000000 * whole 3921000000 * L → L ≤ whole 2 * C → 𝟘 ≤ q
+    → a' - (X * ax + Y * ay) ≤± bit 53 * abs (X * ax + Y * ay)
+        + (bit 52 + bit 100) * (abs X * abs ax + abs Y * abs ay) + tiny
+    → b' - (Y * ax - X * ay) ≤± bit 53 * abs (Y * ax - X * ay)
+        + (bit 52 + bit 100) * (abs Y * abs ax + abs X * abs ay) + tiny
+    → q' - (a' * a' * L + b' * b' * C) ≤± bit 51 * (a' * a' * L + b' * b' * C) + whole 16 * tiny
+    → (X * ax + Y * ay) * (X * ax + Y * ay) * L + (Y * ax - X * ay) * (Y * ax - X * ay) * C - q
+      ≤± qslack * (𝟙 + q)
+    → q' - q ≤± qslack * (𝟙 + q) + whole 871 / 1000000000 * q + whole 9 / 10000000000000
+unfolding follows
+q_tight X Y ax ay a' b' L C q' q L0 L4 C0 C4 cs lc q0 ha hb hq hf =
+    let A = X * ax + Y * ay in
+    let B = Y * ax - X * ay in
+    let Sa = abs X * abs ax + abs Y * abs ay in
+    let Sb = abs Y * abs ax + abs X * abs ay in
+    let n = λ (x : ℝ). abs_nonneg ℝ_algebra x in
+    let Sa0 : 𝟘 ≤ Sa = linear ((n X ✕ n ax) & (n Y ✕ n ay)) (reify atom) in
+    let Sb0 : 𝟘 ≤ Sb = linear ((n Y ✕ n ax) & (n X ✕ n ay)) (reify atom) in
+    let sa : Sa * Sa ≤ A * A + B * B = linear (cauchy_pair X Y ax ay) (reify atom) in
+    let sb : Sb * Sb ≤ A * A + B * B = linear (cauchy_pair Y X ax ay) (reify atom) in
+    let own = own_q A B a' b' L C Sa Sb (whole 3921000000) (bit 53) (bit 52 + bit 100) tiny
+      L0 L4 C0 C4 (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) Sa0 Sb0
+      (linear tt (reify atom)) cs lc sa sb ha hb in
+    let Q0 : 𝟘 ≤ L * (A * A) + C * (B * B) = linear ((L0 ✕ square A) & (C0 ✕ square B)) (reify atom) in
+    linear (own & hq & hf & Q0 & q0) (reify atom)
+
+-- ---- exp as `f64::exp` gives it (`Near64`), after the ray tracer's `rounds_beside` (its Sines).
+
+-- It gives the rounding of some rational that is beside the value.
+pub rounds_beside : (f : Format) (y : ℝ) (a : Float)
+    → y ≤± 𝟙
+    → Gave f (Elementary.near y) a
+    → IsFinite a × (real a - y ≤± whole 2 * ulp f)
+unfolding Loosely
+rounds_beside f y a small gave =
+    let finite =
+      (from_to f (Q.neg Q.𝟙) Q.𝟙 minus_one one (Elementary.near y) a (tt, tt) ((ones f).2, (ones f).1)
+        (rw rat-neg small.0, small.1) gave).0 in
+    (finite,
+      obtain (≤±_stable _ _) gave λ (q, _, beside, is).
+        let rounds : Rounds f a (rat q) =
+          (q, λ _. (finite, rw (← is) (val-round_rat f q (rw is finite))), refl) in
+        unfold follows in
+        let facts = beside & spare f & (spare f).0 ✕ abs-≤ y 𝟙 small & small in
+        linear (facts & (rounding_error rounds (rat (3 // 2)) (linear facts (reify atom))).1)
+          (reify atom))
+  where
+    spare : (f : Format)
+        → (𝟘 ≤ bit (prec f Nat.+ 3))
+          × In (whole 2 * (bit (prec f Nat.+ 3) + bit 1074)) 𝟙 (bit (prec f))
+    spare binary32 = unfold follows in linear tt (reify atom)
+    spare binary64 = unfold follows in linear tt (reify atom)
+
+-- e^x for a finite x ≤ 0, within 2⁻⁵⁰ (two ulps of 9/8 · 2⁻⁵³).
+pub exp_close : (x r : Float) → IsFinite x → real x ≤ 𝟘 → Near64 (Elementary.exp x) r
+    → IsFinite r × (real r - exp (real x) ≤± bit 50)
+exp_close (fin s m e) r _ neg h =
+    let e0 : 𝟘 ≤ exp (real (fin s m e)) = exp_nonneg _ in
+    let e1 : exp (real (fin s m e)) ≤ 𝟙 = exp-≤-one _ neg in
+    let small : exp (real (fin s m e)) ≤± 𝟙 = unfold follows in linear (e0 & e1) (reify atom) in
+    let b : IsFinite r × (real r - exp (real (fin s m e)) ≤± whole 2 * ulp binary64) =
+      rounds_beside binary64 _ r small (of64 (Elementary.near (exp (real (fin s m e)))) r h) in
+    (b.0, unfold follows in linear b.1 (reify atom))
+exp_close _ r f _ _ = absurd f
+
+-- ---- α as `blend` finds it.
+
+-- The literal 0.99, 2⁻⁵⁶·⁶ below 99/100.
+pub ninety_nine_value : real (of_bits binary64 4607092346807469998) ≡ rat (4458563631096791 // 4503599627370496)
+unfolding val
+ninety_nine_value = refl
+
+pub min_swap : (a b : ℝ) → min a b - min b a ≤± 𝟘
+unfolding follows
+min_swap a b =
+    ≤_cases a b (≤±_stable _ _)
+      (λ ab. linear (of_≡ (min-eq_left ℝ a b ab) & of_≡ (min-eq_right ℝ b a ab)) (reify atom))
+      (λ ba. linear (of_≡ (min-eq_right ℝ a b ba) & of_≡ (min-eq_left ℝ b a ba)) (reify atom))
+
+-- From q as found (`q_tight`), −q/2 (h), its exp (e), the opacity and their product (m), and the min
+-- with 0.99: the α that `blend` compares with 1/255 and draws with, within 9.52 · 10⁻⁷ of the spec's.
+pub alpha_float : (qf h e o m c a : Float) (q O : ℝ)
+    → 𝟘 ≤ q
+    → real qf - q ≤± qslack * (𝟙 + q) + whole 871 / 1000000000 * q + whole 9 / 10000000000000
+    → IsFinite h → real h ≤ 𝟘 → real h - neg (real qf / 2) ≤± bit 53 * abs (real qf / 2) + tiny
+    → Near64 (Elementary.exp h) e → T (fits binary64 e)
+    → Good o → real o - O ≤± δ → 𝟘 ≤ O → O ≤ 𝟙
+    → T (fits binary64 m) → IsProduct binary64 o e m
+    → c ≡ of_bits binary64 4607092346807469998
+    → a ≡ least m c
+    → IsFinite a × (real a - min ceiling (O * exp (neg (q / 2))) ≤± 𝟙 / 1050000)
+unfolding follows
+alpha_float qf h e o m c a q O q0 hq fh hneg hh he fe Go ho O0 O1 fm im cc ia =
+    let ex = exp_close h e fh hneg he in
+    let Ge : Good e = (ex.0, fe) in
+    let q' = neg (whole 2 * real h) in
+    let half : real qf / 2 ≤± (q * (𝟙 + qslack + whole 871 / 1000000000) + qslack + whole 9 / 10000000000000) / 2 =
+      linear (hq & q0) (reify atom) in
+    let aq : abs (real qf / 2) ≤ (q * (𝟙 + qslack + whole 871 / 1000000000) + qslack + whole 9 / 10000000000000) / 2 =
+      abs-≤ _ _ half in
+    let hq' : q' - q ≤± qslack * (𝟙 + q) + whole 88 / 100000000 * q + whole 1 / 1000000000000 =
+      linear (hq & hh & aq & q0) (reify atom) in
+    let same : neg (q' / 2) ≡ real h = to_≡ (linear tt (reify atom)) in
+    let he' : real e - exp (neg (q' / 2)) ≤± bit 50 = linear (ex.1 & of_≡ (ap exp same)) (reify atom) in
+    let e0 : 𝟘 ≤ exp (real h) = exp_nonneg _ in
+    let e1 : exp (real h) ≤ 𝟙 = exp-≤-one _ hneg in
+    let ob : real o ≤± 𝟙 + δ = linear (ho & O0 & O1) (reify atom) in
+    let eb : real e ≤± 𝟙 + bit 50 = linear (ex.1 & e0 & e1) (reify atom) in
+    let oe : real o * real e ≤± (𝟙 + δ) * (𝟙 + bit 50) = ≤±-mul _ _ _ _ ob eb in
+    let soe : abs (real o * real e) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear oe (reify atom)) in
+    let aoe : abs (real o * real e) ≤ (𝟙 + δ) * (𝟙 + bit 50) = abs-≤ _ _ oe in
+    let hm = product_relative o e m Go Ge im soe in
+    let hm' : real m - real o * real e ≤± bit 50 = linear (hm.1 & aoe) (reify atom) in
+    let cv : real c ≡ rat (4458563631096791 // 4503599627370496) = ap real cc ∙ ninety_nine_value in
+    let hc : real c - ceiling ≤± bit 50 = linear (of_≡ cv) (reify atom) in
+    let ac = alpha_close q q' (whole 88 / 100000000) (whole 1 / 1000000000000) O (real o) (real e) (real m) (real c)
+      q0 (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom))
+      hq' O0 O1 ho he' hm' hc in
+    let fc : IsFinite c = subst IsFinite (sym cc) tt in
+    let im' : Is m (real m) = (hm.0, refl) in
+    let ic : Is c (real c) = (fc, refl) in
+    let isa : Is a (min (real m) (real c)) = Is-min ia im' ic in
+    (isa.0, linear (ac & min_swap (real m) (real c) & of_≡ isa.1) (reify atom))
+
+-- ---- q from `blend`'s floats: dx, dy, along, aside and the weighted squares, against `form`.
+pub q_float : (x sx y sy dx dy ax ay p₁ q₁ al p₂ q₂ sd L C pa ra pb rb qf : Float) (q : ℝ)
+    → Good x → Good sx → Good y → Good sy → Good ax → Good ay → Good L → Good C
+    → T (fits binary64 dx) → T (fits binary64 dy) → T (fits binary64 p₁) → T (fits binary64 q₁)
+    → T (fits binary64 al) → T (fits binary64 p₂) → T (fits binary64 q₂) → T (fits binary64 sd)
+    → T (fits binary64 pa) → T (fits binary64 ra) → T (fits binary64 pb) → T (fits binary64 rb)
+    → abs (real x - real sx) ≤ whole (2 ^ 37) → abs (real y - real sy) ≤ whole (2 ^ 37)
+    → abs (real ax) ≤ whole 2 → abs (real ay) ≤ whole 2
+    → 𝟘 ≤ real L → real L ≤ whole 4 → 𝟘 ≤ real C → real C ≤ whole 4
+    → real C ≤ whole 3921000000 * whole 3921000000 * real L → real L ≤ whole 2 * real C → 𝟘 ≤ q
+    → ((real x - real sx) * real ax + (real y - real sy) * real ay)
+        * ((real x - real sx) * real ax + (real y - real sy) * real ay) * real L
+      + ((real y - real sy) * real ax - (real x - real sx) * real ay)
+        * ((real y - real sy) * real ax - (real x - real sx) * real ay) * real C - q
+      ≤± qslack * (𝟙 + q)
+    → IsDifference binary64 x sx dx → IsDifference binary64 y sy dy
+    → IsProduct binary64 dx ax p₁ → IsProduct binary64 dy ay q₁ → IsSum binary64 p₁ q₁ al
+    → IsProduct binary64 dy ax p₂ → IsProduct binary64 dx ay q₂ → IsDifference binary64 p₂ q₂ sd
+    → IsProduct binary64 al al pa → IsProduct binary64 pa L ra → IsProduct binary64 sd sd pb
+    → IsProduct binary64 pb C rb → IsSum binary64 ra rb qf
+    → IsFinite qf × (real qf - q ≤± qslack * (𝟙 + q) + whole 871 / 1000000000 * q + whole 9 / 10000000000000)
+      × Good al × Good sd × (abs (real al) ≤ whole 1099511627776) × (abs (real sd) ≤ whole 1099511627776)
+unfolding follows
+q_float x sx y sy dx dy ax ay p₁ q₁ al p₂ q₂ sd L C pa ra pb rb qf q
+    Gx Gsx Gy Gsy Gax Gay GL GC fdx fdy fp₁ fq₁ fal fp₂ fq₂ fas fpa fra fpb frb
+    bx by bax bay L0 L4 C0 C4 cs lc q0 hf idx idy ip₁ iq₁ ial ip₂ iq₂ ias ipa ira ipb irb iqf =
+    let X = real x - real sx in
+    let Y = real y - real sy in
+    let hx = difference_relative x sx dx Gx Gsx idx (linear bx (reify atom)) in
+    let hy = difference_relative y sy dy Gy Gsy idy (linear by (reify atom)) in
+    let Dx : Good dx = (hx.0, fdx) in
+    let Dy : Good dy = (hy.0, fdy) in
+    let bX : abs X ≤ whole (2 ^ 40) = linear bx (reify atom) in
+    let bY : abs Y ≤ whole (2 ^ 40) = linear by (reify atom) in
+    let hal = (pair_tight dx ax dy ay p₁ q₁ al X Y Dx Gax Dy Gay fp₁ fq₁ hx.1 hy.1 bX bY bax bay ip₁ iq₁).0 ial in
+    let has = (pair_tight dy ax dx ay p₂ q₂ sd Y X Dy Gax Dx Gay fp₂ fq₂ hy.1 hx.1 bY bX bax bay ip₂ iq₂).1 ias in
+    let n = λ (z : ℝ). abs_nonneg ℝ_algebra z in
+    let gX : 𝟘 ≤ whole (2 ^ 37) - abs X = linear bx (reify atom) in
+    let gY : 𝟘 ≤ whole (2 ^ 37) - abs Y = linear by (reify atom) in
+    let gax : 𝟘 ≤ whole 2 - abs (real ax) = linear bax (reify atom) in
+    let gay : 𝟘 ≤ whole 2 - abs (real ay) = linear bay (reify atom) in
+    let sizes = (gX ✕ n (real ax)) & (gX ✕ gax) & (gY ✕ n (real ay)) & (gY ✕ gay)
+      & (gY ✕ n (real ax)) & (gX ✕ n (real ay)) & (n X ✕ n (real ax)) & (n Y ✕ n (real ay))
+      & (n Y ✕ n (real ax)) & (n X ✕ n (real ay)) in
+    let A1 : X * real ax + Y * real ay ≤± abs X * abs (real ax) + abs Y * abs (real ay) =
+      linear (≤±-mul _ _ _ _ (≤±-abs X) (≤±-abs (real ax)) & ≤±-mul _ _ _ _ (≤±-abs Y) (≤±-abs (real ay)))
+        (reify atom) in
+    let B1 : Y * real ax - X * real ay ≤± abs Y * abs (real ax) + abs X * abs (real ay) =
+      linear (≤±-mul _ _ _ _ (≤±-abs Y) (≤±-abs (real ax)) & ≤±-mul _ _ _ _ (≤±-abs X) (≤±-abs (real ay)))
+        (reify atom) in
+    let aA : abs (X * real ax + Y * real ay) ≤ abs X * abs (real ax) + abs Y * abs (real ay) = abs-≤ _ _ A1 in
+    let aB : abs (Y * real ax - X * real ay) ≤ abs Y * abs (real ax) + abs X * abs (real ay) = abs-≤ _ _ B1 in
+    let bal : abs (real al) ≤ whole 1099511627776 = abs-≤ _ _ (linear (hal.1 & aA & A1 & sizes & bax & bay & bx & by) (reify atom)) in
+    let bas : abs (real sd) ≤ whole 1099511627776 = abs-≤ _ _ (linear (has.1 & aB & B1 & sizes & bax & bay & bx & by) (reify atom)) in
+    let hq = weighted_squares al sd L C pa ra pb rb qf (hal.0, fal) (has.0, fas) GL GC fpa fra fpb frb
+      bal bas L0 L4 C0 C4 ipa ira ipb irb iqf in
+    (hq.0, q_tight X Y (real ax) (real ay) (real al) (real sd) (real L) (real C) (real qf) q
+      L0 L4 C0 C4 cs lc q0 hal.1 has.1 hq.1 hf, (hal.0, fal), (has.0, fas), bal, bas)
+
+-- ---- `left` and a channel as `blend` steps them.
+
+-- next = left (1 − α): within 2⁻⁵¹ of |l| (1 − α), relatively, and tiny, as `left_update` takes it.
+pub left_float : (one α d l l' : Float)
+    → one ≡ of_bits binary64 4607182418800017408 → Good α → Good l
+    → 𝟘 ≤ real α → real α ≤ 𝟙 → abs (real l) ≤ whole 2
+    → T (fits binary64 d) → T (fits binary64 l')
+    → IsDifference binary64 one α d → IsProduct binary64 l d l'
+    → IsFinite l' × (real l' - real l * (𝟙 - real α) ≤± bit 51 * (abs (real l) * (𝟙 - real α)) + tiny)
+unfolding follows fits
+left_float one α d l l' is1 Gα Gl a0 a1 l2 fd fl' id il' =
+    let v1 : real one ≡ 𝟙 = ap real is1 ∙ one64_value in
+    let G1 : Good one = (subst IsFinite (sym is1) tt, subst (λ z. T (fits binary64 z)) (sym is1) tt) in
+    let b1 : abs (real one - real α) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (of_≡ v1 & a0 & a1) (reify atom)) in
+    let e1 : abs (real one - real α) ≤ 𝟙 - real α = abs-≤ _ _ (linear (of_≡ v1 & a0 & a1) (reify atom)) in
+    let hd = difference_relative one α d G1 Gα id b1 in
+    let D : Good d = (hd.0, fd) in
+    let dd : real d - (𝟙 - real α) ≤± bit 53 * ((𝟙 - real α) + tiny / 8) = linear (hd.1 & e1 & of_≡ v1) (reify atom) in
+    let lb : real l ≤± abs (real l) = ≤±-abs (real l) in
+    let ld : real l * (real d - (𝟙 - real α)) ≤± abs (real l) * (bit 53 * ((𝟙 - real α) + tiny / 8)) = ≤±-mul _ _ _ _ lb dd in
+    let g1 : 𝟘 ≤ 𝟙 - real α = linear a1 (reify atom) in
+    let l0 : 𝟘 ≤ abs (real l) = abs_nonneg ℝ_algebra (real l) in
+    let la : 𝟘 ≤ abs (real l) * (𝟙 - real α) = linear (l0 ✕ g1) (reify atom) in
+    let l1 : real l * (𝟙 - real α) ≤± abs (real l) * (𝟙 - real α) = ≤±-mul _ _ _ _ lb (linear g1 (reify atom)) in
+    let pb : real l * real d ≤± whole 4 = linear (ld & la & l1 & l0 & l2 & a0 & a1 & (l0 ✕ a0)) (reify atom) in
+    let b2 : abs (real l * real d) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear pb (reify atom)) in
+    let e2 : abs (real l * real d) ≤ abs (real l) * (𝟙 - real α) + abs (real l) * (bit 53 * ((𝟙 - real α) + tiny / 8)) =
+      abs-≤ _ _ (linear (ld & l1) (reify atom)) in
+    let hl = product_relative l d l' Gl D il' b2 in
+    (hl.0, linear (hl.1 & e2 & ld & la & l0 & l2) (reify atom))
+
+-- One channel of a drawn splat, as `blend` adds it: light += colour · α · left. The constants:
+-- colours below C = 2¹⁷, `left` within K ρ + N of Θ with K = 2⁻⁴¹, μ = 2⁻¹¹, and the channel within
+-- Kl (1 − ρ) + H (1 − Θ) + Nl of L with Kl = 2⁻¹², H = 2⁻¹⁶ + 2⁻³⁰; each step adds 2τ to Nl, τ
+-- being 3 (C + 1) N and a few tiny.
+pub channel_step : (X α l P t v v' : Float) (c L Θ ρ N Nl : ℝ)
+    → Good X → Good α → Good l → Good v
+    → T (fits binary64 P) → T (fits binary64 t) → T (fits binary64 v')
+    → abs c ≤ whole 131072 → real X - c ≤± whole 1 / 65536
+    → whole 1 / 256 ≤ real α → real α ≤ 𝟙
+    → 𝟘 ≤ Θ → Θ ≤ 𝟙 → 𝟘 ≤ ρ → ρ ≤ 𝟙 → Θ ≤ ρ * ρ * (ρ * ρ)
+    → 𝟘 ≤ N → N ≤ bit 60 → real l - Θ ≤± bit 41 * ρ + N
+    → abs L ≤ whole 131072 * (𝟙 - Θ) → 𝟘 ≤ Nl → Nl ≤ bit 30
+    → real v - L ≤± whole 1 / 4096 * (𝟙 - ρ) + (whole 1 / 65536 + bit 30) * (𝟙 - Θ) + Nl
+    → IsProduct binary64 X α P → IsProduct binary64 P l t → IsSum binary64 v t v'
+    → IsFinite v' × (real v' - (L + c * (real α * Θ))
+      ≤± whole 1 / 4096 * (𝟙 - ρ * (𝟙 - real α * (whole 1 / 8)))
+        + (whole 1 / 65536 + bit 30) * (𝟙 - Θ * (𝟙 - real α))
+        + (Nl + whole 2 * (whole 3 * whole 131073 * N + whole 5 * (bit 53 * (tiny / 8)))))
+unfolding follows
+channel_step X α l P t v v' c L Θ ρ N Nl GX Gα Gl Gv fP ft fv' bc hX alow a1 t0 t1 r0 r1 tr
+    n0 n1 hl bL nl0 nl1 hv iP it iv' =
+    let a = real α in
+    let C = whole {R = ℝ} 131072 in
+    let K = bit 41 in
+    let u = bit 53 in
+    let w = tiny / 8 in
+    let τ = whole 3 * whole 131073 * N + whole 5 * (u * w) in
+    let E₁ = whole 1 / 65536 + whole 3 * u * (C + 𝟙) in
+    let E₂ = whole 2 * K * (C + 𝟙) in
+    let μ = bit 11 in
+    let G = C + 𝟙 in
+    let E₃ = G * (μ * μ * μ) + E₂ in
+    let a0 : 𝟘 ≤ a = linear alow (reify atom) in
+    let cb : c ≤± C = linear (≤±-abs c & bc) (reify atom) in
+    let Xb : real X ≤± C + 𝟙 = linear (hX & cb) (reify atom) in
+    let ab : a ≤± 𝟙 = linear (a0 & a1) (reify atom) in
+    let Xa : real X * a ≤± (C + 𝟙) * 𝟙 = ≤±-mul _ _ _ _ Xb ab in
+    let bXa : abs (real X * a) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear Xa (reify atom)) in
+    let aXa : abs (real X * a) ≤ C + 𝟙 = abs-≤ _ _ (linear Xa (reify atom)) in
+    let hP = product_relative X α P GX Gα iP bXa in
+    let GP : Good P = (hP.0, fP) in
+    let Pb : real P ≤± C + whole 2 = linear (hP.1 & Xa & aXa) (reify atom) in
+    let lb : real l ≤± whole 3 = linear (hl & t0 & t1 & r0 & r1 & n1) (reify atom) in
+    let Pl : real P * real l ≤± (C + whole 2) * whole 3 = ≤±-mul _ _ _ _ Pb lb in
+    let bPl : abs (real P * real l) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear Pl (reify atom)) in
+    let ht = product_relative P l t GP Gl it bPl in
+    let Gt : Good t = (ht.0, ft) in
+    let kr : K * ρ ≤ 𝟙 = linear (r0 & r1) (reify atom) in
+    let tc = term_close (real X) a (real l) (real P) (real t) c Θ ρ K N u w C
+      a0 a1 t0 t1 r0 kr (linear tt (reify atom)) n0 (linear n1 (reify atom)) (linear tt (reify atom))
+      (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) bc hX hl hP.1 ht.1 in
+    let at0 : 𝟘 ≤ a * Θ = linear (a0 ✕ t0) (reify atom) in
+    let atb : a * Θ ≤± a * Θ = linear at0 (reify atom) in
+    let caT : c * (a * Θ) ≤± C * (a * Θ) = ≤±-mul _ _ _ _ cb atb in
+    let ar0 : 𝟘 ≤ a * ρ = linear (a0 ✕ r0) (reify atom) in
+    let tb : abs (real t) ≤ a * (G * Θ + E₂ * ρ) + τ = abs-≤ _ _ (linear (tc & caT & at0 & ar0 & n0) (reify atom)) in
+    -- |v + t| ≤ C + 1: L + c a Θ stays within C (1 − Θ (1 − a)).
+    let Lb : L ≤± C * (𝟙 - Θ) = linear (≤±-abs L & bL) (reify atom) in
+    let ga : 𝟘 ≤ 𝟙 - a = linear a1 (reify atom) in
+    let ta : 𝟘 ≤ Θ * (𝟙 - a) = linear (t0 ✕ ga) (reify atom) in
+    let at1 : a * Θ ≤ Θ = linear ta (reify atom) in
+    let vt : real v + real t ≤± C + 𝟙 =
+      linear (hv & Lb & tc & caT & at0 & at1 & ar0 & t1 & r1 & r0 & n1 & nl1 & a1 & t0 & ta & (ga ✕ r0)) (reify atom) in
+    let bvt : abs (real v + real t) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear vt (reify atom)) in
+    let avt : abs (real v + real t) ≤ C + 𝟙 = abs-≤ _ _ vt in
+    let hs = sum_relative v t v' Gv Gt iv' bvt in
+    let U = u * ((C + 𝟙) + w) in
+    let rel : real v' - (real v + real t) ≤± U = linear (hs.1 & avt) (reify atom) in
+    let near = sum_nearest v t v' Gv Gt iv' bvt in
+    let sc = sum_close (real v) (real t) (real v') a Θ ρ G E₂ τ U μ alow t0 r0
+      (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) (linear n0 (reify atom))
+      tr (linear tt (reify atom)) rel near tb in
+    let tc' : real t - c * (a * Θ) ≤± a * Θ * E₁ + a * ρ * E₂ + τ = linear tc (reify atom) in
+    let ls = light_step (real v) (real v') L (real t) c a Θ ρ (whole 1 / 4096) (whole 1 / 65536 + bit 30) Nl τ
+      E₁ E₂ E₃ a0 t0 r0 (linear tt (reify atom)) (linear tt (reify atom)) hv tc' sc in
+    (hs.0, ls)
+
+-- The end: light + left · background, against the spec's L + background · T, is `Approx`: the
+-- channel's Kl + H, |left − T| times a background of at most 4096, and two roundings.
+pub end_close : (v l b m r : Float) (L Θ ρ N Nl : ℝ)
+    → Good v → Good l → Good b → T (fits binary64 m) → T (fits binary64 r)
+    → abs (real b) ≤ whole 4096
+    → 𝟘 ≤ Θ → Θ ≤ 𝟙 → 𝟘 ≤ ρ → ρ ≤ 𝟙 → 𝟘 ≤ N → N ≤ bit 60 → 𝟘 ≤ Nl → Nl ≤ bit 30
+    → abs L ≤ whole 131072 * (𝟙 - Θ)
+    → real l - Θ ≤± bit 41 * ρ + N
+    → real v - L ≤± whole 1 / 4096 * (𝟙 - ρ) + (whole 1 / 65536 + bit 30) * (𝟙 - Θ) + Nl
+    → IsProduct binary64 l b m → IsSum binary64 v m r
+    → Approx r (L + real b * Θ)
+unfolding follows
+end_close v l b m r L Θ ρ N Nl Gv Gl Gb fm fr bb t0 t1 r0 r1 n0 n1 nl0 nl1 bL hl hv im ir =
+    let lb : real l ≤± whole 2 = linear (hl & t0 & t1 & r0 & r1 & n0 & n1) (reify atom) in
+    let bb' : real b ≤± whole 4096 = linear (≤±-abs (real b) & bb) (reify atom) in
+    let p : real l * real b ≤± whole 2 * whole 4096 = ≤±-mul _ _ _ _ lb bb' in
+    let bp : abs (real l * real b) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear p (reify atom)) in
+    let ap' : abs (real l * real b) ≤ whole 8192 = abs-≤ _ _ (linear p (reify atom)) in
+    let hm = product_relative l b m Gl Gb im bp in
+    let M : Good m = (hm.0, fm) in
+    let d : (real l - Θ) * real b ≤± (bit 41 * ρ + N) * whole 4096 = ≤±-mul _ _ _ _ hl bb' in
+    let Lb : L ≤± whole 131072 * (𝟙 - Θ) = linear (≤±-abs L & bL) (reify atom) in
+    let base = hm.1 & ap' & d & Lb & hv & t0 & t1 & r0 & r1 & n0 & n1 & nl0 & nl1 & p in
+    let vm : real v + real m ≤± whole 262144 = linear base (reify atom) in
+    let bvm : abs (real v + real m) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear vm (reify atom)) in
+    let avm : abs (real v + real m) ≤ whole 262144 = abs-≤ _ _ vm in
+    let hr = sum_relative v m r Gv M ir bvm in
+    (hr.0, abs-≤ _ _ (linear (hr.1 & avm & base) (reify atom)))
+
+-- A product of floats at least 0 is at least 0: it is the rounding of a rational at least 0.
+pub product_nonneg : (a b c : Float) → Good a → Good b → IsProduct binary64 a b c
+    → abs (real a * real b) ≤ whole (2 ^ 100) → 𝟘 ≤ real a → 𝟘 ≤ real b → 𝟘 ≤ real c
+product_nonneg a b c A B is size a0 b0 =
+    let step = mul_rounds binary64 a b A.0 B.0 in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±_of_abs-≤ _ _ size & of_≡ step.2 & limits binary64) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let c_is : c ≡ F.mul binary64 a b =
+      settle c (F.mul binary64 a b) (is ∙ ap₂ (λ p q. F.mul binary64 p q) (own64 a A) (own64 b B)) finite in
+    let q0 : rat {R = ℝ} Q.𝟘 ≤ rat step.0 =
+      unfold follows in linear (of_≡ step.2 & (a0 ✕ b0)) (reify atom) in
+    let f0 = rat_mono _ _ (fl_nonneg binary64 step.0 (rat_reflects _ _ q0)) in
+    simp (rat_inward, ← value, ← c_is) at f0
+
+-- So is a difference a − b with a ≥ b.
+pub difference_nonneg : (a b c : Float) → Good a → Good b → IsDifference binary64 a b c
+    → abs (real a - real b) ≤ whole (2 ^ 100) → real b ≤ real a → 𝟘 ≤ real c
+difference_nonneg a b c A B is size ba =
+    let step = sub_rounds binary64 a b A.0 B.0 in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±_of_abs-≤ _ _ size & of_≡ step.2 & limits binary64) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let c_is : c ≡ F.sub binary64 a b =
+      settle c (F.sub binary64 a b) (is ∙ ap₂ (λ p q. F.sub binary64 p q) (own64 a A) (own64 b B)) finite in
+    let q0 : rat {R = ℝ} Q.𝟘 ≤ rat step.0 =
+      unfold follows in linear (of_≡ step.2 & ba) (reify atom) in
+    let f0 = rat_mono _ _ (fl_nonneg binary64 step.0 (rat_reflects _ _ q0)) in
+    simp (rat_inward, ← value, ← c_is) at f0
+
+-- `left` across a drawn splat: at least 0 still, and within K ρ' + N + tiny of T (1 − a), from
+-- `left_float` and `left_step`, with K = 2⁻⁴¹ and r = 2⁻⁵¹.
+pub left_update : (one α d l l' : Float) (Θ ρ N : ℝ)
+    → one ≡ of_bits binary64 4607182418800017408 → Good α → Good l
+    → whole 1 / 256 ≤ real α → real α ≤ 𝟙
+    → T (fits binary64 d) → T (fits binary64 l')
+    → 𝟘 ≤ Θ → Θ ≤ ρ → ρ ≤ 𝟙 → 𝟘 ≤ N → N ≤ bit 60 → 𝟘 ≤ real l
+    → real l - Θ ≤± bit 41 * ρ + N
+    → IsDifference binary64 one α d → IsProduct binary64 l d l'
+    → IsFinite l' × (𝟘 ≤ real l')
+      × (real l' - Θ * (𝟙 - real α) ≤± bit 41 * (ρ * (𝟙 - real α * (whole 1 / 8))) + (N + tiny))
+unfolding follows fits
+left_update one α d l l' Θ ρ N is1 Gα Gl alow a1 fd fl' t0 tr r1 n0 n1 l0 hl id il' =
+    let a0 : 𝟘 ≤ real α = linear alow (reify atom) in
+    let lb : abs (real l) ≤ whole 2 = abs-≤ _ _ (linear (hl & t0 & tr & r1 & n1 & l0) (reify atom)) in
+    let f = left_float one α d l l' is1 Gα Gl a0 a1 lb fd fl' id il' in
+    let al : abs (real l) ≡ real l = abs_of_nonneg ℝ_algebra (real l) l0 in
+    let rr : real l' - real l * (𝟙 - real α) ≤± bit 51 * (real l * (𝟙 - real α)) + tiny =
+      linear (f.1 & of_≡ (ap (λ z. z * (𝟙 - real α)) al)) (reify atom) in
+    -- l' ≥ 0: 1 − α ≥ 0 and l ≥ 0 round to no less.
+    let v1 : real one ≡ 𝟙 = ap real is1 ∙ one64_value in
+    let G1 : Good one = (subst IsFinite (sym is1) tt, subst (λ z. T (fits binary64 z)) (sym is1) tt) in
+    let b1 : abs (real one - real α) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (of_≡ v1 & a0 & a1) (reify atom)) in
+    let hd = difference_relative one α d G1 Gα id b1 in
+    let d0 : 𝟘 ≤ real d = difference_nonneg one α d G1 Gα id b1 (linear (of_≡ v1 & a1) (reify atom)) in
+    let e1 : abs (real one - real α) ≤ 𝟙 - real α = abs-≤ _ _ (linear (of_≡ v1 & a0 & a1) (reify atom)) in
+    let dl : real d ≤± whole 2 = linear (hd.1 & e1 & of_≡ v1 & a0 & a1) (reify atom) in
+    let l2 : real l ≤± whole 2 = linear (≤±-abs (real l) & lb) (reify atom) in
+    let ld : real l * real d ≤± whole 2 * whole 2 = ≤±-mul _ _ _ _ l2 dl in
+    let bld : abs (real l * real d) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear ld (reify atom)) in
+    let l'0 = product_nonneg l d l' Gl (hd.0, fd) il' bld l0 d0 in
+    (f.0, l'0, left_step (real l) (real l') Θ ρ (real α) (bit 41) (bit 51) N tiny t0 tr r1 alow a1
+      (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom)) n0 hl rr)
+
+-- A product of a float at most 0 by one at least 0 is at most 0 (rounding is odd).
+pub product_nonpos : (a b c : Float) → Good a → Good b → IsProduct binary64 a b c
+    → abs (real a * real b) ≤ whole (2 ^ 100) → real a ≤ 𝟘 → 𝟘 ≤ real b → real c ≤ 𝟘
+product_nonpos a b c A B is size a0 b0 =
+    let step = mul_rounds binary64 a b A.0 B.0 in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±_of_abs-≤ _ _ size & of_≡ step.2 & limits binary64) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let c_is : c ≡ F.mul binary64 a b =
+      settle c (F.mul binary64 a b) (is ∙ ap₂ (λ p q. F.mul binary64 p q) (own64 a A) (own64 b B)) finite in
+    let na : 𝟘 ≤ neg (real a) = unfold follows in linear a0 (reify atom) in
+    let q0 : rat {R = ℝ} Q.𝟘 ≤ rat (Q.neg step.0) =
+      rw rat-neg (unfold follows in linear (of_≡ step.2 & (na ✕ b0)) (reify atom)) in
+    let f0 : rat {R = ℝ} Q.𝟘 ≤ rat (fl binary64 (Q.neg step.0)) =
+      rat_mono _ _ (fl_nonneg binary64 (Q.neg step.0) (rat_reflects _ _ q0)) in
+    let f1 = rw (fl-neg binary64 step.0) at f0 in
+    let f2 = simp (rat_inward, rat-neg, ← value, ← c_is) at f1 in
+    unfold follows in linear f2 (reify atom)
+
+-- The literal −0.5.
+pub half_value : real (of_bits binary64 13826050856027422720) ≡ rat (Q.neg (1 // 2))
+unfolding val
+half_value = refl
+
+-- −0.5 · q as `blend` finds it: finite, at most 0, and within u |q/2| + tiny of −q/2.
+pub half_step : (m qf h : Float)
+    → m ≡ of_bits binary64 13826050856027422720 → Good qf → 𝟘 ≤ real qf → real qf ≤ whole (2 ^ 90)
+    → T (fits binary64 h) → IsProduct binary64 m qf h
+    → IsFinite h × (real h ≤ 𝟘) × (real h - neg (real qf / 2) ≤± bit 53 * abs (real qf / 2) + tiny)
+unfolding follows fits
+half_step m qf h is Gq q0 q1 fh im =
+    let mv : real m ≡ neg (rat (1 // 2)) = ap real is ∙ half_value ∙ rat-neg _ in
+    let Gm : Good m = (subst IsFinite (sym is) tt, subst (λ z. T (fits binary64 z)) (sym is) tt) in
+    let pv : real m * real qf ≡ neg (rat (1 // 2)) * real qf = ap (λ z. z * real qf) mv in
+    let pr : real m * real qf ≤± real qf / 2 = linear (of_≡ pv & q0) (reify atom) in
+    let size : abs (real m * real qf) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (pr & q0 & q1) (reify atom)) in
+    let ap' : abs (real m * real qf) ≤ real qf / 2 = abs-≤ _ _ pr in
+    let hp = product_relative m qf h Gm Gq im size in
+    let m0 : real m ≤ 𝟘 = linear (of_≡ mv) (reify atom) in
+    let h0 = product_nonpos m qf h Gm Gq im size m0 q0 in
+    let ha : real qf / 2 ≤± abs (real qf / 2) = ≤±-abs (real qf / 2) in
+    (hp.0, h0, linear (hp.1 & ap' & of_≡ pv & ha & q0) (reify atom))
+
+-- ---- How many splats: distinct indices below a bound are no more than it.
+
+pub upto : ℕ → List ℕ
+upto zero = []
+upto (suc m) = m ∷ upto m
+
+pub length_upto : (m : ℕ) → length (upto m) ≡ m
+unfolding upto
+length_upto zero = refl
+length_upto (suc m) = ap suc (length_upto m)
+
+pub mem_upto : (m i : ℕ) → i Nat.< m → Mem i (upto m)
+unfolding upto
+mem_upto zero i h = absurd (omega only h)
+mem_upto (suc m) i h = let le : i Nat.≤ m = omega in elim (eq-or-lt_of_le le) [
+  | inl same ↦ subst (λ j. Mem j (upto (suc m))) (sym same) mem-cons_self
+  | inr less ↦ mem-cons_of_mem m (mem_upto m i less) ]
+
+pub same_length : {A : Type 0} (l : List A) → from_ℕ (SL.length l) ≡ length l
+same_length [] = refl
+same_length (x ∷ rest) = ap suc (same_length rest)
+
+pub distinct_below : (l : List ℕ) (m : ℕ) → Pairwise (λ a b. a ≢ b) l
+    → ((i : ℕ) → Mem i l → i Nat.< m) → length l Nat.≤ m
+distinct_below l m d below =
+    let sp = Nodup.subperm d (λ i h. mem_upto m i (below i h)) in
+    rw (same_length l, same_length (upto m), length_upto m) at (from_le (Subperm.length-le sp))
+
+pub length_indices : (l : List project-Splat) → length (indices l) ≡ length l
+length_indices [] = refl
+length_indices (s ∷ rest) = ap suc (length_indices rest)
+
+-- A pixel's splats are at most 2³²: their indices are distinct (`Order`), and below the count of
+-- Gaussians (`Tame`).
+pub splat_count : (scene : Scene) (camera : Camera) (splats : List project-Splat)
+    → Tame scene camera → Order (strict ε) ε scene camera (indices splats)
+    → length splats Nat.≤ 4294967296
+unfolding Order
+splat_count scene camera splats tame order =
+    let d : Pairwise (λ a b. a ≢ b) (indices splats) = Pairwise.imp (λ a b h. h.0) order.0 in
+    let n = distinct_below (indices splats) (length scene.gaussians) d order.1 in
+    let e = length_indices splats in
+    let t = tame.0 in
+    omega
+
+
+-- ---- The loop's steps on `PixelLoop`.
+
+-- A splat skipped, by its tiles or its α: nothing changes but the order left.
+pub skip_keeps : (scene : Scene) (camera : Camera) (splats : List project-Splat) (column row : ℕ)
+    (left : Float) (light : List Float) (old new : List project-Splat) (s : project-Splat)
+    → old ≡ s ∷ new → PixelLoop scene camera splats column row left light old
+    → (sp : Splat) → sp ∈ (gaussian scene s.index >>= project camera scene.sh_degree)
+    → alpha ceiling sp (distance sp (whole column) (whole row)) < 𝟙 / 255 + ε
+    → PixelLoop scene camera splats column row left light new
+unfolding follows
+skip_keeps scene camera splats column row left light old new s step inv sp found faint =
+    let (Θ, ρ, N, Nl, L, v0, v1, v2, sh, mem, li, gl, l0, hl, t0, tr, r0, r1, n0, nb, nl0, nlb, c0, c1, c2) = inv in
+    let sh₁ : Shown (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) Θ L (indices (s ∷ new)) =
+      subst (λ o. Shown (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) Θ L (indices o)) step sh in
+    let sh' = shown_skip (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) sh₁ sp found (inl faint) in
+    let lw : whole {R = ℝ} (length old) ≡ whole (length new) + 𝟙 = ap (λ o. whole (length o)) step ∙ whole-suc (length new) in
+    (Θ, ρ, N, Nl, L, v0, v1, v2, sh',
+      (λ c m. mem c (subst (Mem c) (sym step) (mem-cons_of_mem s m))),
+      li, gl, l0, hl, t0, tr, r0, r1, n0,
+      linear (nb & of_≡ (ap (λ z. z * tiny) lw)) (reify atom), nl0,
+      linear (nlb & of_≡ (ap (λ z. z * bit 68) lw)) (reify atom), c0, c1, c2)
+
+-- T ≤ ρ⁴ with ρ in [0, 1] keeps T ≤ 1.
+pub theta_one : (Θ ρ : ℝ) → Θ ≤ ρ * ρ * (ρ * ρ) → 𝟘 ≤ ρ → ρ ≤ 𝟙 → Θ ≤ 𝟙
+unfolding follows
+theta_one Θ ρ tr r0 r1 =
+    let g : 𝟘 ≤ 𝟙 - ρ = linear r1 (reify atom) in
+    let s0 : 𝟘 ≤ ρ * ρ = linear (r0 ✕ r0) (reify atom) in
+    let s1 : ρ * ρ ≤ 𝟙 = linear ((r0 ✕ g) & r1) (reify atom) in
+    let gs : 𝟘 ≤ 𝟙 - ρ * ρ = linear s1 (reify atom) in
+    linear (tr & (s0 ✕ gs) & s1) (reify atom)
+
+-- The end of a channel, from the invariant: N ≤ 2³² tiny and Nl ≤ 2³² · 2⁻⁶⁸, so `end_close`.
+pub end_channel : (v l b m r : Float) (Lc Θ ρ N Nl : ℝ) (n k : ℕ)
+    → Channel v Lc Θ ρ Nl → Good l → Good b → T (fits binary64 m) → T (fits binary64 r)
+    → abs (real b) ≤ whole 4096
+    → real l - Θ ≤± bit 41 * ρ + N
+    → 𝟘 ≤ Θ → Θ ≤ ρ * ρ * (ρ * ρ) → 𝟘 ≤ ρ → ρ ≤ 𝟙
+    → 𝟘 ≤ N → N + whole k * tiny ≤ whole n * tiny → 𝟘 ≤ Nl → Nl + whole k * bit 68 ≤ whole n * bit 68
+    → n Nat.≤ 4294967296
+    → IsProduct binary64 l b m → IsSum binary64 v m r
+    → Approx r (Lc + real b * Θ)
+unfolding follows
+end_channel v l b m r Lc Θ ρ N Nl n k ch Gl Gb fm fr bb hl t0 tr r0 r1 n0 nb nl0 nlb cnt im ir =
+    let (Gv, hv, bL) = ch in
+    let t1 = theta_one Θ ρ tr r0 r1 in
+    let k0 = whole_nonneg ℝ k in
+    let n1 : whole {R = ℝ} n ≤ whole 4294967296 = whole_mono ℝ n 4294967296 cnt in
+    let N1 : N ≤ bit 60 = linear (nb & k0 & n1) (reify atom) in
+    let Nl1 : Nl ≤ bit 30 = linear (nlb & k0 & n1) (reify atom) in
+    end_close v l b m r Lc Θ ρ N Nl Gv Gl Gb fm fr bb t0 t1 r0 r1 n0 N1 nl0 Nl1 bL hl hv im ir
+
+-- ---- q ≥ 0: the spec's inverse covariance is positive definite. With a = |a₁|² + 0.3,
+-- c = |a₂|² + 0.3 and b = a₁ · a₂: c dx² − 2 b dx dy + a dy² = |dx a₂ − dy a₁|² + 0.3 (dx² + dy²),
+-- and a c − b² ≥ 0.09 (Lagrange), so its inverse is positive.
+pub quad_nonneg : (A B : Vec) (inv dx dy : ℝ)
+    → inv * ((A · A + whole 3 / 10) * (B · B + whole 3 / 10) - (A · B) * (A · B)) ≡ 𝟙
+    → 𝟘 ≤ ((B · B + whole 3 / 10) * inv) * dx * dx + whole 2 * (neg (A · B) * inv) * dx * dy
+      + ((A · A + whole 3 / 10) * inv) * dy * dy
+unfolding follows
+quad_nonneg A B inv dx dy hinv =
+    let Q = (B · B + whole 3 / 10) * dx * dx - whole 2 * (A · B) * dx * dy + (A · A + whole 3 / 10) * dy * dy in
+    let D = (A · A + whole 3 / 10) * (B · B + whole 3 / 10) - (A · B) * (A · B) in
+    let q0 : 𝟘 ≤ Q =
+      linear (square (dx * B.x - dy * A.x) & square (dx * B.y - dy * A.y) & square (dx * B.z - dy * A.z)
+        & square dx & square dy) (reify atom) in
+    let lag = square (A.x * B.y - A.y * B.x) & square (A.y * B.z - A.z * B.y) & square (A.z * B.x - A.x * B.z)
+      & square A.x & square A.y & square A.z & square B.x & square B.y & square B.z in
+    let d0 : whole 9 / 100 ≤ D = linear lag (reify atom) in
+    let i0 : 𝟘 ≤ inv = ≤_cases inv 𝟘 (stable 𝟘 inv)
+      (λ neg_inv.
+        let ni : 𝟘 ≤ 𝟘 - inv = linear neg_inv (reify atom) in
+        let gd : 𝟘 ≤ D - whole 9 / 100 = linear d0 (reify atom) in
+        linear ((ni ✕ gd) & of_≡ hinv) (reify atom))
+      (λ pos. pos) in
+    linear ((i0 ✕ q0)) (reify atom)
+
+pub distance_nonneg : (camera : Camera) (degree : ℕ) (g : Gaussian) (s : Splat)
+    → project camera degree g s → (px py : ℝ) → 𝟘 ≤ distance s px py
+unfolding project
+distance_nonneg camera degree g s proj px py =
+    let (u, hu, (v, hv, (k, hk, (lx, hlx, (ly, hly, (inv, hinv, (_, _, (_, made)))))))) = proj in
+    subst (λ t. 𝟘 ≤ distance t px py) made (quad_nonneg _ _ inv _ _ hinv)
+
+-- ---- Where a splat's centre is: within 2³⁵ pixels of the corner, as the Gaussian is ahead of
+-- the near plane, 0.2 − ε, and the scene is tame.
+pub row_bound : (r p : Vector) (t : Float) → Small 2 r → Small 4096 p → Within 4096 t
+    → abs (vector r · vector p + real t) ≤ whole 28672
+unfolding follows
+row_bound r p t hr hp ht =
+    let b2 : (x : Float) → Within 2 x → real x ≤± whole 2 = λ x h. linear (≤±-abs (real x) & h.1) (reify atom) in
+    let b4 : (x : Float) → Within 4096 x → real x ≤± whole 4096 = λ x h. linear (≤±-abs (real x) & h.1) (reify atom) in
+    let rx : real r.x ≤± whole 2 = b2 r.x hr.0 in
+    let ry : real r.y ≤± whole 2 = b2 r.y hr.1 in
+    let rz : real r.z ≤± whole 2 = b2 r.z hr.2 in
+    let px : real p.x ≤± whole 4096 = b4 p.x hp.0 in
+    let py : real p.y ≤± whole 4096 = b4 p.y hp.1 in
+    let pz : real p.z ≤± whole 4096 = b4 p.z hp.2 in
+    let tb : real t ≤± whole 4096 = b4 t ht in
+    abs-≤ _ _ (linear (≤±-mul _ _ _ _ rx px & ≤±-mul _ _ _ _ ry py & ≤±-mul _ _ _ _ rz pz & tb) (reify atom))
+
+pub centre_bound : (f c u mx mz : ℝ) → abs f ≤ whole 65536 → abs c ≤ whole 65536
+    → abs mx ≤ whole 28672 → whole 19 / 100 ≤ mz → u * mz ≡ mx
+    → abs (f * u + c - 𝟙 / 2) ≤ whole (2 ^ 35)
+unfolding follows
+centre_bound f c u mx mz bf bc bm low um =
+    let K = whole {R = ℝ} 150906 in
+    let m = ≤±_of_abs-≤ _ _ bm in
+    let gz : 𝟘 ≤ mz - whole 19 / 100 = linear low (reify atom) in
+    let up : u ≤ K = ≤_cases u K (stable u K) (λ h. h)
+      (λ h. let g : 𝟘 ≤ u - K = linear h (reify atom) in linear ((g ✕ gz) & of_≡ um & m & low) (reify atom)) in
+    let down : neg K ≤ u = ≤_cases (neg K) u (stable (neg K) u) (λ h. h)
+      (λ h. let g : 𝟘 ≤ neg K - u = linear h (reify atom) in linear ((g ✕ gz) & of_≡ um & m & low) (reify atom)) in
+    let ub : u ≤± K = (down, up) in
+    let fb : f ≤± whole 65536 = ≤±_of_abs-≤ _ _ bf in
+    let cb : c ≤± whole 65536 = ≤±_of_abs-≤ _ _ bc in
+    abs-≤ _ _ (linear (≤±-mul _ _ _ _ fb ub & cb) (reify atom))
+
+pub centre_spec : (camera : Camera) (degree : ℕ) (g : Gaussian) (s : Splat)
+    → project camera degree g s → TameCamera camera → TameGaussian g
+    → whole 2 / 10 - ε < depth camera g
+    → (abs s.x ≤ whole (2 ^ 35)) × (abs s.y ≤ whole (2 ^ 35))
+unfolding project follows
+centre_spec camera degree g s proj tc tg deep =
+    let (u, hu, (v, hv, (k, hk, (lx, hlx, (ly, hly, (inv, hinv, (_, _, (_, made)))))))) = proj in
+    let mxb = row_bound camera.right g.pos camera.shift.x tc.10 tg.0 tc.19.0 in
+    let myb = row_bound camera.down g.pos camera.shift.y tc.11 tg.0 tc.19.1 in
+    let low : whole 19 / 100 ≤ (seen camera (vector g.pos)).z = linear (≤_of_< _ _ deep) (reify atom) in
+    let bx = centre_bound (real camera.fx) (real camera.cx) u _ _ tc.4.1 tc.8.1 mxb low hu in
+    let by = centre_bound (real camera.fy) (real camera.cy) v _ _ tc.6.1 tc.9.1 myb low hv in
+    subst (λ t. (abs t.x ≤ whole (2 ^ 35)) × (abs t.y ≤ whole (2 ^ 35))) made (bx, by)
+
+-- ---- Signs and sizes for q as found.
+
+-- A rounded product, or sum, of a value at least 0 is at least 0.
+pub product_nonneg_of : (a b c : Float) → Good a → Good b → IsProduct binary64 a b c
+    → abs (real a * real b) ≤ whole (2 ^ 100) → 𝟘 ≤ real a * real b → 𝟘 ≤ real c
+product_nonneg_of a b c A B is size ab =
+    let step = mul_rounds binary64 a b A.0 B.0 in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±_of_abs-≤ _ _ size & of_≡ step.2 & limits binary64) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let c_is : c ≡ F.mul binary64 a b =
+      settle c (F.mul binary64 a b) (is ∙ ap₂ (λ p q. F.mul binary64 p q) (own64 a A) (own64 b B)) finite in
+    let q0 : rat {R = ℝ} Q.𝟘 ≤ rat step.0 =
+      unfold follows in linear (of_≡ step.2 & ab) (reify atom) in
+    let f0 = rat_mono _ _ (fl_nonneg binary64 step.0 (rat_reflects _ _ q0)) in
+    simp (rat_inward, ← value, ← c_is) at f0
+
+pub sum_nonneg : (a b c : Float) → Good a → Good b → IsSum binary64 a b c
+    → abs (real a + real b) ≤ whole (2 ^ 100) → 𝟘 ≤ real a + real b → 𝟘 ≤ real c
+sum_nonneg a b c A B is size ab =
+    let step = add_rounds binary64 a b A.0 B.0 in
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (≤±_of_abs-≤ _ _ size & of_≡ step.2 & limits binary64) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let c_is : c ≡ F.add binary64 a b =
+      settle c (F.add binary64 a b) (is ∙ ap₂ (λ p q. F.add binary64 p q) (own64 a A) (own64 b B)) finite in
+    let q0 : rat {R = ℝ} Q.𝟘 ≤ rat step.0 =
+      unfold follows in linear (of_≡ step.2 & ab) (reify atom) in
+    let f0 = rat_mono _ _ (fl_nonneg binary64 step.0 (rat_reflects _ _ q0)) in
+    simp (rat_inward, ← value, ← c_is) at f0
+
+-- The axis as found is at most 2 in each coordinate: its squared length is at most 3/2.
+pub axis_small : (sp : project-Splat) → UnitAxis sp
+    → (abs (real sp.ax) ≤ whole 2) × (abs (real sp.ay) ≤ whole 2)
+unfolding follows
+axis_small sp ua =
+    let n = real sp.ax * real sp.ax + real sp.ay * real sp.ay in
+    let nb : n ≤ whole 3 / 2 = elim ua.2 [
+      | inl h ↦ linear (≤±_of_abs-≤ _ _ h) (reify atom)
+      | inr h ↦ linear (≤±_of_abs-≤ _ _ h.0) (reify atom) ] in
+    let one : (x : ℝ) → x * x ≤ whole 3 / 2 → abs x ≤ whole 2 = λ x h.
+      ≤_cases (abs x) (whole 2) (stable (abs x) (whole 2)) (λ k. k)
+        (λ k. let g : 𝟘 ≤ abs x - whole 2 = linear k (reify atom) in
+          linear ((g ✕ g) & of_≡ (abs-square ℝ_algebra x) & h & k) (reify atom)) in
+    (one (real sp.ax) (linear (nb & square (real sp.ay)) (reify atom)),
+     one (real sp.ay) (linear (nb & square (real sp.ax)) (reify atom)))
+
+-- The weights as `q_float` takes them.
+pub weights_facts : (sp : project-Splat) → Weights sp
+    → (𝟘 ≤ real sp.along) × (real sp.along ≤ whole 4) × (𝟘 ≤ real sp.across) × (real sp.across ≤ whole 4)
+      × (real sp.across ≤ whole 3921000000 * whole 3921000000 * real sp.along)
+      × (real sp.along ≤ whole 2 * real sp.across)
+unfolding follows
+weights_facts sp w =
+    let (_, _, lo, hi, lc, ch) = w in
+    (linear lo (reify atom), hi, linear (lo & lc) (reify atom), linear ch (reify atom),
+     linear (lo & ch) (reify atom), lc)
+
+-- q as found is at least 0, and at most 2⁹⁰: weighted squares of numbers below 2⁴⁰.
+pub q_nonneg : (al sd L C pa ra pb rb qf : Float)
+    → Good al → Good sd → Good L → Good C
+    → T (fits binary64 pa) → T (fits binary64 ra) → T (fits binary64 pb) → T (fits binary64 rb)
+    → abs (real al) ≤ whole 1099511627776 → abs (real sd) ≤ whole 1099511627776
+    → 𝟘 ≤ real L → real L ≤ whole 4 → 𝟘 ≤ real C → real C ≤ whole 4
+    → IsProduct binary64 al al pa → IsProduct binary64 pa L ra → IsProduct binary64 sd sd pb
+    → IsProduct binary64 pb C rb → IsSum binary64 ra rb qf
+    → (𝟘 ≤ real qf) × (real qf ≤ whole (2 ^ 90))
+unfolding follows
+q_nonneg al sd L C pa ra pb rb qf Gal Gsd GL GC fpa fra fpb frb bal bsd L0 L4 C0 C4 ipa ira ipb irb iqf =
+    let side : (u w r : Float) → Good u → T (fits binary64 w) → T (fits binary64 r)
+        → abs (real u) ≤ whole 1099511627776 → IsProduct binary64 u u w
+        → (W : Float) → Good W → 𝟘 ≤ real W → real W ≤ whole 4 → IsProduct binary64 w W r
+        → Good r × (𝟘 ≤ real r) × (real r ≤ whole (2 ^ 84)) =
+      λ u w r Gu fw fr bu iw W GW W0 W4 ir.
+        let ub : real u ≤± whole 1099511627776 = linear (≤±-abs (real u) & bu) (reify atom) in
+        let uu : real u * real u ≤± whole 1099511627776 * whole 1099511627776 = ≤±-mul _ _ _ _ ub ub in
+        let su : abs (real u * real u) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear uu (reify atom)) in
+        let au : abs (real u * real u) ≤ whole (2 ^ 80) = abs-≤ _ _ (linear uu (reify atom)) in
+        let hw = product_relative u u w Gu Gu iw su in
+        let Gw : Good w = (hw.0, fw) in
+        let w0 = product_nonneg_of u u w Gu Gu iw su (square (real u)) in
+        let wb : real w ≤± whole (2 ^ 81) = linear (hw.1 & au & w0 & uu) (reify atom) in
+        let Wb : real W ≤± whole 4 = linear (W0 & W4) (reify atom) in
+        let wW : real w * real W ≤± whole (2 ^ 81) * whole 4 = ≤±-mul _ _ _ _ wb Wb in
+        let sw : abs (real w * real W) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear wW (reify atom)) in
+        let aw : abs (real w * real W) ≤ whole (2 ^ 83) = abs-≤ _ _ (linear wW (reify atom)) in
+        let hr = product_relative w W r Gw GW ir sw in
+        let r0 = product_nonneg w W r Gw GW ir sw w0 W0 in
+        ((hr.0, fr), r0, linear (hr.1 & aw & wW & r0) (reify atom)) in
+    let A = side al pa ra Gal fpa fra bal ipa L GL L0 L4 ira in
+    let B = side sd pb rb Gsd fpb frb bsd ipb C GC C0 C4 irb in
+    let sz : abs (real ra + real rb) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (A.1 & A.2 & B.1 & B.2) (reify atom)) in
+    let az : abs (real ra + real rb) ≤ whole (2 ^ 85) = abs-≤ _ _ (linear (A.1 & A.2 & B.1 & B.2) (reify atom)) in
+    let hs = sum_relative ra rb qf A.0 B.0 iqf sz in
+    (sum_nonneg ra rb qf A.0 B.0 iqf sz (linear (A.1 & B.1) (reify atom)), linear (hs.1 & az & A.1 & A.2 & B.1 & B.2) (reify atom))
+
+-- ---- α as `blend` finds it, from the splat's fields, against the spec's α at the pixel.
+pub alpha_found : (camera : Camera) (sp : project-Splat) (s : Splat) (column row : ℕ)
+    (x y dx dy p₁ q₁ al p₂ q₂ sd pa ra pb rb qf m h e om c a : Float)
+    → Shadows camera sp s → 𝟘 ≤ distance s (whole column) (whole row)
+    → Good x → real x ≡ whole column → whole {R = ℝ} column ≤ whole 32768
+    → Good y → real y ≡ whole row → whole {R = ℝ} row ≤ whole 32768
+    → abs s.x ≤ whole (2 ^ 35) → abs s.y ≤ whole (2 ^ 35) → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → T (fits binary64 sp.x) → T (fits binary64 sp.y) → T (fits binary64 sp.ax) → T (fits binary64 sp.ay)
+    → T (fits binary64 sp.along) → T (fits binary64 sp.across) → T (fits binary64 sp.opacity)
+    → T (fits binary64 dx) → T (fits binary64 dy) → T (fits binary64 p₁) → T (fits binary64 q₁)
+    → T (fits binary64 al) → T (fits binary64 p₂) → T (fits binary64 q₂) → T (fits binary64 sd)
+    → T (fits binary64 pa) → T (fits binary64 ra) → T (fits binary64 pb) → T (fits binary64 rb)
+    → T (fits binary64 qf) → T (fits binary64 h) → T (fits binary64 e) → T (fits binary64 om)
+    → IsDifference binary64 x sp.x dx → IsDifference binary64 y sp.y dy
+    → IsProduct binary64 dx sp.ax p₁ → IsProduct binary64 dy sp.ay q₁ → IsSum binary64 p₁ q₁ al
+    → IsProduct binary64 dy sp.ax p₂ → IsProduct binary64 dx sp.ay q₂ → IsDifference binary64 p₂ q₂ sd
+    → IsProduct binary64 al al pa → IsProduct binary64 pa sp.along ra → IsProduct binary64 sd sd pb
+    → IsProduct binary64 pb sp.across rb → IsSum binary64 ra rb qf
+    → m ≡ of_bits binary64 13826050856027422720 → IsProduct binary64 m qf h
+    → Near64 (Elementary.exp h) e → IsProduct binary64 sp.opacity e om
+    → c ≡ of_bits binary64 4607092346807469998 → a ≡ least om c
+    → IsFinite a × (real a - alpha ceiling s (distance s (whole column) (whole row)) ≤± 𝟙 / 1050000)
+unfolding follows
+alpha_found camera sp s column row x y dx dy p₁ q₁ al p₂ q₂ sd pa ra pb rb qf m h e om c a
+    sh q0 Gx xv xb Gy yv yb sxb syb O0 O1 fsx fsy fax fay fL fC fo
+    fdx fdy fp₁ fq₁ fal fp₂ fq₂ fsd fpa fra fpb frb fqf fh fe fom
+    idx idy ip₁ iq₁ ial ip₂ iq₂ isd ipa ira ipb irb iqf ism ih he iom icc ia =
+    let q = distance s (whole column) (whole row) in
+    let Gsx : Good sp.x = (sh.x.0, fsx) in
+    let Gsy : Good sp.y = (sh.y.0, fsy) in
+    let Gax : Good sp.ax = (sh.axis.0, fax) in
+    let Gay : Good sp.ay = (sh.axis.1, fay) in
+    let GL : Good sp.along = (sh.weights.0, fL) in
+    let GC : Good sp.across = (sh.weights.1, fC) in
+    let Go : Good sp.opacity = (sh.opacity.0, fo) in
+    let cx = ≤±_of_abs-≤ _ _ sh.x.1 in
+    let cy = ≤±_of_abs-≤ _ _ sh.y.1 in
+    let bx : abs (real x - real sp.x) ≤ whole (2 ^ 37) =
+      abs-≤ _ _ (linear (of_≡ xv & xb & cx & ≤±_of_abs-≤ _ _ sxb & whole_nonneg ℝ column) (reify atom)) in
+    let by : abs (real y - real sp.y) ≤ whole (2 ^ 37) =
+      abs-≤ _ _ (linear (of_≡ yv & yb & cy & ≤±_of_abs-≤ _ _ syb & whole_nonneg ℝ row) (reify atom)) in
+    let ax = axis_small sp sh.axis in
+    let wf = weights_facts sp sh.weights in
+    let fxy : form sp (real x) (real y) ≡ form sp (whole column) (whole row) = ap₂ (λ u v. form sp u v) xv yv in
+    let hf = linear (≤±_of_abs-≤ _ _ (sh.form (whole column) (whole row)) & of_≡ fxy) (reify atom) in
+    let QF = q_float x sp.x y sp.y dx dy sp.ax sp.ay p₁ q₁ al p₂ q₂ sd sp.along sp.across pa ra pb rb qf q
+      Gx Gsx Gy Gsy Gax Gay GL GC fdx fdy fp₁ fq₁ fal fp₂ fq₂ fsd fpa fra fpb frb
+      bx by ax.0 ax.1 wf.0 wf.1 wf.2 wf.3 wf.4 wf.5 q0 hf idx idy ip₁ iq₁ ial ip₂ iq₂ isd ipa ira ipb irb iqf in
+    let nn = q_nonneg al sd sp.along sp.across pa ra pb rb qf QF.2 QF.3 GL GC fpa fra fpb frb QF.4 QF.5
+      wf.0 wf.1 wf.2 wf.3 ipa ira ipb irb iqf in
+    let hs = half_step m qf h ism (QF.0, fqf) nn.0 nn.1 fh ih in
+    alpha_float qf h e sp.opacity om c a q s.opacity q0 QF.1 hs.0 hs.1 hs.2 he fe Go
+      (≤±_of_abs-≤ _ _ sh.opacity.1) O0 O1 fom iom icc ia
+
+-- ---- The test α < 1/255.
+pub two55_value : real (of_bits binary64 4643176031446892544) ≡ whole 255
+unfolding val follows
+two55_value = to_≡ (linear tt (reify atom))
+
+pub fl_255 : (one c d : Float) → one ≡ of_bits binary64 4607182418800017408
+    → c ≡ of_bits binary64 4643176031446892544 → T (fits binary64 d) → IsQuotient binary64 one c d
+    → IsFinite d × (real d - whole 1 / 255 ≤± bit 50)
+unfolding follows fits
+fl_255 one c d is1 is255 fd iq =
+    let v1 : real one ≡ 𝟙 = ap real is1 ∙ one64_value in
+    let v255 : real c ≡ whole 255 = ap real is255 ∙ two55_value in
+    let G1 : Good one = (subst IsFinite (sym is1) tt, subst (λ z. T (fits binary64 z)) (sym is1) tt) in
+    let G255 : Good c = (subst IsFinite (sym is255) tt, subst (λ z. T (fits binary64 z)) (sym is255) tt) in
+    let pos : 𝟘 ≺ real c = linear (of_≡ v255) (reify atom) in
+    let inv : real c * (whole 1 / 255) ≡ 𝟙 = to_≡ (linear (of_≡ v255) (reify atom)) in
+    let sz : abs (real one * (whole 1 / 255)) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (of_≡ v1) (reify atom)) in
+    let az : abs (real one * (whole 1 / 255)) ≤ whole 1 / 255 = abs-≤ _ _ (linear (of_≡ v1) (reify atom)) in
+    let hq = quotient_relative one c d G1 G255 iq pos (whole 1 / 255) inv sz in
+    (hq.0, linear (hq.1 & az & of_≡ v1) (reify atom))
+
+-- α found below fl(1/255): the spec's α is below 1/255 + ε, and the strict rules skip it;
+pub alpha_skip : (a d : Float) (A : ℝ) → IsFinite a → IsFinite d → real a - A ≤± 𝟙 / 1050000
+    → real d - whole 1 / 255 ≤± bit 50 → real a ≺ real d → A < 𝟙 / 255 + ε
+unfolding follows
+alpha_skip a d A fa fd ha hd lt = by_margin 30 (linear (ha & hd & lt) (reify atom))
+
+-- and not below it: the spec's α is at least 1/255 − ε, and α found at least 1/256.
+pub alpha_draw : (a d : Float) (A : ℝ) → IsFinite a → IsFinite d → real a - A ≤± 𝟙 / 1050000
+    → real d - whole 1 / 255 ≤± bit 50 → real d ≤ real a → (𝟙 / 255 - ε ≤ A) × (whole 1 / 256 ≤ real a)
+unfolding follows
+alpha_draw a d A fa fd ha hd ge = (linear (ha & hd & ge) (reify atom), linear (hd & ge) (reify atom))
+
+-- ---- A splat's colour is below 2¹⁷: the harmonics at a unit direction add up to at most 27 in
+-- size, and each colour of a tame Gaussian is at most 4096.
+abbrev pub sum : List ℝ → ℝ
+sum [] = 𝟘
+sum (b ∷ bs) = b + sum bs
+
+-- Each of hs within the matching bound of bs.
+abbrev pub Under : List ℝ → List ℝ → Type 0
+Under [] [] = 𝟘 {R = ℝ} ≤ 𝟘
+Under [] (b ∷ bs) = 𝟙 {R = ℝ} ≤ 𝟘
+Under (h ∷ hs) [] = 𝟙 {R = ℝ} ≤ 𝟘
+Under (h ∷ hs) (b ∷ bs) = (h ≤± b) × Under hs bs
+
+pub under_sum : (hs bs : List ℝ) → Under hs bs → 𝟘 ≤ sum bs
+unfolding follows
+under_sum [] [] u = u
+under_sum [] (b ∷ bs) u = linear u (reify atom)
+under_sum (h ∷ hs) [] u = linear u (reify atom)
+under_sum (h ∷ hs) (b ∷ bs) u = let r = under_sum hs bs u.1 in linear (r & u.0) (reify atom)
+
+pub take_under : (n : ℕ) (hs bs : List ℝ) → Under hs bs
+    → Under (take n hs) (take n bs) × (sum (take n bs) ≤ sum bs)
+unfolding follows
+take_under zero hs bs u = (linear tt (reify atom), linear (under_sum hs bs u) (reify atom))
+take_under (suc n) [] [] u = (u, linear tt (reify atom))
+take_under (suc n) [] (b ∷ bs) u = (u, linear u (reify atom))
+take_under (suc n) (h ∷ hs) [] u = (u, linear u (reify atom))
+take_under (suc n) (h ∷ hs) (b ∷ bs) u =
+    let r = take_under n hs bs u.1 in ((u.0, r.0), linear r.1 (reify atom))
+
+pub weigh_under : (C : ℝ) (hs bs : List ℝ) (sh : List Rgb) → 𝟘 ≤ C → Each C sh → Under hs bs
+    → ((weigh hs sh).x ≤± C * sum bs) × ((weigh hs sh).y ≤± C * sum bs) × ((weigh hs sh).z ≤± C * sum bs)
+unfolding follows
+weigh_under C [] bs sh c0 each u =
+    let z = c0 ✕ under_sum [] bs u in (linear z (reify atom), linear z (reify atom), linear z (reify atom))
+weigh_under C (h ∷ hs) bs [] c0 each u =
+    let z = c0 ✕ under_sum (h ∷ hs) bs u in (linear z (reify atom), linear z (reify atom), linear z (reify atom))
+weigh_under C (h ∷ hs) [] (c ∷ cs) c0 each u = (linear u (reify atom), linear u (reify atom), linear u (reify atom))
+weigh_under C (h ∷ hs) (b ∷ bs) (c ∷ cs) c0 each u =
+    let rest = weigh_under C hs bs cs c0 each.1 u.1 in
+    let r = ≤±-mul _ _ _ _ each.0.0 u.0 in
+    let g = ≤±-mul _ _ _ _ each.0.1 u.0 in
+    let bl = ≤±-mul _ _ _ _ each.0.2 u.0 in
+    (linear (r & rest.0) (reify atom), linear (g & rest.1) (reify atom), linear (bl & rest.2) (reify atom))
+
+pub harmonic_bounds : List ℝ
+harmonic_bounds = [ whole 29 / 100, whole 49 / 100, whole 49 / 100, whole 49 / 100, whole 110 / 100, whole 110 / 100, whole 127 / 100, whole 110 / 100, whole 110 / 100, whole 237 / 100, whole 290 / 100, whole 275 / 100, whole 299 / 100, whole 275 / 100, whole 290 / 100, whole 237 / 100 ]
+
+pub harmonics_under : (x y z : ℝ) → x ≤± 𝟙 → y ≤± 𝟙 → z ≤± 𝟙 → Under (harmonics x y z) harmonic_bounds
+unfolding follows harmonic_bounds
+harmonics_under x y z hx hy hz =
+    let xx : x * x ≤± 𝟙 * 𝟙 = ≤±-mul _ _ _ _ hx hx in
+    let yy : y * y ≤± 𝟙 * 𝟙 = ≤±-mul _ _ _ _ hy hy in
+    let zz : z * z ≤± 𝟙 * 𝟙 = ≤±-mul _ _ _ _ hz hz in
+    let xy : x * y ≤± 𝟙 * 𝟙 = ≤±-mul _ _ _ _ hx hy in
+    let yz : y * z ≤± 𝟙 * 𝟙 = ≤±-mul _ _ _ _ hy hz in
+    let xz : x * z ≤± 𝟙 * 𝟙 = ≤±-mul _ _ _ _ hx hz in
+    let yxx : y * (x * x) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hy xx in
+    let yyy : y * (y * y) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hy yy in
+    let xyz : x * (y * z) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hx yz in
+    let yzz : y * (z * z) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hy zz in
+    let zzz : z * (z * z) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hz zz in
+    let zxx : z * (x * x) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hz xx in
+    let zyy : z * (y * y) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hz yy in
+    let xzz : x * (z * z) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hx zz in
+    let xxx : x * (x * x) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hx xx in
+    let xyy : x * (y * y) ≤± 𝟙 * (𝟙 * 𝟙) = ≤±-mul _ _ _ _ hx yy in
+    let F = hx & hy & hz & xx & yy & zz & xy & yz & xz & yxx & yyy & xyz & yzz & zzz & zxx & zyy & xzz & xxx & xyy in
+    (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), (linear F (reify atom), linear tt (reify atom)))))))))))))))))
+
+pub floor_bound : (u : ℝ) → u ≤± whole 131071 → abs (max 𝟘 u) ≤ whole 131072
+unfolding follows
+floor_bound u h = ≤_cases u 𝟘 (stable (abs (max 𝟘 u)) (whole 131072))
+    (λ k. abs-≤ _ _ (linear (of_≡ (max-eq_left ℝ 𝟘 u k)) (reify atom)))
+    (λ k. abs-≤ _ _ (linear (of_≡ (max-eq_right ℝ 𝟘 u k) & h) (reify atom)))
+
+pub colour_spec : (camera : Camera) (degree : ℕ) (g : Gaussian) (s : Splat)
+    → project camera degree g s → TameGaussian g
+    → (abs s.color.x ≤ whole 131072) × (abs s.color.y ≤ whole 131072) × (abs s.color.z ≤ whole 131072)
+unfolding project follows sum harmonic_bounds
+colour_spec camera degree g s proj tg =
+    let (u, hu, (v, hv, (k, hk, (lx, hlx, (ly, hly, (inv, hinv, (d, _, (cond, made)))))))) = proj in
+    let ub = unit_bounds d cond.0 in
+    let n = (degree Nat.+ 1) Nat.* (degree Nat.+ 1) in
+    let tu = take_under n (harmonics d.x d.y d.z) harmonic_bounds (harmonics_under d.x d.y d.z ub.0 ub.1 ub.2) in
+    let C0 : 𝟘 ≤ whole {R = ℝ} 4096 = linear tt (reify atom) in
+    let wu = weigh_under (whole 4096) (take n (harmonics d.x d.y d.z)) (take n harmonic_bounds) g.sh C0
+      (each_dim g.sh tg.12) tu.0 in
+    let sb : sum harmonic_bounds ≤ whole 27 = linear tt (reify atom) in
+    let s0 = under_sum _ _ tu.0 in
+    let raw = weigh (take n (harmonics d.x d.y d.z)) g.sh in
+    let bx : raw.x + 𝟙 / 2 ≤± whole 131071 = linear (wu.0 & tu.1 & sb & s0) (reify atom) in
+    let by : raw.y + 𝟙 / 2 ≤± whole 131071 = linear (wu.1 & tu.1 & sb & s0) (reify atom) in
+    let bz : raw.z + 𝟙 / 2 ≤± whole 131071 = linear (wu.2 & tu.1 & sb & s0) (reify atom) in
+    subst (λ t. (abs t.color.x ≤ whole 131072) × (abs t.color.y ≤ whole 131072) × (abs t.color.z ≤ whole 131072))
+      made (floor_bound _ bx, floor_bound _ by, floor_bound _ bz)
+
+-- ---- What the spec says of a splat that a pixel meets.
+pub splat_facts : (scene : Scene) (camera : Camera) (splats : List project-Splat) (sp : project-Splat)
+    → Tame scene camera → AllShadow scene camera splats → Order (strict ε) ε scene camera (indices splats)
+    → Mem sp splats
+    → (s : Splat) × (s ∈ (gaussian scene sp.index >>= project camera scene.sh_degree)) × Shadows camera sp s
+      × ((px py : ℝ) → 𝟘 ≤ distance s px py) × (abs s.x ≤ whole (2 ^ 35)) × (abs s.y ≤ whole (2 ^ 35))
+      × (𝟘 ≤ s.opacity) × (s.opacity ≤ 𝟙)
+      × (abs s.color.x ≤ whole 131072) × (abs s.color.y ≤ whole 131072) × (abs s.color.z ≤ whole 131072)
+unfolding Order project follows
+splat_facts scene camera splats sp tame all order m =
+    let (g, get, s, proj, shs) = all sp m in
+    let tg = tame.2 g (mem_at scene.gaussians sp.index get) in
+    let deep = ((order.2 sp.index g get).1) (index_mem splats m) in
+    let cl = colour_spec camera scene.sh_degree g s proj tg in
+    let cs = centre_spec camera scene.sh_degree g s proj tame.3 tg deep in
+    let (u, hu, (v, hv, (k, hk, (lx, hlx, (ly, hly, (inv, hinv, (_, _, (_, made)))))))) = proj in
+    let op : s.opacity ≡ real g.opacity = sym (ap (λ t. t.opacity) made) in
+    (s, (g, get, proj), shs, distance_nonneg camera scene.sh_degree g s proj, cs.0, cs.1,
+     linear (of_≡ op & tg.11) (reify atom), linear (of_≡ op & ≤±_of_abs-≤ _ _ tg.10.1) (reify atom), cl.0, cl.1, cl.2)
+
+-- ---- A splat drawn: the invariant moves on to T (1 − α), ρ (1 − α/8), N + tiny and Nl + 2⁻⁶⁸.
+-- Θ ≤ ρ⁴ with ρ in [0, 1] keeps Θ ≤ ρ.
+pub theta_rho : (Θ ρ : ℝ) → Θ ≤ ρ * ρ * (ρ * ρ) → 𝟘 ≤ ρ → ρ ≤ 𝟙 → Θ ≤ ρ
+unfolding follows
+theta_rho Θ ρ tr r0 r1 =
+    let g : 𝟘 ≤ 𝟙 - ρ = linear r1 (reify atom) in
+    let s0 : 𝟘 ≤ ρ * ρ = linear (r0 ✕ r0) (reify atom) in
+    let s1 : ρ * ρ ≤ ρ = linear (r0 ✕ g) (reify atom) in
+    let s2 : ρ * ρ ≤ 𝟙 = linear (s1 & r1) (reify atom) in
+    let gs : 𝟘 ≤ 𝟙 - ρ * ρ = linear s2 (reify atom) in
+    linear (tr & (s0 ✕ gs) & s1) (reify atom)
+
+-- One channel of a drawn splat: its light moves by c α Θ, its error bound by the step's.
+pub draw_channel : (X α l P t v v' : Float) (c Lc Θ ρ N Nl : ℝ)
+    → Channel v Lc Θ ρ Nl → Good X → Good α → Good l
+    → T (fits binary64 P) → T (fits binary64 t) → T (fits binary64 v')
+    → abs c ≤ whole 131072 → abs (real X - c) ≤ 𝟙 / 65536
+    → whole 1 / 256 ≤ real α → real α ≤ 𝟙
+    → 𝟘 ≤ Θ → Θ ≤ ρ * ρ * (ρ * ρ) → 𝟘 ≤ ρ → ρ ≤ 𝟙
+    → 𝟘 ≤ N → N ≤ whole 4294967296 * tiny → real l - Θ ≤± bit 41 * ρ + N
+    → 𝟘 ≤ Nl → Nl ≤ bit 30
+    → IsProduct binary64 X α P → IsProduct binary64 P l t → IsSum binary64 v t v'
+    → Channel v' (Lc + c * (real α * Θ)) (Θ * (𝟙 - real α)) (ρ * (𝟙 - real α * (whole 1 / 8))) (Nl + bit 68)
+unfolding follows
+draw_channel X α l P t v v' c Lc Θ ρ N Nl ch GX Gα Gl fP ft fv' bc hX alow a1 t0 tr r0 r1
+    n0 nN hl nl0 nl1 iP it iv' =
+    let (Gv, hv, bL) = ch in
+    let a = real α in
+    let C = whole {R = ℝ} 131072 in
+    let t1 = theta_one Θ ρ tr r0 r1 in
+    let n1 : N ≤ bit 60 = linear nN (reify atom) in
+    let hX' : real X - c ≤± whole 1 / 65536 = linear (≤±_of_abs-≤ _ _ hX) (reify atom) in
+    let st = channel_step X α l P t v v' c Lc Θ ρ N Nl GX Gα Gl Gv fP ft fv' bc hX' alow a1 t0 t1 r0 r1 tr
+      n0 n1 hl bL nl0 nl1 hv iP it iv' in
+    let a0 : 𝟘 ≤ a = linear alow (reify atom) in
+    let aT : 𝟘 ≤ a * Θ = linear (a0 ✕ t0) (reify atom) in
+    let aT' : a * Θ ≤± a * Θ = linear aT (reify atom) in
+    let cb : c ≤± C = linear (≤±-abs c & bc) (reify atom) in
+    let m : c * (a * Θ) ≤± C * (a * Θ) = ≤±-mul _ _ _ _ cb aT' in
+    let nb : abs (Lc + c * (a * Θ)) ≤ C * (𝟙 - Θ * (𝟙 - a)) =
+      abs-≤ _ _ (linear (≤±-abs Lc & bL & m) (reify atom)) in
+    ((st.0, fv'), linear (st.1 & nN & n0) (reify atom), nb)
+
+-- The draw itself: α found within 1/1050000 of the spec's, which is at least 1/255 − ε, the left
+-- and the three channels updated; shown_draw with the spec's colour as it is.
+pub draw_keeps : (scene : Scene) (camera : Camera) (splats : List project-Splat) (column row : ℕ)
+    (left left' : Float) (light light' : List Float) (old new : List project-Splat) (s : project-Splat)
+    (sp : Splat) (one α d P0 t0 w0 P1 t1 w1 P2 t2 w2 : Float)
+    → old ≡ s ∷ new → PixelLoop scene camera splats column row left light old
+    → length splats Nat.≤ 4294967296
+    → sp ∈ (gaussian scene s.index >>= project camera scene.sh_degree) → Shadows camera s sp
+    → abs sp.color.x ≤ whole 131072 → abs sp.color.y ≤ whole 131072 → abs sp.color.z ≤ whole 131072
+    → 𝟙 / 255 - ε ≤ alpha ceiling sp (distance sp (whole column) (whole row))
+    → real α - alpha ceiling sp (distance sp (whole column) (whole row)) ≤± 𝟙 / 1050000
+    → Good α → whole 1 / 256 ≤ real α
+    → one ≡ of_bits binary64 4607182418800017408 → T (fits binary64 d) → T (fits binary64 left')
+    → IsDifference binary64 one α d → IsProduct binary64 left d left'
+    → T (fits binary64 s.red) → T (fits binary64 s.green) → T (fits binary64 s.blue)
+    → T (fits binary64 P0) → T (fits binary64 t0) → T (fits binary64 w0)
+    → T (fits binary64 P1) → T (fits binary64 t1) → T (fits binary64 w1)
+    → T (fits binary64 P2) → T (fits binary64 t2) → T (fits binary64 w2)
+    → IsProduct binary64 s.red α P0 → IsProduct binary64 P0 left t0
+    → IsProduct binary64 s.green α P1 → IsProduct binary64 P1 left t1
+    → IsProduct binary64 s.blue α P2 → IsProduct binary64 P2 left t2
+    → ((v0 v1 v2 : Float) → light ≡ v0 ∷ v1 ∷ v2 ∷ []
+      → IsSum binary64 v0 t0 w0 × IsSum binary64 v1 t1 w1 × IsSum binary64 v2 t2 w2 × (light' ≡ w0 ∷ w1 ∷ w2 ∷ []))
+    → PixelLoop scene camera splats column row left' light' new
+unfolding follows
+draw_keeps scene camera splats column row left left' light light' old new s sp one α d P0 t0 w0 P1 t1 w1 P2 t2 w2
+    step inv cnt found shd bx by bz vis close Gα alow is1 fd fl' id il' fr fg fb
+    fP0 ft0 fw0 fP1 ft1 fw1 fP2 ft2 fw2 iP0 it0 iP1 it1 iP2 it2 sums =
+    let (Θ, ρ, N, Nl, L, v0, v1, v2, sh, mem, li, gl, l0, hl, th0, tr, r0, r1, n0, nb, nl0, nlb, c0, c1, c2) = inv in
+    let A = alpha ceiling sp (distance sp (whole column) (whole row)) in
+    let a = real α in
+    let mb : A ≤ ceiling = (min_below ceiling _).0 in
+    let a1 : a ≤ 𝟙 = linear (close & mb) (reify atom) in
+    let a0 : 𝟘 ≤ a = linear alow (reify atom) in
+    let k0 = whole_nonneg ℝ (length old) in
+    let n1 : whole {R = ℝ} (length splats) ≤ whole 4294967296 = whole_mono ℝ _ _ cnt in
+    let nN : N ≤ whole 4294967296 * tiny = linear (nb & k0 & n1) (reify atom) in
+    let N60 : N ≤ bit 60 = linear nN (reify atom) in
+    let Nl30 : Nl ≤ bit 30 = linear (nlb & k0 & n1) (reify atom) in
+    let tρ = theta_rho Θ ρ tr r0 r1 in
+    let lu = left_update one α d left left' Θ ρ N is1 Gα gl alow a1 fd fl' th0 tρ r1 n0 N60 l0 hl id il' in
+    let (s0, s1, s2, nl) = sums v0 v1 v2 li in
+    let GR : Good s.red = (shd.red.0, fr) in
+    let GG : Good s.green = (shd.green.0, fg) in
+    let GB : Good s.blue = (shd.blue.0, fb) in
+    let d0 = draw_channel s.red α left P0 t0 v0 w0 sp.color.x L.x Θ ρ N Nl c0 GR Gα gl fP0 ft0 fw0 bx shd.red.1
+      alow a1 th0 tr r0 r1 n0 nN hl nl0 Nl30 iP0 it0 s0 in
+    let d1 = draw_channel s.green α left P1 t1 v1 w1 sp.color.y L.y Θ ρ N Nl c1 GG Gα gl fP1 ft1 fw1 by shd.green.1
+      alow a1 th0 tr r0 r1 n0 nN hl nl0 Nl30 iP1 it1 s1 in
+    let d2 = draw_channel s.blue α left P2 t2 v2 w2 sp.color.z L.z Θ ρ N Nl c2 GB Gα gl fP2 ft2 fw2 bz shd.blue.1
+      alow a1 th0 tr r0 r1 n0 nN hl nl0 Nl30 iP2 it2 s2 in
+    let sh₁ : Shown (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) Θ L (indices (s ∷ new)) =
+      subst (λ o. Shown (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) Θ L (indices o)) step sh in
+    let share : abs (a - A) ≤ ε = abs-≤ _ _ (linear close (reify atom)) in
+    let ex : abs (sp.color.x - sp.color.x) ≤ ε = abs-≤ _ _ (linear tt (reify atom)) in
+    let ey : abs (sp.color.y - sp.color.y) ≤ ε = abs-≤ _ _ (linear tt (reify atom)) in
+    let ez : abs (sp.color.z - sp.color.z) ≤ ε = abs-≤ _ _ (linear tt (reify atom)) in
+    let sh' = shown_draw (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) sh₁ sp found vis
+      a share sp.color (ex, ey, ez) in
+    let lw : whole {R = ℝ} (length old) ≡ whole (length new) + 𝟙 = ap (λ o. whole (length o)) step ∙ whole-suc (length new) in
+    let ρ8 = 𝟙 - a * (whole 1 / 8) in
+    let b0 : 𝟘 ≤ 𝟙 - a = linear a1 (reify atom) in
+    let p0 : 𝟘 ≤ ρ8 = linear a1 (reify atom) in
+    let q = quartic_room a a0 a1 in
+    let gq : 𝟘 ≤ ρ8 * ρ8 * (ρ8 * ρ8) - (𝟙 - a) = linear q (reify atom) in
+    let sq : 𝟘 ≤ ρ * ρ = linear (r0 ✕ r0) (reify atom) in
+    let r4 : 𝟘 ≤ ρ * ρ * (ρ * ρ) = linear (sq ✕ sq) (reify atom) in
+    let g4 : 𝟘 ≤ ρ * ρ * (ρ * ρ) - Θ = linear tr (reify atom) in
+    let tr' : Θ * (𝟙 - a) ≤ ρ * ρ8 * (ρ * ρ8) * (ρ * ρ8 * (ρ * ρ8)) =
+      linear ((g4 ✕ b0) & (r4 ✕ gq)) (reify atom) in
+    (Θ * (𝟙 - a), ρ * ρ8, N + tiny, Nl + bit 68, L ⊕ sp.color ⊛ (a * Θ), w0, w1, w2, sh',
+      (λ c m. mem c (subst (Mem c) (sym step) (mem-cons_of_mem s m))),
+      nl, (lu.0, fl'), lu.1, lu.2,
+      linear (th0 ✕ b0) (reify atom), tr', linear (r0 ✕ p0) (reify atom), linear (r1 & (r0 ✕ a0)) (reify atom),
+      linear n0 (reify atom), linear (nb & of_≡ (ap (λ z. z * tiny) lw)) (reify atom),
+      linear nl0 (reify atom), linear (nlb & of_≡ (ap (λ z. z * bit 68) lw)) (reify atom),
+      d0, d1, d2)

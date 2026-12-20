@@ -1,0 +1,45 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `pixel`'s loop keeps (`Pixel.antt` has the lemmas). It cites no goal, as the invariants
+-- need it.
+from RattleGenerated.Prelude use ThisTarget
+mod Lights ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.lemmas.specs.Prelude use ℝ, ℝ_field, 𝟘, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌-◌, ◌+◌
+from Rattle.model.specs.Space use Vec, abs, whole, 𝟙, ◌/◌
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.lemmas.specs.Floats use tiny
+from Rattle.facts.specs.Blending use Shown
+from Rattle.model.specs.Picture use strict
+from Rattle.model.types use Camera, Scene
+from Rattle.plain.specs.Refines use ceiling, indices, ε
+from Rattle.plain.types use project-Splat
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Rounds use real
+from RattleIeee.Float use Float
+from native.List use length
+from std.List use List, Mem, [], ◌∷◌
+
+-- ---- The loop's invariant: ghosts T (`Θ`), ρ, the absolute errors N of `left` and Nl of each
+-- channel, and the light L so far; the spec's pixel from what is left of the order, added to L,
+-- is one it allows (`Shown`), and the floats are near the ghosts. N grows by tiny and Nl by at
+-- most 2⁻⁶⁸ at each splat, and there are at most 2³² of them.
+abbrev pub Channel : Float → ℝ → (Θ ρ Nl : ℝ) → Type 0
+Channel v Lc Θ ρ Nl =
+    Good v
+    × (real v - Lc ≤± whole 1 / 4096 * (𝟙 - ρ) + (whole 1 / 65536 + bit 30) * (𝟙 - Θ) + Nl)
+    × (abs Lc ≤ whole 131072 * (𝟙 - Θ))
+
+abbrev pub PixelLoop : (scene : Scene) (camera : Camera) (splats : List project-Splat) (column row : ℕ)
+    (left : Float) (light : List Float) (it : List project-Splat) → Type 1
+PixelLoop scene camera splats column row left light it =
+    (Θ : ℝ) × (ρ : ℝ) × (N : ℝ) × (Nl : ℝ) × (L : Vec) × (v0 : Float) × (v1 : Float) × (v2 : Float)
+    × Shown (strict ε) ε ceiling scene camera (whole column) (whole row) (indices splats) Θ L (indices it)
+    × ((s : project-Splat) → Mem s it → Mem s splats)
+    × (light ≡ v0 ∷ v1 ∷ v2 ∷ [])
+    × Good left × (𝟘 ≤ real left) × (real left - Θ ≤± bit 41 * ρ + N)
+    × (𝟘 ≤ Θ) × (Θ ≤ ρ * ρ * (ρ * ρ)) × (𝟘 ≤ ρ) × (ρ ≤ 𝟙)
+    × (𝟘 ≤ N) × (N + whole (length it) * tiny ≤ whole (length splats) * tiny)
+    × (𝟘 ≤ Nl) × (Nl + whole (length it) * bit 68 ≤ whole (length splats) * bit 68)
+    × Channel v0 L.x Θ ρ Nl × Channel v1 L.y Θ ρ Nl × Channel v2 L.z Θ ρ Nl

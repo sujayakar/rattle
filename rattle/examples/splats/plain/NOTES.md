@@ -83,6 +83,29 @@ What would close the gap (a change to `Refines.antt`'s `Shadows`, for the coordi
 - `weights`: `along` and `across` finite, positive and at most 4 (f64 gives along = 1/long ≤ 1/0.3
   and across = long/det ≈ 1/λ₂ ≤ (1/0.3)(1 + 2⁻²⁰), λ₂ ≥ 0.3).
 
+**Round 9, 15:27: added, as the coordinator decided.** Before stating them, a search of the
+replica (`round9/pixel/axis.py`, 2 × 20 000 tame Gaussians, edge-on disks and needles included)
+gave ax² + ay² within 2⁻⁵⁰·⁹ of 1 and along, across at most 3.3333333; but **2⁻⁵⁰ is false for the
+axis**: where a = c = 0.3 exactly (subnormal scales, |a₁|² below an ulp of 0.3) and b is near
+10⁻¹⁶¹, b² is a subnormal k · 2⁻¹⁰⁷⁴ and ax² + ay² lies anywhere in [1 − 1/(4k), 1 + 1/(4k)]. A tame
+Gaussian reaches it (`round9/pixel/reach2.py`: identity camera, fx = fy = 64, pos (0, 0, 1),
+scale (2.31 · 10⁻⁴¹, 2.31 · 10⁻⁴¹, 0), rot (1, 2⁻¹⁴⁹, 8.0 · 10⁻⁴⁰, 0): b = 9.8 · 10⁻¹⁶²,
+ax² + ay² = 1.0117). Below b ≈ 10⁻¹⁶² b² is 0, norm is 0 and the fallback (1, 0) is exact. So the
+clause is stated as what is true, `UnitAxis`: ax, ay finite, and ax² + ay² within **2⁻⁵⁰** of 1
+(about six roundings, 6u; 2⁻⁵⁰·⁹ found), **or** within 1/2 of 1 with across ≤ 2 along (the splat
+nearly round, as it is where a = c: along = across = 3.3333333333333335 in the example). `pixel`
+needs the disjunction, not just 1/2: its own rounding of q moves α by about e⁻¹ · 2u · |axis| ·
+√(across / along) at worst (q_along = q_across = 1), which at √(across/along) up to 2³¹·⁹ is
+3.2 · 10⁻⁷ for a unit axis but 3.9 · 10⁻⁷ for |axis| = 1.22, against the 4.2 · 10⁻⁷ that ε leaves
+after `form`'s 5.79 · 10⁻⁷. `Weights`, also tightened to what that count needs: along and across
+finite, **2⁻⁶² ≤ along ≤ 4** (λ₁ ≤ a + c < 4 · 10¹⁸ under Tame: `round9/pixel/weights.py` found
+along ≥ 2⁻⁶⁰·⁹² at the widest splat) and **0 < across ≤ (10/3)(1 + 2⁻²⁰)** (λ₂ ≥ 0.3; det good to
+a relative 2⁻²²; 3.3333333 found). (along ≤ across is not claimed: for a round splat the two floats
+can differ by an ulp either way.) Both are new clauses of `project`'s
+`ensures` (goals `returns-clause-axis`, `returns-clause-weights`, open) and fields of `Shadows`;
+`arrange` passes them on. **Goals now 4** (`blend-pixel`; `project-project`'s `form`, `axis`,
+`weights`): up by two, both new and believed true.
+
 With these, |dx|, |dy| ≤ 2³³ (`Centre` and Tame's |x| < 2³²) keep every step of `blend`'s q below
 2⁷⁰, and its rounding is relative: about 2 u |d| in `aside` (dx, dy and the two products; |ax dy| +
 |ay dx| ≤ |d| for a unit axis), which moves α by at most about 2 · 10⁻⁷ at `qslack` = 2⁻²⁰ for the
@@ -92,6 +115,116 @@ on `left` and `light` cannot be absolute constants carried through the loop, as 
 splats drawn is unbounded; `light`'s rounding needs a potential in T (each sum rounds by at most
 min(u C, C α T), whose total is about u C ln(1/u) but is unbounded by any count-free linear bound),
 e.g. a ghost sum D with D ≤ 4 (256 u)^(3/4) C T^(1/4), proved with T^(1/4) = √√T.
+
+### Round 9, 15:40–15:49: two more inner changes for `pixel`, and its lemmas so far
+
+Counting `pixel`'s own error with the AM-GM step (C |aside| · 2u |along| ≤ u √(C/L) q, so q moves
+by 2u √(C/L) q, and α by u √(C/L) · q e^(−q/2) ≤ 2u √R / e) showed two more things `pixel` needs:
+
+- **`Weights`: `0 < across` is now `along ≤ 2 across`.** Without it L/C is unbounded, the term
+  L |along| · 2u |aside| moves q by u √(L/C) q, and α by any amount. f64 gives along / across =
+  det / long² ≤ 1 but for rounding; `round9/pixel/ratio.py` (3 × 20 000 tame Gaussians) found 1.0 at
+  most. It implies across ≥ 2⁻⁶³ > 0. Same goal (`returns-clause-weights`), still open, still true.
+- **`pixel`'s `requires` adds `Tame scene.now camera.now`** (`render` has it; the call's goal was
+  discharged with no change, `.dev` still 4 goals). Without it `pixel` is false: `Shadows` bounds
+  no spec colour or opacity, and a splat of colour 10³⁰⁰ makes the float sums lose any absolute
+  amount; nor the background, nor the number of splats, which the absolute (subnormal) part of each
+  rounding adds up over. From `Tame`: background ≤ 4096 (`Dim`), opacity in [0, 1], colours below
+  0.5 + 4096 · 26.4 < 2¹⁷ (crude bounds on the 16 harmonics with |x|, |y|, |z| ≤ 1), and at most
+  2³² splats (`Order` gives distinct indices below the number of Gaussians).
+
+The code is unchanged (ghost lines only; the demo binary rebuilt as a cache hit), `cex.py check
+plain` 0 misses.
+
+α's budget, as it will be proved: `form`'s part ≤ qslack/2 · (1 + q) e^(−q/2) ≤ qslack/2 · 1.2229
+= 5.83 · 10⁻⁷ (`peak_form`); the own part ≤ u √R · q e^(−q/2) ≤ 4.36 · 10⁻⁷ · 0.7478 = 3.26 · 10⁻⁷
+(`peak_q`, √R ≤ 3.93 · 10⁹); 0.91 · 10⁻⁷ left for exp (Near64), the opacity (δ ≈ 10⁻⁹), the
+product, the min with 0.99 and the second-order terms of `exp_shift`. Where q > 64 both α are below
+10⁻¹³ and no shift bound is needed.
+
+Proved in `proofs/Pixel.antt` (each negative-tested by loosening a constant):
+
+| Lemma | What |
+|---|---|
+| `quartic_room` | (1 − a/8)⁴ ≥ 1 − a on [0, 1]: ρ' = ρ (1 − a/8) keeps T ≤ ρ⁴ |
+| `root_room` | min(μ⁴, T) ≤ μ³ ρ where T ≤ ρ⁴ |
+| `left_step` | `left` stays within K ρ + N of T across a drawn splat (relative rounding r ≤ K/600, absolute τ) |
+| `light_step` | a channel stays within Kl (1 − ρ) + H (1 − T) + N of the spec's |
+| `sum_nearest` | a rounded sum is no further from a + b than b is |
+| `term_close` | the float term s.c · α · left against c a T |
+| `sum_close` | a channel's sum rounds by a ρ (G μ³ + G₂) + τ, by cases on T against μ⁴ |
+| `exp_half_one` | e^(1/2) ≥ 1.6355, e ≥ 2.6748 |
+| `peak_q`, `peak_form` | q e^(−q/2) ≤ 0.7478, (1 + q) e^(−q/2) ≤ 1.2229 |
+| `exp_shift` | e^(−q'/2) − e^(−q/2) ≤± e^(−q/2) (D/2 + D²/4) for q' within D ≤ 1 of q |
+| `min_close` | min a b − min c d ≤± e when both pairs are within e |
+| `alpha_close` | the real α step: min(c', o'e') within 1/1050000 of min(0.99, O e^(−q/2)), cases q ≤ 64, q ≥ 64 |
+| `cross_bound`, `square3` | C a b ≤ s (L a² + C b²)/2 when C ≤ s² L; (a+b+c)² ≤ 3(a²+b²+c²) |
+| `own_q` | q's own float error relative to q, from per-term errors v (products) and w (axis) |
+| `cauchy_pair` | the exact Cauchy identity for the axis pair (any axis) |
+| `pair_tight` | a rounded u v ± u' v' within u|…| + (bit 52 + bit 100)(|U||v| + |U'||v'|) + tiny |
+| `q_tight` | q' − q ≤± qslack (1 + q) + 871·10⁻⁹ q + 9·10⁻¹³ |
+| `rounds_beside`, `exp_close` | a Near64 exp of x ≤ 0 is finite and within bit 50 of e^x |
+| `ninety_nine_value`, `min_swap` | the 0.99 constant's value; min commutes |
+| `alpha_float` | the float α (`least m c`) is finite and within 1/1050000 of min(0.99, O e^(−q/2)) |
+| `q_float` | all of q's float steps (centre, axis, products, conic) to `q_tight`'s conclusion |
+| `left_float`, `left_update` | `left` stays ≥ 0, finite, within bit 41 ρ (1 − a/8) + (N + tiny) of T (1 − a) |
+| `product_nonneg`, `difference_nonneg` | rounding keeps the sign of a product / difference of nonnegatives |
+| `channel_step` | a channel after a drawn splat: within Kl (1 − ρ(1 − a/8)) + H (1 − T(1 − a)) + Nl + 2τ |
+| `end_close` | the end: the channel plus background · left is `Approx` the spec's L + b T |
+
+Constants: colours below C = 2¹⁷, K = bit 41, r = bit 51, μ = bit 11, Kl = 1/4096,
+H = 1/65536 + bit 30; per drawn splat `left`'s absolute error grows by tiny (it is ≥ 0, so no
+cancellation term) and a channel's by 2τ, τ = 3 · 131073 · N + 5 · bit 53 · tiny/8.
+
+### Round 9, 16:30–17:23: `blend-pixel` proved
+
+**Goals now 3**, all in `project-project`: `returns-clause-form`, `-axis`, `-weights` (the last
+two are the `Shadows` clauses added at 15:27, still open, believed true, not attempted: the time
+went to `pixel`, as asked). `blend-pixel` is closed. On the way the count went **4 → 8 → 4 → 3**:
+when the loop's invariant `⊤` was replaced by `PixelLoop` (16:45) its five goals appeared
+(`init`, `preserved` = tile skip, `preserved-2` = α skip, `preserved-3` = draw, `returns`); four
+were new only because the invariant stopped being trivial, the fifth (`returns`) was the old
+`blend-pixel` goal. Each was then proved. Code unchanged (no `src` edit this stretch).
+
+The invariant (`proofs/Lights.antt`, which imports no goal-citing module, used by
+`Invariants.antt`): ghosts T (Θ), ρ, N, Nl and the spec's light L, with
+`Shown (strict ε) … T L (indices it)` (`facts/specs/Blending.antt`), the iterator a suffix of
+`splats`, `light` = [v0, v1, v2], `left` finite, ≥ 0 and within bit 41 ρ + N of T, 0 ≤ T ≤ ρ⁴,
+ρ in [0, 1], N + (length it) tiny ≤ (length splats) tiny, Nl + (length it) 2⁻⁶⁸ ≤ (length splats)
+2⁻⁶⁸, and each channel `Channel v Lc T ρ Nl`: finite, within (1/4096)(1 − ρ) + (1/65536 + bit 30)
+(1 − T) + Nl of Lc, |Lc| ≤ 2¹⁷ (1 − T). A draw moves T → T(1 − α), ρ → ρ(1 − α/8), N → N +
+tiny, Nl → Nl + 2⁻⁶⁸ (2τ ≤ 2⁻⁶⁸ because N ≤ 2³² tiny = 2⁻⁸⁸), L → L + c α T with the spec's
+colour c taken exactly and α the float's (within 1/1050000 < ε of the spec's).
+
+Answers in `proofs/Blend.antt`: `init`; `preserved` (tile skip: `Skips` from the four branch
+tests, `Shadows.skips`); `preserved-2` (α found below fl(1/255) ⇒ the spec's below 1/255 + ε,
+`shown_skip`); `preserved-3` (α found at least fl(1/255) ⇒ the spec's at least 1/255 − ε and the
+float α at least 1/256, `draw_keeps`); `returns` (`shown_end`, `end_channel` × 3, the background
+casts exact, `pixel_of` with `develop`'s ensures).
+
+New lemmas in `proofs/Pixel.antt` (all proved; the ones marked * negative-tested by loosening or
+tightening a constant and seeing the build fail):
+
+| Lemma | What |
+|---|---|
+| `product_nonpos`*, `half_value`, `half_step`* | −0.5 · q is finite, ≤ 0 and within bit 53 of −q/2 |
+| `upto` … `splat_count`* | at most 2³² splats, from `Order`'s distinct indices below the Gaussians' count |
+| `skip_keeps` | a skipped splat keeps `PixelLoop` |
+| `theta_one`, `theta_rho` | T ≤ ρ⁴, ρ in [0, 1] ⇒ T ≤ 1 and T ≤ ρ |
+| `end_channel` | the end of a channel from the invariant (N ≤ bit 60, Nl ≤ bit 30) |
+| `quad_nonneg`*, `distance_nonneg`* | the spec's q ≥ 0 (Lagrange: the conic's determinant ≥ 0.09) |
+| `row_bound`, `centre_bound`, `centre_spec` | the spec's centre within 2³⁵ under Tame and depth > 0.2 − ε |
+| `product_nonneg_of`, `sum_nonneg`, `axis_small`, `weights_facts`, `q_nonneg` | the float q ≥ 0 and ≤ 2⁹⁰ |
+| `alpha_found`* | all of α's float steps: finite and within 1/1050000 of the spec's α |
+| `splat_facts` | from `Tame`, `AllShadow`, `Order`: the spec's splat, `Shadows`, q ≥ 0, centre, opacity in [0, 1], colour ≤ 2¹⁷ |
+| `two55_value`, `fl_255`, `alpha_skip`, `alpha_draw` | the test α < fl(1/255) against the strict rules |
+| `sum`, `Under`, `under_sum`, `take_under`, `weigh_under`, `harmonic_bounds`, `harmonics_under` | the 16 harmonics at a unit direction bounded, sum ≤ 26.46 |
+| `floor_bound`, `colour_spec` | the spec's colour ≤ 2¹⁷ (4096 · 26.46 + 1/2) |
+| `draw_channel`* | a channel after a draw: `Channel` at T(1 − α), ρ(1 − α/8), Nl + 2⁻⁶⁸ |
+| `draw_keeps` | a drawn splat keeps `PixelLoop` (`left_update`, `draw_channel` × 3, `shown_draw`, T' ≤ ρ'⁴ by `quartic_room`) |
+
+Left for `project`: `returns-clause-form` (as in "What `Tame` would need for `form`"),
+`returns-clause-axis` (`UnitAxis`), `returns-clause-weights` (`Weights`).
 
 ## What `Tame` would need for `form` (round 9, for the user to decide)
 
@@ -402,8 +535,8 @@ are closed and are not counted below.
 | `arrange` | 16 | 0 | a, b | two loop invariants, the sort, `Order` from the bit order of f64s |
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
-| `blend-pixel` | 1 | 1 | b, c | open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file) |
-| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷; round 2 added proved contracts on `unseen`, `unturn`, `axis` |
+| `blend-pixel` | 1 | 1 | b, c | open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file); false from `Shadows` until round 9 added `axis` and `weights` (top), and from its `requires` until `Tame` was added (15:48); lemmas in `proofs/Pixel.antt` |
+| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal |
 
 **Now (round 2, 13:00): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`,
 `skips`. Of these, `blend-pixel` cannot be proved (`render` is false) and `form` is false; `colour`
@@ -1333,3 +1466,7 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - Round 9 (from 15:02 UTC, on merged-9): 15:05 `needle_q.py` plain search (best 0.275 of a miss); 15:08 `align.py` (0.063); 15:10 `fasttest.py` fast and plain; 15:14 fast misses in 3 far needles, plain 0 in 80; 15:20 cause (f32 vector selection in fast's `draw_all`), `far` added to `cex.py`, written up. Still 2 goals open.
 - Round 9, qslack: 15:17 `qslack` back to 2⁻²⁰ (nothing proved read its value); 15:17 full `.dev`: exactly 2 goals (`blend-pixel`, `project-project` returns-clause-form); 15:19 section "What `Tame` would need for `form`".
 - Round 9, pixel: 15:20 read `pixel`, `blend`, `Blending`, exp's contract, plan (relative `left`, potential for `light`); 15:22 `Shadows` does not bound ax, ay, along, across: witness `round9/pixel/scaled.py` (q = inf where the spec's α is 0.189), so `blend-pixel` is false from its `requires`; 15:24 written up with the clauses that would close it. Still 2 goals open.
+- Round 9, Shadows: 15:25 axis/weights search (2⁻⁵⁰·⁹, 3.3333); 15:26 tame input with ax² + ay² = 1.0117 (subnormal b²); 15:27 `UnitAxis` (within 1/2) and `Weights` (≤ 4) added to `Shadows` and `project`; full `.dev`: 4 goals (2 new); 15:30 restated tighter, as `pixel` needs: `UnitAxis` 2⁻⁵⁰ or (1/2 and nearly round), `Weights` 2⁻⁶² ≤ along ≤ 4, 0 < across ≤ (10/3)(1 + 2⁻²⁰) (search `weights.py`); `.dev` still 4 goals.
+- Round 9, pixel lemmas: 15:38 `quartic_room` … `sum_close` committed; 15:47 `exp_half_one`, `peak_q`, `peak_form`, `exp_shift`; 15:48 `Weights` gets along ≤ 2 across (`ratio.py`: 1.0 at most) in place of 0 < across, and `pixel` requires `Tame`; `.dev` still 4 goals, `cex.py check plain` 0 misses.
+- Round 9, pixel float lemmas: 15:55 `min_close`, `alpha_close`; 16:00 `cross_bound`, `own_q`; 16:05 `cauchy_pair`, `pair_tight`, `q_tight`; 16:10 `exp_close`, `alpha_float`; 16:15 `q_float`, `left_float`; 16:20 `channel_step`, `end_close`; 16:29 `left_update` with left ≥ 0; `.dev` still 4 goals.
+- Round 9, pixel answers (commit times): 16:35 `product_nonpos`, `half_step`; 16:43 `splat_count`; 16:44 N, Nl bounds for 2³² splats; 16:51 `PixelLoop` invariant (`.dev` 8 goals: 4 new from the invariant), `init`, tile skip; 16:54 `returns`, `end_channel`; 16:57 `quad_nonneg`; 17:00 `centre_spec`; 17:04 `q_nonneg`; 17:06 `alpha_found`; 17:10 α skip answered (`.dev` 5 goals); 17:15 `colour_spec`; 17:23 `draw_channel`, `draw_keeps`, the draw answered: `blend-pixel` proved, **3 goals** (`project`'s `form`, `axis`, `weights`); `plain` and `facts` build with `proved = False`.

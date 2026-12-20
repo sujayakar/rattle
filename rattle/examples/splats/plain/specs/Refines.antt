@@ -248,6 +248,30 @@ QNear splat s px py = near (qslack * (𝟙 + distance s px py)) (distance s px p
 abbrev pub Faint : Splat → (px py : ℕ) → Type 0
 Faint s px py = alpha ceiling s (distance s (whole px) (whole py)) < 𝟙 / 255 + ε
 
+-- The long axis as found has length 1 to within 2⁻⁵⁰ (about 6 roundings of 2⁻⁵³); or, where a = c
+-- and b² is subnormal (b near 10⁻¹⁶¹, from a Gaussian with subnormal scales), to within 1/2 (it is
+-- off by up to 1/4 there, plain/NOTES.md, round 9), and then the splat is nearly round. `pixel`
+-- needs it to keep its q finite and its rounding relative: `form` alone allows the axis scaled by
+-- t and the weights by 1/t², and its own error grows with |axis| √(across / along).
+abbrev pub UnitAxis : project-Splat → Type 0
+UnitAxis splat =
+    let n = real splat.ax * real splat.ax + real splat.ay * real splat.ay in
+    IsFinite splat.ax × IsFinite splat.ay
+    × (near (𝟙 / 1125899906842624) 𝟙 n
+       ⊎ (near (𝟙 / 2) 𝟙 n × (real splat.across ≤ whole 2 * real splat.along)))
+
+-- The weights along and across the axis, 1/λ₁ and 1/λ₂: λ₁ ≤ a + c < 4 · 10¹⁸ < 2⁶² under Tame
+-- (scale 4096, |J's rows|² ≤ (fx² + (13 w / 20)²) / 0.2²), and λ₂ ≥ 0.3, with det good to a
+-- relative 2⁻²². `pixel`'s own rounding of q moves α by about 0.37 · 2u · √(across / along), so it
+-- needs both ends. along / across = det / long² ≤ 1 but for rounding (it is 1 at most in every
+-- search, plain/NOTES.md, round 9), and `pixel` needs it bounded too: its rounding of q grows with
+-- √(along / across) as well.
+abbrev pub Weights : project-Splat → Type 0
+Weights splat =
+    IsFinite splat.along × IsFinite splat.across
+    × (𝟙 / 4611686018427387904 ≤ real splat.along) × (real splat.along ≤ whole 4)
+    × (real splat.along ≤ whole 2 * real splat.across) × (real splat.across ≤ (whole 10 / 3) * (𝟙 + 𝟙 / 1048576))
+
 -- What `project` promises of a splat against the spec's. The bounds are those that f64 meets for
 -- every tame input (plain/NOTES.md, §3): absolute for the depth and opacity, relative for the
 -- centre, which may be 10⁹ pixels off the picture, and loose for colours, whose gradient in the
@@ -262,6 +286,9 @@ pub record Shadows (camera : Camera) (splat : project-Splat) (s : Splat) : Type 
   pub blue : Hue splat.blue s.color.z
   -- The error in the distance grows with it, and never with how thin the splat is.
   pub form : (px py : ℝ) → QNear splat s px py
+  -- and its axis and weights, which `form` sees only together, each on its own.
+  pub axis : UnitAxis splat
+  pub weights : Weights splat
   -- Outside its tiles, its α is below 1/255 (q ≥ 2 ln 255 there), which the strict rules let a
   -- pixel skip. Only for pixels of the picture: the tiles are clamped to it, so a splat whose box
   -- reaches past the last column has x1 = columns, and a pixel beyond the picture may be bright.

@@ -19,6 +19,9 @@ pub mod Colour
 pub mod Shading
 pub mod Hues
 pub mod Forms
+pub mod Lights
+pub mod Pixel
+pub mod Blend
 
 -- It answers every goal that it can, such as that no integer overflows and no index is out of
 -- bounds. The proofs of the rest are the next phase's work.

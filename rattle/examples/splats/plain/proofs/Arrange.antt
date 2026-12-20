@@ -82,6 +82,8 @@ arrange-loop-i-preserved known =
             blue = colour.2;
             form = known.project.ensures.form s is_some projected.0 projected.1;
             skips = known.project.ensures.skips s is_some projected.0 projected.1;
+            axis = known.project.ensures.axis s is_some;
+            weights = known.project.ensures.weights s is_some;
           } in
           let same_index : s.index ≡ known.loop-i.i = known.project.ensures.index s way.in-Some.is in
           let fact = fact_of s known.element-value.value (rw same_index is)

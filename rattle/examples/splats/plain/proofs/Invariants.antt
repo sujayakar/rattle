@@ -28,6 +28,7 @@ from RattleIeee.Float use binary64
 use Prim.Native.Nat as Nat
 from native.List use length
 from std.List use Mem
+from Rattle.plain.crate.proofs.Lights use PixelLoop
 
 abbrev pub tame-tame_gaussian {𝓁} : given.tame-tame_gaussian-given {𝓁, _}
 tame-tame_gaussian = record {
@@ -88,4 +89,11 @@ render = record {
   loop-at = λ now.
     (now.at Nat.≤ now.at-end)
     × (now.pixels ∈ each now.at (pixel (strict ε) ε ceiling now.scene.now now.camera.now (indices now.splats)));
+}
+
+-- The light so far, against the spec's, and `left` against T (`Pixel.antt`).
+abbrev pub blend-pixel {𝓁} : given.blend-pixel-given {𝓁, _}
+blend-pixel = record {
+  loop-s = λ now.
+    PixelLoop now.scene.now now.camera.now now.splats.now now.column now.row now.left now.light now.s-iterator;
 }

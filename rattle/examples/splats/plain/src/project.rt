@@ -10,7 +10,7 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Rattle.model.specs.Tame use Dim, Small, TameCamera, TameGaussian, Within };
 ghost { from std.List use Mem };
-ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Centred, IsShifted, Split, Close, Coordinates, Crossed, Culled, Dotted, Faint, Harmonics, Hue, IsRow, Scaled, Shaded, Summed, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis };
+ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Centred, IsShifted, Split, Close, Coordinates, Crossed, Culled, Dotted, Faint, Harmonics, Hue, IsRow, Scaled, Shaded, Summed, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis, UnitAxis, Weights };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -326,6 +326,8 @@ where
         (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
         → (px py : _) → QNear splat s px py
     }
+    ensures axis { (splat : _) → result ≡ Some splat → UnitAxis splat }
+    ensures weights { (splat : _) → result ≡ Some splat → Weights splat }
     ensures skips {
         (splat : _) → result ≡ Some splat → (s : _) → spec.project camera.now degree g s
         → (px py : _) → px < camera.now.width → py < camera.now.height → Skips splat px py
