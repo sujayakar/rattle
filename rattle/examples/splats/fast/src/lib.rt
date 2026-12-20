@@ -4,7 +4,7 @@
 //! A fast splat renderer, under the same spec as plain.
 //!
 //! It projects each Gaussian once, in f64, into a splat that keeps its footprint accurate however
-//! thin it is; sorts the visible splats by depth; lists for each tile of 16 by 16 pixels the
+//! thin it is; sorts the visible splats by depth; lists for each tile of 16 by 64 pixels the
 //! splats whose region q < reach meets it; and draws each tile with eight lanes at a time, solving
 //! each row for the span that a splat covers. See NOTES.md for what each step may assume.
 
@@ -63,7 +63,7 @@ pub struct Worker {
     /// The part of the keys that it sorts in the current pass.
     pub(crate) at: usize,
     pub(crate) count: usize,
-    pub(crate) histogram: [u32; 2048],
+    pub(crate) histogram: [u32; 4096],
     /// The least and greatest bits of the depths of its visible splats.
     pub(crate) low: u32,
     pub(crate) high: u32,
@@ -80,7 +80,7 @@ impl Worker {
         Worker {
             at: 0,
             count: 0,
-            histogram: [0; 2048],
+            histogram: [0; 4096],
             low: 0,
             high: 0,
             found: false,
@@ -189,7 +189,7 @@ impl Frame {
             iw: 0.0,
             ic: 0.0,
             reach: 0.0,
-            opacity: 0.0,
+            fade: 0.0,
             red: 0.0,
             green: 0.0,
             blue: 0.0,
@@ -277,6 +277,8 @@ impl Frame {
         let sorted = if in_spare { &self.spare[..] } else { &self.keys[..] };
         let (from, places) = (&self.found_places[..], Shared::new(&mut self.places));
         self.pool.each(&mut self.workers[..parts], &|i: usize, _worker: &mut Worker| {
+            // Copies of what the closure borrows, so that the stores below can't change them.
+            let (from, sorted, places) = (from, sorted, places);
             let (start, count) = bins::part(visible, i, parts);
             let places = unsafe { places.part(start, count) };
             let mut k = 0;
@@ -321,7 +323,7 @@ impl Frame {
                 s.iw as f64,
                 s.ic as f64,
                 s.reach as f64,
-                s.opacity as f64,
+                s.fade as f64,
                 s.red as f64,
                 s.green as f64,
                 s.blue as f64,
@@ -333,8 +335,7 @@ impl Frame {
         out
     }
 
-    /// Draws the tiles, a row of tiles at a time, each thread taking the next row that no other
-    /// has.
+    /// Draws the tiles, each thread taking the next tile that no other has.
     pub fn raster(&mut self) -> Vec<Color> {
         let camera = match self.camera {
             Some(c) => c,

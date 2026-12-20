@@ -125,6 +125,7 @@ live in `/home/user/splat-work/` (`$WORK`).
 | `tools/ppm2png.py` | PPM → PNG for viewing |
 | `tools/fetch_scenes.sh` | download + convert the real scenes, write cameras, make the synthetic ones |
 | `tools/bench.py`, `tools/summarize.py` | benchmark driver and table summariser |
+| `tools/gate.sh`, `tools/times.sh` | correctness gate and timings for the Rattle `fast` renderer (below) |
 | `common/splat_io.h` | C++ loaders, PPM/PFM writers, timer used by all C++ programs |
 | `reference/refsplat.cpp` | scalar single-thread oracle (Inria port); `--double`, `--ideal`, `--antialias`, `--pfm` |
 | `reference/SEMANTICS.md` | every semantic decision in the Inria code, with file:line references |
@@ -171,6 +172,47 @@ An extra renderer is passed as `NAME=PATH`, or `NAME=PATH:slow` for slow ones. I
   `<stage> best .. ms median .. ms` lines are picked up as the stage breakdown.
 
 `common/splat_io.h`'s `StageTimer` prints exactly this format.
+
+### The gate and timings for `fast`
+
+Two scripts check and time the Rattle renderer (`examples/splats/fast`) through its demo
+(`bazel build //examples/splats/demo` from `rattle/`). Both take `WORK` and the scene list as
+`run_bench.sh` does, and print their usage at the top of the file.
+
+- `tools/gate.sh [--cap] [scene ...]` renders every camera of each scene at each thread count
+  in `THREADS` (default `1 3 4`) and compares each picture with the oracle below and with
+  `refsplat --double`. A picture passes if no pixel is more than `TOL` (default 1) levels from
+  the oracle, and the pictures at all thread counts must be the same bytes. It exits 1 if any
+  picture fails. `--cap` checks the demo's capped mode (`SPLAT_CAP=1`). Reference pictures are
+  rendered once and cached in `$WORK/gate/ref`.
+- `tools/times.sh [scene ...]` times `fast`, `fast-cap` and any baseline in `$BIN`
+  (`SYSTEMS`), at the thread counts in `THREADS` (default `1 4`) and the cameras in `CAMS`
+  (default `0 1`). Each system is run `RUNS` times in turn, `REPEAT` frames per run, and the
+  lowest median is kept. `CPUS=0,1` pins n threads to the first n processors listed. It writes
+  the raw rows to `$CSV` (default `$WORK/times.csv`) and prints a table per thread count.
+
+```sh
+cd rattle && bazel build //examples/splats/demo
+examples/splats/bench/tools/gate.sh                    # default mode, all scenes, 1/3/4 threads
+examples/splats/bench/tools/gate.sh --cap synth_small  # capped mode
+CPUS=0,1 THREADS="1 2" examples/splats/bench/tools/times.sh bicycle
+```
+
+**The oracle** (`$WORK/bin/oracle`, override with `ORACLE=`) is not in this repository, for the
+licence reason given for `refsplat.cpp`, which it is built from. It is `reference/refsplat.cpp`
+with four flags added, and otherwise unchanged:
+
+- `--f32key`: sort by the f32 of the (double) depth, stably, as `fast` does, instead of by the
+  depth itself.
+- `--nostop`: never stop a pixel early, but keep the 3σ tile rectangle (without `--ideal`).
+- `--cut9`: skip a splat at a pixel where q = −2·power ≥ 9, and ignore the 3σ rectangle (the
+  test is `if (!ideal && !cut9)` around the rectangle); with `--cut9` the sort is by the f32
+  key too.
+- `--fastkey`: an experiment (keys cut to fewer bits); the gate does not use it.
+
+The gate runs it as `oracle --double --ideal --f32key` for the default mode (every pixel with
+α ≥ 1/255, no early stop) and `oracle --double --cut9 --nostop` for the capped mode. Build it as
+`build.sh` builds `refsplat` (`g++ -O2 -std=c++17 -ffp-contract=off`).
 
 ## Systems
 

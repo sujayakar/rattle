@@ -76,6 +76,45 @@ Between any two acceptable pictures, each channel differs, before rounding, by a
 - Older gsplat samples pixel `j` at `j` from a centre of `fx tₓ/t_z + cx`, half a pixel away from the reference's convention, and is a member only with `cx` and `cy` shifted by ½.
 - The reference also skips a splat where its computed `q` is negative, which happens only by rounding. The specification says to draw it then, and `plain` does.
 
+## Results
+
+[`fast`](fast) renders the same pictures quickly: it projects in `f64x4` lanes, sorts by radix on the `f32` of each depth, lists for each tile only the splats whose region meets it, and rasterizes tiles of 16 by 64 pixels in `f32x8` lanes. Its contract is `plain`'s with a tolerance of 1/1000 instead of 1/1000000. [`fast/NOTES.md`](fast/NOTES.md) has the error budget, the facts a proof will need, and the log of experiments. **Nothing in `fast` is proved yet**, and `plain` is only partly proved ([`plain/NOTES.md`](plain/NOTES.md)): both are built with `proved = False`, and the evidence for `fast` is the gate below, on 6 scenes.
+
+Mean over cameras 0 and 1 of the median of 7 frames, in ms, at 1920×1080 (synth_small 640×360), on a 4-vCPU Xeon. `fast`, fastsplat and fastsplat-avx2 were timed together with [`bench/tools/times.sh`](bench/tools/times.sh), 1 thread pinned to one CPU. The other columns are from [`bench/RESULTS.md`](bench/RESULTS.md) and the previous round of [`fast/NOTES.md`](fast/NOTES.md) (refsplat), taken earlier on the same machine. 4-thread times are noisy: the machine was shared, and the other systems' 4-thread runs were under heavier load.
+
+| 1 thread | fast | fastsplat | fastsplat-avx2 | opensplat-cpu | opensplat-torch | dhruv-gsplat | Minkowski4CPP | refsplat |
+|---|---|---|---|---|---|---|---|---|
+| synth_small | 4.8 | 7.1 | 9.5 | 34.4 | 91.7 | 171.3 | 159.9 | 177.4 |
+| bicycle | 224 | 361 | 432 | 1805 | 3378 | 12656 | 12455 | 12256 |
+| hornedlizard | 158 | 233 | 293 | 1397 | 4140 | 4416 | 4717 | 4082 |
+| saint-germain-villas | 137 | 212 | 275 | 1285 | 3072 | 6399 | 6291 | 6167 |
+| knock-community-hall | 366 | 613 | 776 | 4368 | 9308 | 32985 | 30914 | 30655 |
+| synth_big | 308 | 472 | 524 | 2895 | 10281 | 8418 | 8521 | 7832 |
+
+| 4 threads | fast | fastsplat | fastsplat-avx2 | opensplat-cpu | opensplat-torch | dhruv-gsplat | Minkowski4CPP |
+|---|---|---|---|---|---|---|---|
+| synth_small | 1.7 | 2.5 | 3.0 | 18.2 | 40.8 | 47.1 | 556.9 |
+| bicycle | 61.6 | 96.5 | 113.8 | 734 | 1011 | 3228 | 5799 |
+| hornedlizard | 44.2 | 65.6 | 79.2 | 620 | 1389 | 1379 | 4397 |
+| saint-germain-villas | 36.7 | 58.0 | 73.7 | 413 | 2179 | 1628 | 3572 |
+| knock-community-hall | 97.1 | 160.8 | 202.1 | 1375 | 3041 | 8765 | 13160 |
+| synth_big | 86.8 | 129.3 | 141.1 | 1800 | 4404 | 2286 | 6616 |
+
+At 1 thread and at 4 threads alike, `fast` takes 0.60–0.68 of fastsplat's time.
+
+Image error against refsplat (`f32`), the worst over cameras 0 and 1: the largest difference of a channel in levels, and the number of pixels off by more than 1. The baselines' figures are from [`bench/RESULTS.md`](bench/RESULTS.md). `fast-cap` is `fast` with `SPLAT_CAP=1`, which also leaves out every pixel at q ≥ 9 (3σ), as the specification allows.
+
+| scene | fast | fast-cap | fastsplat | opensplat-cpu | dhruv-gsplat | Minkowski4CPP (max) |
+|---|---|---|---|---|---|---|
+| synth_small | 5 / 63 | 11 / 16676 | 1 / 0 | 15 / 254 | 5 / 57 | 5 |
+| bicycle | 8 / 75 | 9 / 3843 | 2 / 1 | 8 / 74 | 8 / 74 | 8 |
+| hornedlizard | 5 / 107 | 10 / 29164 | 1 / 0 | 12 / 1052 | 5 / 69 | 24 |
+| saint-germain-villas | 8 / 285 | 22 / 75055 | 2 / 2 | 20 / 772 | 9 / 236 | 35 |
+| knock-community-hall | 8 / 166 | 11 / 5943 | 2 / 7 | 8 / 193 | 8 / 175 | 8 |
+| synth_big | 28 / 1402 | 28 / 122345 | 6 / 10 | 23 / 1909 | 22 / 1326 | 26 |
+
+fastsplat copies the reference's 3σ tile rectangles and early stop, so it is the closest. `fast` draws every pixel with α ≥ 1/255 and has no exact early stop, which the specification allows and the reference does not do; that, not float error, is its difference from refsplat. Against an oracle that draws what `fast` means to draw (refsplat in `double`, with no early stop and the same region), every picture of every scene and camera (26 pictures) is within 1 level at 1, 3 and 4 threads, and the bytes are the same at any thread count. [`bench/tools/gate.sh`](bench/tools/gate.sh) runs that check. In the capped mode it passes 75 of 78 pictures: on synth_small camera 0 one pixel is off by 3, where a splat has q = 9.00000, a threshold the specification lets go either way but the gate does not.
+
 ## The Plain Renderer
 
 [`plain`](plain/src/lib.rt) follows the specification function by function in `f64`. It projects every Gaussian once, sorts by depth and then by index (as the reference's stable radix sort does), and keeps each splat's tile range from the reference. Each pixel then visits every splat in depth order. It renders `synth_small` (20,000 Gaussians) at 640×360 in about 9.5 seconds on one core.

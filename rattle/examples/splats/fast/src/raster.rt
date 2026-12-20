@@ -1,7 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! One tile of 16 pixels across by 32 down, as 32 rows of two vectors of eight lanes.
+//! One tile of 16 pixels across by TILE down, as TILE rows of two vectors of eight lanes. Vector k
+//! is row k % TILE of the column of vectors k / TILE, and a column's rows are the bits of a u64.
 //!
 //! Splats come in depth order. For each, rows of the tile are set up eight at a time, and only the
 //! vectors that the splat's region q < reach touches are computed. A lane is drawn where its own
@@ -20,7 +21,7 @@ use core::simd::StdFloat;
 use core::simd::prelude::*;
 use model::{Color, Rgb};
 
-/// Vectors in a row of the tile, and in the tile.
+/// Vectors in a row of the tile (columns of vectors), and in the tile.
 const ACROSS: usize = (WIDE / 8) as usize;
 const VECTORS: usize = ACROSS * TILE as usize;
 /// Groups of eight rows that a splat's rows in the tile can need, from its top row on.
@@ -42,8 +43,8 @@ pub struct Tile {
     red: [f32x8; VECTORS],
     green: [f32x8; VECTORS],
     blue: [f32x8; VECTORS],
-    /// Bit k is set while vector k may have a lane with STOP or more light left.
-    live: u64,
+    /// Bit r of `live[v]` is set while vector (v, r) may have a lane with STOP or more light left.
+    live: [u64; ACROSS],
     /// Counts for tuning.
     pub stats: [u64; 4],
 }
@@ -55,7 +56,7 @@ pub fn tile() -> Tile {
         red: [zero; VECTORS],
         green: [zero; VECTORS],
         blue: [zero; VECTORS],
-        live: 0,
+        live: [0; ACROSS],
         stats: [0; 4],
     }
 }
@@ -81,11 +82,11 @@ impl Tile {
     fn start(&mut self, columns: u32, rows: u32) {
         let zero = f32x8::splat(0.0);
         let lanes = f32x8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
-        let mut reaching: u64 = 0;
+        let mut reaching = [0u64; ACROSS];
         let mut k = 0;
         while k < VECTORS {
-            let row = (k / ACROSS) as u32;
-            let first = ((k % ACROSS) * 8) as f32;
+            let row = (k % TILE as usize) as u32;
+            let first = ((k / TILE as usize) * 8) as f32;
             // Pixels past the picture start with no light, and so are never drawn.
             let inside = (lanes + f32x8::splat(first)).simd_lt(f32x8::splat(columns as f32));
             let live = if row < rows { inside } else { mask32x8::splat(false) };
@@ -94,37 +95,46 @@ impl Tile {
             self.green[k] = zero;
             self.blue[k] = zero;
             if live.any() {
-                reaching |= 1u64 << k;
+                reaching[k / TILE as usize] |= 1u64 << row;
             }
             k += 1;
         }
         self.live = reaching;
     }
 
-    /// Forgets the vectors none of whose pixels has STOP or more light left. They may stop.
+    /// Forgets the vectors none of whose pixels has STOP or more light left, since they may stop,
+    /// and says whether any vector is left.
     #[inline(always)]
-    fn settle(&mut self) {
-        let mut live = self.live;
-        let mut reaching = live;
-        while live != 0 {
-            let k = live.trailing_zeros() as usize;
-            live &= live - 1;
-            if !self.left[k].simd_ge(f32x8::splat(STOP)).any() {
-                reaching &= !(1u64 << k);
+    fn settle(&mut self) -> bool {
+        let mut any = false;
+        let mut v = 0;
+        while v < ACROSS {
+            let mut live = self.live[v];
+            let mut reaching = live;
+            while live != 0 {
+                let r = live.trailing_zeros();
+                live &= live - 1;
+                if !self.left[v * TILE as usize + r as usize].simd_ge(f32x8::splat(STOP)).any() {
+                    reaching &= !(1u64 << r);
+                }
             }
+            self.live[v] = reaching;
+            any |= reaching != 0;
+            v += 1;
         }
-        self.live = reaching;
+        any
     }
 
     /// Draws one splat over vector k, whose lanes are `dx` from the splat's centre line. The
-    /// splat covers lanes where dx² < `span` (= w (reach − base / ic)), with q = dx² / w + base.
+    /// splat covers lanes where dx² < `span` (= w (reach − dy² ic)). `base` is fade − dy² ic / 16
+    /// and `scale` is −1 / (16 w), so that y = fade − q/16 and α = e^(8 y) (FACT exp).
     #[inline(always)]
     fn draw(&mut self, k: usize, dx: f32x8, span: f32, scale: f32x8, base: f32x8, splat: &Splat) {
         let dx2 = dx * dx;
         let inside = dx2.simd_lt(f32x8::splat(span));
-        // −q/16
+        // fade − q/16
         let y = dx2.mul_add(scale, base);
-        let alpha = (exp16(y) * f32x8::splat(splat.opacity)).simd_min(f32x8::splat(CEILING));
+        let alpha = exp16(y).simd_min(f32x8::splat(CEILING));
         let alpha = inside.select(alpha, f32x8::splat(0.0));
         let left = self.left[k];
         if COUNT {
@@ -161,8 +171,7 @@ impl Tile {
         let mut next = 0;
         while i < list.len() {
             if next == filled {
-                self.settle();
-                if self.live == 0 {
+                if !self.settle() {
                     break;
                 }
                 // Copy the next splats in, with no branch between the loads.
@@ -196,10 +205,11 @@ impl Tile {
             let s = f32x8::splat(splat.s as f32);
             let zero = f32x8::splat(0.0);
             let eighth = f32x8::splat(-1.0 / 16.0) * ic;
+            let fade = f32x8::splat(splat.fade);
             let mut lines = [zero; GROUPS];
             let mut spans = [zero; GROUPS];
             let mut bases = [zero; GROUPS];
-            let mut reached: u64 = 0;
+            let mut reached = [0u64; ACROSS];
             let mut j = 0;
             while first + 8 * j <= last {
                 let dy = eight + f32x8::splat(((first + 8 * j) as f64 + fy0 - splat.y) as f32);
@@ -208,26 +218,30 @@ impl Tile {
                 let span = w * t;
                 let line = f32x8::splat(centre) + s * dy;
                 let positive = zero.simd_lt(t);
-                let mut group: u64 = 0;
                 let mut v = 0;
                 while v < ACROSS {
                     let start = (8 * v) as f32;
                     let near = larger(larger(f32x8::splat(start) - line, line - f32x8::splat(start + 7.0)), zero);
                     let hit = (positive & (near * near).simd_lt(span)).to_bitmask() as u32;
-                    group |= spread(hit) << v;
+                    // Rows past the tile's last shift out of the top.
+                    reached[v] |= (hit as u64) << (first + 8 * j);
                     v += 1;
                 }
-                // Rows past the tile's last shift out of the top.
-                reached |= group << (ACROSS as u32 * (first + 8 * j));
                 lines[j as usize] = line;
                 spans[j as usize] = span;
-                bases[j as usize] = dy2 * eighth;
+                bases[j as usize] = dy2.mul_add(eighth, fade);
                 j += 1;
             }
-            // Rows past the last are no part of the splat or of the tile.
-            let below = if last >= TILE - 1 { !0u64 } else { (1u64 << (ACROSS as u32 * (last + 1))) - 1 };
-            let mut reached = reached & below & self.live;
-            if reached == 0 {
+            // Rows past the last are no part of the splat or of the tile (TILE is at most 64).
+            let below = if last >= 63 { !0u64 } else { (1u64 << (last + 1)) - 1 };
+            let mut any = 0;
+            let mut v = 0;
+            while v < ACROSS {
+                reached[v] &= below & self.live[v];
+                any |= reached[v];
+                v += 1;
+            }
+            if any == 0 {
                 continue;
             }
             let scale = f32x8::splat(splat.iw * (-1.0 / 16.0));
@@ -239,25 +253,35 @@ impl Tile {
                 let lines: [f32; 8 * GROUPS] = unsafe { core::mem::transmute(lines) };
                 let spans: [f32; 8 * GROUPS] = unsafe { core::mem::transmute(spans) };
                 let bases: [f32; 8 * GROUPS] = unsafe { core::mem::transmute(bases) };
-                while reached != 0 {
-                    let k = reached.trailing_zeros() as usize;
-                    reached &= reached - 1;
-                    let r = k / ACROSS - first as usize;
-                    self.draw(k, sides[k % ACROSS] - f32x8::splat(lines[r]), spans[r], scale, f32x8::splat(bases[r]), splat);
+                let mut v = 0;
+                while v < ACROSS {
+                    let mut m = reached[v];
+                    while m != 0 {
+                        let row = m.trailing_zeros() as usize;
+                        m &= m - 1;
+                        let r = row - first as usize;
+                        self.draw(v * TILE as usize + row, sides[v] - f32x8::splat(lines[r]), spans[r], scale, f32x8::splat(bases[r]), splat);
+                    }
+                    v += 1;
                 }
             } else {
                 let (wide, ic, reach) = (splat.w as f64, splat.ic as f64, splat.reach as f64);
                 let centre = splat.x - fx0;
-                while reached != 0 {
-                    let k = reached.trailing_zeros() as usize;
-                    reached &= reached - 1;
-                    // The row's own numbers, in f64.
-                    let dy = ((k / ACROSS) as f64 + fy0) - splat.y;
-                    let base = dy * dy * ic;
-                    let span = wide * (reach - base);
-                    let line8 = f32x8::splat((centre + splat.s * dy) as f32);
-                    let base8 = f32x8::splat((base * (-1.0 / 16.0)) as f32);
-                    self.draw(k, sides[k % ACROSS] - line8, span as f32, scale, base8, splat);
+                let mut v = 0;
+                while v < ACROSS {
+                    let mut m = reached[v];
+                    while m != 0 {
+                        let row = m.trailing_zeros() as usize;
+                        m &= m - 1;
+                        // The row's own numbers, in f64.
+                        let dy = (row as f64 + fy0) - splat.y;
+                        let base = dy * dy * ic;
+                        let span = wide * (reach - base);
+                        let line8 = f32x8::splat((centre + splat.s * dy) as f32);
+                        let base8 = f32x8::splat((base * (-1.0 / 16.0) + splat.fade as f64) as f32);
+                        self.draw(v * TILE as usize + row, sides[v] - line8, span as f32, scale, base8, splat);
+                    }
+                    v += 1;
                 }
             }
         }
@@ -272,7 +296,7 @@ impl Tile {
             let line = unsafe { out.part(((y0 + r) * width + x0) as usize, columns as usize) };
             let mut v = 0;
             while v < ACROSS as u32 {
-                let k = (ACROSS as u32 * r + v) as usize;
+                let k = (TILE * v + r) as usize;
                 let weight = self.left[k];
                 let red = weight.mul_add(f32x8::splat(background.red), self.red[k]).to_array();
                 let green = weight.mul_add(f32x8::splat(background.green), self.green[k]).to_array();
@@ -300,25 +324,6 @@ impl Tile {
 #[inline(always)]
 fn larger(a: f32x8, b: f32x8) -> f32x8 {
     b.simd_lt(a).select(a, b)
-}
-
-/// Bits 0 to 7 of x, moved to bits 0, ACROSS, ..., 7 ACROSS.
-#[inline(always)]
-fn spread(x: u32) -> u64 {
-    let x = x as u64;
-    if ACROSS == 2 {
-        let x = (x | (x << 4)) & 0x0f0f;
-        let x = (x | (x << 2)) & 0x3333;
-        (x | (x << 1)) & 0x5555
-    } else if ACROSS == 4 {
-        let x = (x | (x << 12)) & 0x000f_000f;
-        let x = (x | (x << 6)) & 0x0303_0303;
-        (x | (x << 3)) & 0x1111_1111
-    } else {
-        let x = (x | (x << 28)) & 0x0000_000f_0000_000f;
-        let x = (x | (x << 14)) & 0x0003_0003_0003_0003;
-        (x | (x << 7)) & 0x0101_0101_0101_0101
-    }
 }
 
 /// round(255 clamp(v, 0, 1)), ties up.

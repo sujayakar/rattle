@@ -12,7 +12,7 @@ use crate::project::{Place, TILE};
 use crate::threads::{Pool, Shared};
 
 /// Sorts the visible splats by depth, stably, by the keys' upper halves (the bits of the f32 of
-/// the depth, FACT order in NOTES.md), in passes of up to 11 bits over the bits in which the
+/// the depth, FACT order in NOTES.md), in passes of up to 12 bits over the bits in which the
 /// keys differ. The keys' lower halves are the splats' slots. At first chunk j's keys are
 /// `keys[j CHUNK ..]`, `counts[j]` of them; at the end all `visible` are in order in `spare` if
 /// this returns true, and in `keys` if false.
@@ -42,6 +42,9 @@ pub fn sort(pool: &Pool, workers: &mut [Worker], counts: &[u32], keys: &mut [u64
         let shift = width * pass;
         let (from, to) = if pass % 2 == 0 { (keys, spare) } else { (spare, keys) };
         pool.each(workers, &|i: usize, worker: &mut Worker| {
+            // Copies of what the closure borrows, which the stores below can't be seen not to
+            // change otherwise.
+            let (from, base, shift, mask) = (from, base, shift, mask);
             let mut d = 0;
             while d <= mask as usize {
                 worker.histogram[d] = 0;
@@ -77,6 +80,7 @@ pub fn sort(pool: &Pool, workers: &mut [Worker], counts: &[u32], keys: &mut [u64
             d += 1;
         }
         pool.each(workers, &|_i: usize, worker: &mut Worker| {
+            let (from, to, base, shift, mask) = (from, to, base, shift, mask);
             let (start, count) = (worker.at, worker.count);
             let mut j = start;
             while j < start + count {
@@ -98,7 +102,7 @@ pub fn sort(pool: &Pool, workers: &mut [Worker], counts: &[u32], keys: &mut [u64
 }
 
 /// The widest digit, in bits.
-const WIDE: u32 = 11;
+const WIDE: u32 = 12;
 
 /// Start and length of the i-th of `parts` nearly equal parts of n things.
 #[inline(always)]
@@ -157,6 +161,7 @@ pub fn bin(
     let out = Shared::new(list);
     let starts = &starts[..];
     pool.each(workers, &|_i: usize, worker: &mut Worker| {
+        let (out, starts, places, ranges, columns_count) = (out, starts, places, ranges, columns_count);
         let (r0, r1) = (worker.at as u32, worker.count as u32);
         if r0 >= r1 {
             return;

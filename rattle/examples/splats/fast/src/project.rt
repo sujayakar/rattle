@@ -35,7 +35,8 @@ pub struct Splat {
     pub ic: f32,
     /// The splat is drawn where q < reach.
     pub reach: f32,
-    pub opacity: f32,
+    /// ln(o) / 8 for the opacity o, so that α = o e^(−q/2) = e^(8 (fade − q/16)).
+    pub fade: f32,
     pub red: f32,
     pub green: f32,
     pub blue: f32,
@@ -83,8 +84,9 @@ fn columns(x: f64, y: f64, s: f64, w: f64, ic: f64, reach: f64, hy: f64, widest:
     first as u32 | ((last as u32) << 16)
 }
 
-/// A tile's height, and its width, in pixels.
-pub const TILE: u32 = 32;
+/// A tile's height, and its width, in pixels. The rasterizer keeps a column of a tile's vectors
+/// in the bits of a u64, so TILE is at most 64.
+pub const TILE: u32 = 64;
 pub const WIDE: u32 = 16;
 
 #[derive(Clone, Copy)]
@@ -212,6 +214,9 @@ fn rotation(q: Quaternion) -> Matrix {
     }
 }
 
+/// ln 255.
+const LN_255: f64 = 5.541263545158426;
+
 /// ln x for x in [1, 256), within 2·10⁻⁷ (FACT reach in NOTES.md): with x = m 2^e and m in
 /// [1, 2), ln x = e ln 2 + 2 atanh((m − 1) / (m + 1)), by its series to the 11th power.
 #[inline(always)]
@@ -266,6 +271,72 @@ fn shade(degree: u32, x: f64, y: f64, z: f64, sh: &[Rgb; 16]) -> V3 {
             }
         }
     }
+    v3((r + 0.5).max(0.0), (g + 0.5).max(0.0), (b + 0.5).max(0.0))
+}
+
+/// The harmonics up to the degree of four unit directions (x, y, z), one in each lane: entry j
+/// is the j-th of `shade`'s (k0, h1, ..., h15), by the same arithmetic. Entries past the degree
+/// are left at 0.
+#[inline(always)]
+fn harmonics(degree: u32, x: f64x4, y: f64x4, z: f64x4) -> [[f64; 4]; 16] {
+    let c = |v: f64| f64x4::splat(v);
+    let mut h = [[0.0; 4]; 16];
+    h[0] = [0.28209479177387814; 4];
+    if degree >= 1 {
+        h[1] = (-(c(0.4886025119029199) * y)).to_array();
+        h[2] = (c(0.4886025119029199) * z).to_array();
+        h[3] = (-(c(0.4886025119029199) * x)).to_array();
+        if degree >= 2 {
+            let (xx, yy, zz) = (x * x, y * y, z * z);
+            h[4] = (c(1.0925484305920792) * x * y).to_array();
+            h[5] = (-(c(1.0925484305920792) * y * z)).to_array();
+            h[6] = (c(0.31539156525252005) * (c(2.0) * zz - xx - yy)).to_array();
+            h[7] = (-(c(1.0925484305920792) * x * z)).to_array();
+            h[8] = (c(0.5462742152960396) * (xx - yy)).to_array();
+            if degree >= 3 {
+                h[9] = (-(c(0.5900435899266435) * y * (c(3.0) * xx - yy))).to_array();
+                h[10] = (c(2.890611442640554) * x * y * z).to_array();
+                h[11] = (-(c(0.4570457994644658) * y * (c(4.0) * zz - xx - yy))).to_array();
+                h[12] = (c(0.3731763325901154) * z * (c(2.0) * zz - c(3.0) * xx - c(3.0) * yy)).to_array();
+                h[13] = (-(c(0.4570457994644658) * x * (c(4.0) * zz - xx - yy))).to_array();
+                h[14] = (c(1.445305721320277) * z * (xx - yy)).to_array();
+                h[15] = (-(c(0.5900435899266435) * x * (xx - c(3.0) * yy))).to_array();
+            }
+        }
+    }
+    h
+}
+
+/// `shade` of lane l of `basis`, the harmonics from `harmonics`, with the terms summed in two
+/// halves.
+#[inline(always)]
+fn shade_with(degree: u32, basis: &[[f64; 4]; 16], l: usize, sh: &[Rgb; 16]) -> V3 {
+    let terms = if degree >= 3 { 16 } else if degree >= 2 { 9 } else if degree >= 1 { 4 } else { 1 };
+    let k0 = basis[0][l];
+    let mut r = k0 * sh[0].red as f64;
+    let mut g = k0 * sh[0].green as f64;
+    let mut b = k0 * sh[0].blue as f64;
+    // Two sums for each channel, of the odd terms and of the even ones, so that each waits on
+    // half as many FMAs.
+    let (mut r2, mut g2, mut b2) = (0.0, 0.0, 0.0);
+    let mut j = 1;
+    while j + 1 < terms {
+        let (h, h2) = (basis[j][l], basis[j + 1][l]);
+        r = (sh[j].red as f64).mul_add(h, r);
+        g = (sh[j].green as f64).mul_add(h, g);
+        b = (sh[j].blue as f64).mul_add(h, b);
+        r2 = (sh[j + 1].red as f64).mul_add(h2, r2);
+        g2 = (sh[j + 1].green as f64).mul_add(h2, g2);
+        b2 = (sh[j + 1].blue as f64).mul_add(h2, b2);
+        j += 2;
+    }
+    if j < terms {
+        let h = basis[j][l];
+        r = (sh[j].red as f64).mul_add(h, r);
+        g = (sh[j].green as f64).mul_add(h, g);
+        b = (sh[j].blue as f64).mul_add(h, b);
+    }
+    let (r, g, b) = (r + r2, g + g2, b + b2);
     v3((r + 0.5).max(0.0), (g + 0.5).max(0.0), (b + 0.5).max(0.0))
 }
 
@@ -359,7 +430,7 @@ pub fn project(
         iw: (c / det) as f32,
         ic: (1.0 / c) as f32,
         reach: reach as f32,
-        opacity: opacity as f32,
+        fade: ((ln(255.0 * opacity) - LN_255) * 0.125) as f32,
         red: color.x as f32,
         green: color.y as f32,
         blue: color.z as f32,
@@ -476,20 +547,22 @@ pub fn project_all(
         let det = cx * cx + cy * cy + cz * cz + splat(0.3) * (p1 + p2) + splat(0.09);
         // Where α ≥ 1/255: q < 2 ln(255 o). Capped at q = 9 (3σ) if the view says so, and
         // 2 ln(255 o) ≥ 9 where 255 o ≥ e^4.5.
-        let faint = if view.capped { (opacity * splat(255.0)).simd_lt(splat(90.01713130052181)) & keep } else { keep };
-        let mut reach = splat(9.0);
-        if faint.any() {
-            let o = opacity.to_array();
-            let mut r = [9.0; 4];
-            let mut l = 0;
-            while l < 4 {
-                if (!view.capped || o[l] * 255.0 < 90.01713130052181) && o[l] * 255.0 > 1.0 {
-                    r[l] = 2.0 * ln(255.0 * o[l]);
+        // ln(255 o) of each kept lane, for the reach and the fade.
+        let o = opacity.to_array();
+        let mut r = [9.0; 4];
+        let mut fades = [0.0f64; 4];
+        let mut l = 0;
+        while l < 4 {
+            if o[l] * 255.0 > 1.0 {
+                let logarithm = ln(255.0 * o[l]);
+                fades[l] = (logarithm - LN_255) * 0.125;
+                if !view.capped || o[l] * 255.0 < 90.01713130052181 {
+                    r[l] = 2.0 * logarithm;
                 }
-                l += 1;
             }
-            reach = f64x4::from_array(r);
+            l += 1;
         }
+        let reach = f64x4::from_array(r);
         let hx = (a * reach).sqrt();
         let hy = (c * reach).sqrt();
         // The pixel centres within the region's bounding box, with a margin of 0.001 pixel.
@@ -508,15 +581,20 @@ pub fn project_all(
         let widest = b * (reach / a).sqrt();
         let (x, y, s, w, iw, ic) = (x.to_array(), y.to_array(), s.to_array(), w.to_array(), iw.to_array(), ic.to_array());
         let (reach, hy, widest, mz) = (reach.to_array(), hy.to_array(), widest.to_array(), mz.to_array());
-        let (left, right, top, bottom) = (left.to_array(), right.to_array(), top.to_array(), bottom.to_array());
+        // The boxes' tiles, as `tile_of` has them (all four are finite).
+        let tiles = |at: f64x4, size: u32, count: u32| (at * splat(1.0 / size as f64)).floor().simd_max(splat(0.0)).simd_min(splat((count - 1) as f64)).to_array();
+        let (tx0, ty0) = (tiles(left, WIDE, view.columns), tiles(top, TILE, view.rows));
+        let (tx1, ty1) = (tiles(right, WIDE, view.columns), tiles(bottom, TILE, view.rows));
+        // The harmonics of the four directions from the eye, lane by lane as `shade` has them.
+        let (tx, ty, tz) = (px - splat(view.eye.x), py - splat(view.eye.y), pz - splat(view.eye.z));
+        let norm = one / (tx * tx + ty * ty + tz * tz).sqrt();
+        let basis = harmonics(view.degree, tx * norm, ty * norm, tz * norm);
         while bits != 0 {
             let l = bits.trailing_zeros() as usize;
             bits &= bits - 1;
             let gl = g[l];
             let slot = (first + count) as u32;
-            let toward = v3(gl.pos.x as f64 - view.eye.x, gl.pos.y as f64 - view.eye.y, gl.pos.z as f64 - view.eye.z);
-            let norm = 1.0 / dot(toward, toward).sqrt();
-            let color = shade(view.degree, toward.x * norm, toward.y * norm, toward.z * norm, &gl.sh);
+            let color = shade_with(view.degree, &basis, l, &gl.sh);
             bright = bright.max(color.x).max(color.y).max(color.z);
             let record = Splat {
                 x: x[l],
@@ -526,14 +604,13 @@ pub fn project_all(
                 iw: iw[l] as f32,
                 ic: ic[l] as f32,
                 reach: reach[l] as f32,
-                opacity: gl.opacity,
+                fade: fades[l] as f32,
                 red: color.x as f32,
                 green: color.y as f32,
                 blue: color.z as f32,
                 hy: hy[l] as f32,
             };
-            let (x0, y0) = (tile_of(left[l], WIDE, view.columns), tile_of(top[l], TILE, view.rows));
-            let (x1, y1) = (tile_of(right[l], WIDE, view.columns), tile_of(bottom[l], TILE, view.rows));
+            let (x0, y0, x1, y1) = (tx0[l] as u16, ty0[l] as u16, tx1[l] as u16, ty1[l] as u16);
             let mut at = 0;
             let across = view.columns as usize;
             if x0 != x1 && y0 != y1 {
