@@ -20,6 +20,7 @@ on:
       - antt/**
       - x86-model/**
       - rattle/**
+      - "!rattle/demo/**"
       - "!rattle/docs/**"
       - "!rattle/examples/**"
       - "!rattle/tests/**"

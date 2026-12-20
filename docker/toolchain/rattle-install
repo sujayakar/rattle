@@ -1,21 +1,74 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 
-# rattle-install [CHECKOUT]: puts this image's compiler where Bazel looks for it, build/rattle in the
-# rattle folder. CHECKOUT is that folder or the repository root, by default the current folder.
+# rattle-install [--release ASSET_DIR] [CHECKOUT]
+# CHECKOUT is the rattle folder or the repository root (default: current folder).
 
 set -euo pipefail
+error() { echo "error: $*" >&2; exit 1; }
+usage='usage: rattle-install [--release ASSET_DIR] [CHECKOUT]'
 
+assets=/opt/rattle
+compiler=$assets/bin/rattle
+checksum=$assets/SHA256SUMS
+if [ "${1:-}" = --release ]; then
+  [ "$#" -ge 2 ] || error "$usage"
+  assets=$2
+  compiler=$assets/rattle
+  checksum=$assets/rattle.sha256
+  shift 2
+fi
+[ "$#" -le 1 ] || error "$usage"
 dir=${1:-.}
-[ -f "$dir/rattle/MODULE.bazel" ] && dir=$dir/rattle
-[ -f "$dir/MODULE.bazel" ] || { echo "error: $dir is not the rattle folder or the repository root" >&2; exit 1; }
+[ ! -f "$dir/rattle/MODULE.bazel" ] || dir=$dir/rattle
+[ -f "$dir/MODULE.bazel" ] || error "$dir is not the rattle folder or the repository root"
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] ||
+  error "the prebuilt Rattle compiler requires x86_64 Linux"
+[ -f "$compiler" ] && [ -r "$compiler" ] || error "missing compiler: $compiler"
+[ -f "$checksum" ] && [ -r "$checksum" ] || error "missing checksum: $checksum"
+manifest=$(cat < "$checksum")
+if [[ ! "$manifest" =~ ^([0-9a-f]{64})[[:blank:]]+rattle$ ]]; then
+  error "invalid Rattle checksum: $checksum"
+fi
+expected=${BASH_REMATCH[1]}
 
-install -D -m 755 /opt/rattle/bin/rattle "$dir/build/rattle"
-echo "Installed $dir/build/rattle, built from revision $(cat /opt/rattle/REVISION)."
+# Stage beside the destination, so mv uses a rename rather than a cross-device copy.
+# Verify the staged copy, not the source, to avoid installing bytes that were never checked.
+dest=$dir/build/rattle
+mkdir -p -- "${dest%/*}"
+tmp=
+trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+tmp=$(mktemp "${dest%/*}/.rattle.XXXXXXXX")
+cat < "$compiler" > "$tmp"
+if command -v sha256sum >/dev/null; then
+  actual=$(sha256sum < "$tmp")
+else
+  actual=$(shasum -a 256 < "$tmp")
+fi
+[ "${actual%% *}" = "$expected" ] || error "Rattle compiler checksum mismatch"
+
+# ELF magic, 64-bit little-endian class, ELF version 1, executable or PIE, and EM_X86_64.
+header=$(od -An -v -tx1 -N20 "$tmp" | tr -d '[:space:]')
+case "$header" in
+  7f454c46020101??????????????????0[23]003e00) ;;
+  *) error "the staged compiler is not an x86_64 ELF executable" ;;
+esac
+chmod 755 "$tmp"
+mv -fT -- "$tmp" "$dest"
+tmp=
+
+if [ -r "$assets/REVISION" ]; then
+  echo "Installed $dest, built from revision $(cat < "$assets/REVISION")."
+else
+  echo "Installed $dest."
+fi
 
 # The image may have been built from another commit with the same inputs.
-if inputs=$(inputs-hash "$dir" 2> /dev/null); then
-  if [ "$inputs" = "$(cat /opt/rattle/INPUTS)" ]; then
+if [ -r "$assets/INPUTS" ] && inputs=$(inputs-hash "$dir" 2>/dev/null); then
+  if [ "$inputs" = "$(cat < "$assets/INPUTS")" ]; then
     echo "The checkout's HEAD has the same compiler sources."
   else
     echo "note: the checkout's HEAD has other compiler sources. The compiler still works, but rebuild it to test them."

@@ -11,6 +11,11 @@ set -euo pipefail
 
 cd "${1:-.}"
 cd "$(git rev-parse --show-toplevel)"
-git ls-tree -r "${2:-HEAD}" -- antt x86-model rattle docker/toolchain |
-  grep -vE $'\t''(rattle/(docs|examples|tests)/|.*\.md$)' |
-  sha256sum | cut -c 1-32
+if command -v sha256sum >/dev/null; then
+  sha256=(sha256sum)
+else
+  sha256=(shasum -a 256)
+fi
+git ls-tree -r "${2:-HEAD}" -- antt x86-model rattle docker/toolchain .github/workflows/toolchain-image.yml |
+  grep -vE $'\t''"?(rattle/(demo|docs|examples|tests)/|.*\.md"?$)' |
+  "${sha256[@]}" | cut -c 1-32

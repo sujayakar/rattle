@@ -9,7 +9,7 @@
 
 [`.github/workflows/toolchain-image.yml`](../../.github/workflows/toolchain-image.yml) builds it on pushes to `main` that touch the compiler's sources, and pushes it to `ghcr.io/OWNER/rattle-toolchain`, tagged `inputs-HASH`, `sha-COMMIT` and `latest`. It also publishes the compiler on its own as the assets of the release `toolchain`.
 
-`HASH` is what [`inputs-hash`](inputs-hash) prints: a hash of the files the bootstrap reads, which leaves out docs, tests, examples and Markdown. Commits with the same inputs share one image, so the image for a checkout is
+`HASH` is what [`inputs-hash`](inputs-hash) prints: a hash of the bootstrap inputs and the build workflow. It leaves out Rattle demos, docs, tests, examples and Markdown files. Commits with the same inputs share one image, so the image for a checkout is
 
 ```sh
 docker pull ghcr.io/OWNER/rattle-toolchain:inputs-$(docker/toolchain/inputs-hash)
@@ -65,11 +65,20 @@ Once a month, and when started by hand with **full**, it bootstraps from AnTT, s
 
 ## Without Docker
 
-A machine that runs a setup script instead of an image, such as a Claude Code cloud environment, can download the compiler from the release:
+On x86_64 Linux, download both assets from the same trusted release before installing. From the repository root:
 
 ```sh
-curl -fsSL --create-dirs -o rattle/build/rattle https://github.com/OWNER/rattle/releases/download/toolchain/rattle
-chmod +x rattle/build/rattle
+(
+  set -e
+  assets=$(mktemp -d)
+  trap 'rm -rf "$assets"' EXIT
+  release=https://github.com/OWNER/rattle/releases/download/toolchain
+  curl -fsSL "$release/rattle" -o "$assets/rattle"
+  curl -fsSL "$release/rattle.sha256" -o "$assets/rattle.sha256"
+  docker/toolchain/rattle-install --release "$assets"
+)
 ```
 
-`REVISION`, `INPUTS` and `rattle.sha256` beside it say what it was built from. Bazel's build also needs `rustup target add x86_64-unknown-linux-musl` in `antt`, and Bazel itself, which Bazelisk fetches from `releases.bazel.build` and the module registry at `bcr.bazel.build`.
+The installer checks the host, ELF architecture and SHA-256 digest before atomically replacing the compiler. The digest detects corrupt or mismatched downloads; it does not replace trust in the release. `REVISION` and `INPUTS` are optional build metadata. Bazel's build also needs `rustup target add x86_64-unknown-linux-musl` in `antt`, and Bazel itself, which Bazelisk fetches from `releases.bazel.build` and the module registry at `bcr.bazel.build`.
+
+Run `bash docker/toolchain/verify.sh` for offline tests of the cache key and installer.
