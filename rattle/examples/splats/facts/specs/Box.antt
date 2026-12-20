@@ -1,0 +1,439 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The pieces of a proof that a renderer's box of tiles holds every pixel where a splat may show:
+-- how far the clamp in the spec's Jacobian moves when u moves, how far u = m.x / m.z moves when m
+-- does, and the box itself, from a centre and a trace that are each found with an error.
+
+from Rattle.lemmas.specs.Prelude use
+    abs, atom, follows, linear, multiple, square, ≤±-abs, ≤±-mul, max-eq_left, max-eq_right, min-eq_left, min-eq_right, of_≡, sqrt,
+    sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, to_≡, ≤_stable, ≤±_cancel, ◌&◌, ◌≤±◌, ◌✕◌, ◌≺◌
+from Rattle.model.specs.Space use
+    Vec, clamp, max, min, neg, real, whole, ◌·◌, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌,
+    ◌≤◌, ◌⊕◌, ◌⊙◌, ◌⊛◌
+from Rattle.model.specs.Splat use Splat, alpha, distance, unturn
+from Rattle.model.types use Quaternion
+from Rattle.facts.specs.Footprint use length_floor, outside_box_twelve
+from reals.Field.Size use ≡_stable, ≤_cases, ≤±_stable
+from reals.Field.Stable use Stable
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from reals.Solver.Order use abs-mul, abs-neg, abs_of_nonneg
+from Rattle.lemmas.specs.Prelude use sym, ℝ_algebra
+from reals.Field.FieldLaws use <_of_<_of_≤, <_of_≤_of_<, mul-lt-mul, ≤_of_<
+from Rattle.lemmas.specs.Reals use bit, by_margin, by_squares
+from Rattle.lemmas.specs.Floats use IsFinite, div_rounds, huge, limits, tiny
+from Rattle.lemmas.specs.Prelude use Float, Format, abs-≤, prec, ≤_of_≡
+from Rattle.facts.specs.Relative use relative
+use RattleIeee.Arithmetic as Ieee
+
+-- ---- The clamp.
+
+-- Where u falls against [-l, l], and what the clamp gives there.
+pub clamp_cases : (l u : ℝ) {G : Type 0} → Stable G → 𝟘 ≤ l
+    → (clamp (neg l) l u ≡ neg l → u ≤ neg l → G)
+    → (clamp (neg l) l u ≡ u → neg l ≤ u → u ≤ l → G)
+    → (clamp (neg l) l u ≡ l → l ≤ u → G) → G
+unfolding follows
+clamp_cases l u st sl low mid high =
+    ≤_cases l u st
+      (λ lu.
+        high (ap (max (neg l)) (min-eq_left ℝ l u lu)
+          ∙ max-eq_right ℝ (neg l) l (linear sl (reify atom))) lu)
+      (λ ul.
+        ≤_cases (neg l) u st
+          (λ nlu. mid (ap (max (neg l)) (min-eq_right ℝ l u ul) ∙ max-eq_right ℝ (neg l) u nlu) nlu ul)
+          (λ unl. low (ap (max (neg l)) (min-eq_right ℝ l u ul) ∙ max-eq_left ℝ (neg l) u unl) unl))
+
+-- The clamp moves no more than what it clamps,
+pub clamp_moves : (l u v e : ℝ) → 𝟘 ≤ l → u - v ≤± e
+    → clamp (neg l) l u - clamp (neg l) l v ≤± e
+unfolding follows
+clamp_moves l u v e sl h =
+    let st = ≤±_stable _ _ in
+    clamp_cases l u st sl
+      (λ cu a. clamp_cases l v st sl
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b) (reify atom))
+        (λ cv b c. linear (of_≡ cu & of_≡ cv & h & a & b & c) (reify atom))
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b & sl) (reify atom)))
+      (λ cu a a'. clamp_cases l v st sl
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & a' & b) (reify atom))
+        (λ cv b c. linear (of_≡ cu & of_≡ cv & h & a & a' & b & c) (reify atom))
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & a' & b) (reify atom)))
+      (λ cu a. clamp_cases l v st sl
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b & sl) (reify atom))
+        (λ cv b c. linear (of_≡ cu & of_≡ cv & h & a & b & c) (reify atom))
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b) (reify atom)))
+
+-- The code's `u.min(l).max(-l)` is the spec's clamp, for l ≥ 0.
+pub clamp_code : (l u : ℝ) → 𝟘 ≤ l → max (min u l) (neg l) ≡ clamp (neg l) l u
+unfolding follows
+clamp_code l u sl =
+    ≤_cases u l (≡_stable _ _)
+      (λ ul.
+        ≤_cases u (neg l) (≡_stable _ _)
+          (λ low.
+            rw (min-eq_left ℝ u l ul, min-eq_right ℝ l u ul, max-eq_right ℝ u (neg l) low,
+                max-eq_left ℝ (neg l) u low) refl)
+          (λ mid.
+            rw (min-eq_left ℝ u l ul, min-eq_right ℝ l u ul, max-eq_left ℝ u (neg l) mid,
+                max-eq_right ℝ (neg l) u mid) refl))
+      (λ lu.
+        let both : neg l ≤ l = linear sl (reify atom) in
+        rw (min-eq_right ℝ u l lu, min-eq_left ℝ l u lu, max-eq_left ℝ l (neg l) both,
+            max-eq_right ℝ (neg l) l both) refl)
+
+-- Nor does it move more than its ends do.
+pub clamp_limits : (l l' u e : ℝ) → 𝟘 ≤ l → 𝟘 ≤ l' → l' - l ≤± e
+    → clamp (neg l') l' u - clamp (neg l) l u ≤± e
+unfolding follows
+clamp_limits l l' u e sl sl' h =
+    let st = ≤±_stable _ _ in
+    clamp_cases l' u st sl'
+      (λ cu a. clamp_cases l u st sl
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b & sl & sl') (reify atom))
+        (λ cv b c. linear (of_≡ cu & of_≡ cv & h & a & b & c & sl & sl') (reify atom))
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b & sl & sl') (reify atom)))
+      (λ cu a a'. clamp_cases l u st sl
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & a' & b & sl & sl') (reify atom))
+        (λ cv b c. linear (of_≡ cu & of_≡ cv & h & a & a' & b & c & sl & sl') (reify atom))
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & a' & b & sl & sl') (reify atom)))
+      (λ cu a. clamp_cases l u st sl
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b & sl & sl') (reify atom))
+        (λ cv b c. linear (of_≡ cu & of_≡ cv & h & a & b & c & sl & sl') (reify atom))
+        (λ cv b. linear (of_≡ cu & of_≡ cv & h & a & b & sl & sl') (reify atom)))
+
+-- and not at all where u is past either end by more than it moves.
+pub clamp_still : (l u v e : ℝ) → 𝟘 ≤ l → u - v ≤± e
+    → (l + e ≤ u) ⊎ (u ≤ neg l - e)
+    → clamp (neg l) l u - clamp (neg l) l v ≤± 𝟘
+unfolding follows
+clamp_still l u v e sl h far =
+    let st = ≤±_stable _ _ in
+    let go : (l + e ≤ u) ⊎ (u ≤ neg l - e) → clamp (neg l) l u - clamp (neg l) l v ≤± 𝟘 =
+      λ f. clamp_cases l u st sl
+        (λ cu a. clamp_cases l v st sl
+          (λ cv b. linear (of_≡ cu & of_≡ cv) (reify atom))
+          (λ cv b c. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & c & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & c & g & sl) (reify atom) ])
+          (λ cv b. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & g & sl) (reify atom) ]))
+        (λ cu a a'. clamp_cases l v st sl
+          (λ cv b. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & a' & b & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & a' & b & g & sl) (reify atom) ])
+          (λ cv b c. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & a' & b & c & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & a' & b & c & g & sl) (reify atom) ])
+          (λ cv b. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & a' & b & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & a' & b & g & sl) (reify atom) ]))
+        (λ cu a. clamp_cases l v st sl
+          (λ cv b. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & g & sl) (reify atom) ])
+          (λ cv b c. elim f [
+            | inl g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & c & g & sl) (reify atom)
+            | inr g ↦ linear (of_≡ cu & of_≡ cv & h & a & b & c & g & sl) (reify atom) ])
+          (λ cv b. linear (of_≡ cu & of_≡ cv) (reify atom))) in
+    go far
+
+-- A clamp whose limit is known to d and whose argument is known to e (1 + |u|) (e ≤ 1/2) is
+-- known to d + 2e (l + 1): where |u| ≤ 2l + 1 the argument moves at most that, and past it u'
+-- stays on u's side of the limit, so the clamp doesn't move at all. This is the end-on needle's
+-- case split; `ratio_moves` gives u' against u in this form, with e = d / z0.
+pub clamp_relative : (l l' u u' d e : ℝ) → 𝟘 ≤ l → 𝟘 ≤ l' → 𝟘 ≤ e → e + e ≤ 𝟙 → l' - l ≤± d
+    → u' - u ≤± e * (𝟙 + abs u) → clamp (neg l') l' u' - clamp (neg l) l u ≤± d + (e + e) * (l + 𝟙)
+unfolding follows
+clamp_relative l l' u u' d e sl sl' se half hl hu =
+    let st = ≤±_stable _ _ in
+    let au = ≤±-abs u in
+    let limit = clamp_limits l l' u' d sl sl' hl in
+    let moved : clamp (neg l) l u' - clamp (neg l) l u ≤± (e + e) * (l + 𝟙) =
+      ≤_cases (abs u) (l + l + 𝟙) st
+        (λ small.
+          clamp_moves l u' u ((e + e) * (l + 𝟙)) sl (linear (hu & se ✕ small) (reify atom)))
+        (λ big.
+          let back : u - u' ≤± e * (𝟙 + abs u) = linear hu (reify atom) in
+          let done : (l + e * (𝟙 + abs u) ≤ u) ⊎ (u ≤ neg l - e * (𝟙 + abs u))
+              → clamp (neg l) l u' - clamp (neg l) l u ≤± (e + e) * (l + 𝟙) =
+            λ far. linear (clamp_still l u u' (e * (𝟙 + abs u)) sl back far & se & se ✕ sl) (reify atom) in
+          ≤_cases 𝟘 u st
+            (λ pos.
+              let eq = abs_of_nonneg ℝ_algebra u pos in
+              done (inl (linear (of_≡ eq & multiple e (of_≡ eq) & big & half & half ✕ pos) (reify atom))))
+            (λ nonpos.
+              let eq = sym (abs-neg ℝ_algebra u) ∙ abs_of_nonneg ℝ_algebra (neg u) (linear nonpos (reify atom)) in
+              done (inr (linear (of_≡ eq & multiple e (of_≡ eq) & big & half & half ✕ nonpos) (reify atom))))) in
+    linear (limit & moved) (reify atom)
+
+-- ---- u = m.x / m.z, against the same of an m' that is within d of m in each coordinate.
+
+-- (u' - u) z' = (x' - x) - u (z' - z), so |u' - u| ≤ d (1 + |u|) / z'.
+pub ratio_moves : (x x' z z' u u' d U w z0 : ℝ) → u * z ≡ x → u' * z' ≡ x' → x' - x ≤± d
+    → z' - z ≤± d → u ≤± U → 𝟘 ≺ z0 → z0 ≤ z' → 𝟘 ≤ w → d * (𝟙 + U) ≤ w * z0 → u' - u ≤± w
+unfolding follows
+ratio_moves x x' z z' u u' d U w z0 ez ez' hx hz hu pos low sw enough =
+    let positive : 𝟘 ≺ z' = linear (pos & low) (reify atom) in
+    let gap : 𝟘 ≤ z' - z0 = linear low (reify atom) in
+    let prod = ≤±-mul _ _ _ _ hu hz in
+    ≤±_cancel z' (u' - u) w positive
+      (linear (of_≡ ez & of_≡ ez' & hx & prod & enough & sw ✕ gap) (reify atom))
+
+-- The same with the quotient rounded: a / b in floats, for a and b within d of x and z, is within
+-- w of u = x / z, and one rounding of what it is.
+pub quotient_moves : (f : Format) {a b : Float} (x z u d U w z0 : ℝ) → IsFinite a → IsFinite b
+    → u * z ≡ x → real a - x ≤± d → real b - z ≤± d → u ≤± U → 𝟘 ≺ z0 → z0 ≤ real b → 𝟘 ≤ w
+    → d * (𝟙 + U) ≤ w * z0 → U + w ≤ huge
+    → IsFinite (Ieee.div f a b) × (real (Ieee.div f a b) - u ≤± w + bit (prec f) * (U + w + tiny / 8))
+unfolding follows
+quotient_moves f {a} {b} x z u d U w z0 fa fb ez hx hz hu pos low sw enough small =
+    let positive : 𝟘 ≺ real b = linear (pos & low) (reify atom) in
+    let (k, inverse, step) = div_rounds f a b fa fb λ is_zero. positive (≤_of_≡ _ _ is_zero) in
+    let eq : real a * k * real b ≡ real a = to_≡ (linear (multiple (real a) (of_≡ inverse)) (reify atom)) in
+    let mv = ratio_moves x (real a) z (real b) u (real a * k) d U w z0 ez eq hx hz hu pos low sw enough in
+    let aq : abs (real a * k) ≤ U + w = abs-≤ _ _ (linear (mv & hu) (reify atom)) in
+    let (finite, err) = relative step (linear (aq & small & sw & hu) (reify atom)) in
+    let sb : 𝟘 ≤ bit (prec f) = (limits f).0 in
+    let gap : 𝟘 ≤ U + w - abs (real a * k) = linear aq (reify atom) in
+    (finite, linear (err & mv & sb ✕ gap) (reify atom))
+
+-- ---- The box.
+
+-- A box of half-width h about a centre found within err of the spec's: a pixel outside it is at
+-- least h - err from the spec's centre along one axis, and so faint once 12 times the trace is
+-- at most (h - err)².
+pub box_skip : (ceiling : ℝ) (s : Splat) (px py xc yc h err : ℝ)
+    → 𝟘 < s.a + s.c → 𝟘 ≤ s.a * s.c - s.b * s.b
+    → xc - s.x ≤± err → yc - s.y ≤± err → err ≤ h
+    → whole 12 * (s.a + s.c) ≤ (s.a * s.c - s.b * s.b) * ((h - err) * (h - err))
+    → (px ≤ xc - h) ⊎ (xc + h ≤ px) ⊎ (py ≤ yc - h) ⊎ (yc + h ≤ py)
+    → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s (distance s px py) ≤ 𝟙 / 300
+unfolding follows
+box_skip ceiling s px py xc yc h err trace det hx hy room box out low high =
+    let r = h - err in
+    let side : (r ≤ px - s.x) ⊎ (r ≤ s.x - px) ⊎ (r ≤ py - s.y) ⊎ (r ≤ s.y - py) = elim out [
+      | inl o ↦ inr (inl (linear (o & hx) (reify atom)))
+      | inr more ↦ elim more [
+          | inl o ↦ inl (linear (o & hx) (reify atom))
+          | inr last ↦ elim last [
+              | inl o ↦ inr (inr (inr (linear (o & hy) (reify atom))))
+              | inr o ↦ inr (inr (inl (linear (o & hy) (reify atom))))
+            ]
+        ]
+    ] in
+    outside_box_twelve ceiling s px py r trace det box (linear room (reify atom)) side low high
+
+-- The spec's conic is the inverse of [[A, B], [B, C]]: its trace is (A + C) / D and its
+-- determinant 1 / D, for D = A C - B², so `box_skip`'s condition on it is 12 (A + C) ≤ r².
+pub inverse_box : (A B C inv r : ℝ) → inv * (A * C - B * B) ≡ 𝟙 → 𝟘 < inv → 𝟘 < A + C
+    → whole 12 * (A + C) ≤ r * r
+    → (𝟘 < C * inv + A * inv) × (𝟘 ≤ C * inv * (A * inv) - neg B * inv * (neg B * inv))
+      × (whole 12 * (C * inv + A * inv) ≤ (C * inv * (A * inv) - neg B * inv * (neg B * inv)) * (r * r))
+unfolding follows
+inverse_box A B C inv r one pos trace room =
+    let sinv : 𝟘 ≤ inv = ≤_of_< _ _ pos in
+    let det : C * inv * (A * inv) - neg B * inv * (neg B * inv) ≡ inv =
+      to_≡ (linear (multiple inv (of_≡ one)) (reify atom)) in
+    let zero : 𝟘 ≤ 𝟘 * inv = linear tt (reify atom) in
+    let spread : (A + C) * inv ≤ C * inv + A * inv = linear tt (reify atom) in
+    let positive = <_of_<_of_≤ _ _ _ (<_of_≤_of_< _ _ _ zero (mul-lt-mul 𝟘 (A + C) inv pos trace)) spread in
+    (positive, linear (of_≡ det & sinv) (reify atom),
+      linear (of_≡ det & multiple (r * r) (of_≡ det) & sinv ✕ room) (reify atom))
+
+-- A half-width of 33/8 √t + M is enough for a trace T ≤ 4/3 t + η, with a centre within err,
+-- while 12 η ≤ (M - err)².
+pub radius_twelve : (t T M err η : ℝ) → 𝟘 ≤ t → err ≤ M → T ≤ whole 4 / 3 * t + η
+    → whole 12 * η ≤ (M - err) * (M - err)
+    → whole 12 * T
+      ≤ (whole 33 / 8 * sqrt t + M - err) * (whole 33 / 8 * sqrt t + M - err)
+unfolding follows
+radius_twelve t T M err η st room trace small =
+    let rt = sqrt_nonneg t in
+    let gap : 𝟘 ≤ M - err = linear room (reify atom) in
+    linear (of_≡ (sqrt-mul-sqrt_of_nonneg t st) & rt ✕ gap & trace & small & st) (reify atom)
+
+-- The spec's trace |A₁|² + |A₂|² + 0.3 + 0.3 from rows w₁, w₂ within E of A₁, A₂ in each
+-- coordinate: at most 5/4 of theirs, and 30 E².
+pub rows_trace : (A₁ A₂ w₁ w₂ : Vec) (E : ℝ)
+    → (w₁.x - A₁.x ≤± E) → (w₁.y - A₁.y ≤± E) → (w₁.z - A₁.z ≤± E)
+    → (w₂.x - A₂.x ≤± E) → (w₂.y - A₂.y ≤± E) → (w₂.z - A₂.z ≤± E)
+    → (A₁ · A₁ + whole 3 / 10) + (A₂ · A₂ + whole 3 / 10)
+      ≤ whole 5 / 4 * ((w₁ · w₁ + whole 3 / 10) + (w₂ · w₂ + whole 3 / 10)) + whole 30 * (E * E)
+unfolding follows
+rows_trace A₁ A₂ w₁ w₂ E h₁ h₂ h₃ k₁ k₂ k₃ =
+    let fifth : 𝟘 ≤ 𝟙 / 5 = linear tt (reify atom) in
+    let most : 𝟙 / 5 ≤ 𝟙 = linear tt (reify atom) in
+    let one = length_floor A₁ w₁ E (𝟙 / 5) fifth most h₁ h₂ h₃ in
+    let two = length_floor A₂ w₂ E (𝟙 / 5) fifth most k₁ k₂ k₃ in
+    linear (one & two) (reify atom)
+
+-- ---- The rotation of a quaternion that is unit only to within 1/1024, as Tame allows.
+
+-- Each coordinate of `unturn q v` is a row of its matrix times v. A row's squared length is
+-- 1 + 4 (n - 1) (a² + b²), where n = |q|² and a, b are two of its coordinates, so at most
+-- 1 + 4.004 / 1024; and by Cauchy and Schwarz each coordinate is at most |v| times that.
+pub turn_bound : (q : Quaternion) (v : Vec)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → let u = unturn q v in
+      (u.x * u.x ≤ whole 201 / 200 * (v · v)) × (u.y * u.y ≤ whole 201 / 200 * (v · v))
+        × (u.z * u.z ≤ whole 201 / 200 * (v · v))
+unfolding follows
+turn_bound q v near =
+    let w = real q.w in
+    let x = real q.x in
+    let y = real q.y in
+    let z = real q.z in
+    let two = whole 2 in
+    let vv : 𝟘 ≤ v · v = linear (square v.x & square v.y & square v.z) (reify atom) in
+    let below : 𝟘 ≤ 𝟙 / 1024 - (w * w + x * x + y * y + z * z - 𝟙) = linear near (reify atom) in
+    let row : (a b c p r : ℝ) → 𝟘 ≤ p * p + r * r → 𝟘 ≤ w * w + x * x + y * y + z * z - (p * p + r * r)
+        → a * a + b * b + c * c ≡ 𝟙 + whole 4 * (w * w + x * x + y * y + z * z - 𝟙) * (p * p + r * r)
+        → (a * v.x + b * v.y + c * v.z) * (a * v.x + b * v.y + c * v.z)
+          ≤ whole 201 / 200 * (v · v) =
+      λ a b c p r pr rest norm.
+        linear
+          (multiple (v · v) (of_≡ norm) & square (a * v.y - b * v.x) & square (a * v.z - c * v.x)
+            & square (b * v.z - c * v.y) & below ✕ (pr ✕ vv) & rest ✕ vv & below ✕ vv & vv)
+          (reify atom) in
+    ( row (𝟙 - two * (y * y + z * z)) (two * (x * y + w * z)) (two * (x * z - w * y)) y z
+        (linear (square y & square z) (reify atom)) (linear (square w & square x) (reify atom))
+        (to_≡ (linear tt (reify atom)))
+    , row (two * (x * y - w * z)) (𝟙 - two * (x * x + z * z)) (two * (y * z + w * x)) x z
+        (linear (square x & square z) (reify atom)) (linear (square w & square y) (reify atom))
+        (to_≡ (linear tt (reify atom)))
+    , row (two * (x * z + w * y)) (two * (y * z - w * x)) (𝟙 - two * (x * x + y * y)) x y
+        (linear (square x & square y) (reify atom)) (linear (square w & square z) (reify atom))
+        (to_≡ (linear tt (reify atom))) )
+
+-- With each coordinate of q within 2, as Tame says, each entry of the matrix is within 17, so each
+-- coordinate of `unturn q v` is within 17 (|v.x| + |v.y| + |v.z|), and it moves by at most 17 e
+-- when each coordinate of v moves by at most e.
+mod _ (q : Quaternion)
+    (hw : real q.w ≤± whole 2) (hx : real q.x ≤± whole 2) (hy : real q.y ≤± whole 2)
+    (hz : real q.z ≤± whole 2) where
+  unfolding follows
+
+  turn_entries :
+      let w = real q.w in let x = real q.x in let y = real q.y in let z = real q.z in
+      let two = whole 2 in
+      ((𝟙 - two * (y * y + z * z)) ≤± whole 17) × (two * (x * y - w * z) ≤± whole 17)
+        × (two * (x * z + w * y) ≤± whole 17) × (two * (x * y + w * z) ≤± whole 17)
+        × ((𝟙 - two * (x * x + z * z)) ≤± whole 17) × (two * (y * z - w * x) ≤± whole 17)
+        × (two * (x * z - w * y) ≤± whole 17) × (two * (y * z + w * x) ≤± whole 17)
+        × ((𝟙 - two * (x * x + y * y)) ≤± whole 17)
+  turn_entries =
+      let xx = ≤±-mul _ _ _ _ hx hx in let yy = ≤±-mul _ _ _ _ hy hy in
+      let zz = ≤±-mul _ _ _ _ hz hz in
+      let xy = ≤±-mul _ _ _ _ hx hy in let xz = ≤±-mul _ _ _ _ hx hz in
+      let yz = ≤±-mul _ _ _ _ hy hz in let wx = ≤±-mul _ _ _ _ hw hx in
+      let wy = ≤±-mul _ _ _ _ hw hy in let wz = ≤±-mul _ _ _ _ hw hz in
+      ( linear (yy & zz & square (real q.y) & square (real q.z)) (reify atom)
+      , linear (xy & wz) (reify atom), linear (xz & wy) (reify atom), linear (xy & wz) (reify atom)
+      , linear (xx & zz & square (real q.x) & square (real q.z)) (reify atom)
+      , linear (yz & wx) (reify atom), linear (xz & wy) (reify atom), linear (yz & wx) (reify atom)
+      , linear (xx & yy & square (real q.x) & square (real q.y)) (reify atom) )
+
+  pub turn_moves : (v v' : Vec) (e : ℝ) → v.x - v'.x ≤± e → v.y - v'.y ≤± e → v.z - v'.z ≤± e
+      → let u = unturn q v in let u' = unturn q v' in
+        (u.x - u'.x ≤± whole 51 * e) × (u.y - u'.y ≤± whole 51 * e) × (u.z - u'.z ≤± whole 51 * e)
+  turn_moves v v' e dx dy dz =
+      let m = turn_entries in
+      ( linear (≤±-mul _ _ _ _ m.0 dx & ≤±-mul _ _ _ _ m.3 dy & ≤±-mul _ _ _ _ m.6 dz) (reify atom)
+      , linear (≤±-mul _ _ _ _ m.1 dx & ≤±-mul _ _ _ _ m.4 dy & ≤±-mul _ _ _ _ m.7 dz) (reify atom)
+      , linear (≤±-mul _ _ _ _ m.2 dx & ≤±-mul _ _ _ _ m.5 dy & ≤±-mul _ _ _ _ m.8 dz) (reify atom) )
+
+  pub turn_size : (v : Vec)
+      → let u = unturn q v in let S = abs v.x + abs v.y + abs v.z in
+        (u.x ≤± whole 17 * S) × (u.y ≤± whole 17 * S) × (u.z ≤± whole 17 * S)
+  turn_size v =
+      let m = turn_entries in
+      let ax = ≤±-abs v.x in let ay = ≤±-abs v.y in let az = ≤±-abs v.z in
+      ( linear (≤±-mul _ _ _ _ m.0 ax & ≤±-mul _ _ _ _ m.3 ay & ≤±-mul _ _ _ _ m.6 az) (reify atom)
+      , linear (≤±-mul _ _ _ _ m.1 ax & ≤±-mul _ _ _ _ m.4 ay & ≤±-mul _ _ _ _ m.7 az) (reify atom)
+      , linear (≤±-mul _ _ _ _ m.2 ax & ≤±-mul _ _ _ _ m.5 ay & ≤±-mul _ _ _ _ m.8 az) (reify atom) )
+
+-- Each coordinate of the turn within K, once 201/200 |v|² ≤ K²: what the clamp term of a row
+-- needs, with v = ahead · t, |ahead|² ≤ 1 + 1/1024 and K = 251/250 |t|.
+pub turn_coordinates : (q : Quaternion) (v : Vec) (K : ℝ)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → 𝟘 ≤ K → whole 201 / 200 * (v · v) ≤ K * K
+    → let u = unturn q v in (u.x ≤± K) × (u.y ≤± K) × (u.z ≤± K)
+unfolding follows
+turn_coordinates q v K norm sk room =
+    let b = turn_bound q v norm in
+    (by_squares (sk, linear (b.0 & room) (reify atom)),
+      by_squares (sk, linear (b.1 & room) (reify atom)),
+      by_squares (sk, linear (b.2 & room) (reify atom)))
+
+-- A row of the footprint, σ ⊙ Rot(q)ᵀ (Rᵀ j) for j = (x, 0, z), moves at most
+-- S · 251/250 · (|x' - x| + |z' - z|) per coordinate when j does, for a camera whose right and
+-- ahead are unit within 1/1024 and a scale within S: the clamp term of the end-on needle.
+pub row_moves : (q : Quaternion) (σ r d a : Vec) (x x' z z' S : ℝ)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → r · r ≤ 𝟙 + 𝟙 / 1024 → a · a ≤ 𝟙 + 𝟙 / 1024
+    → σ.x ≤± S → σ.y ≤± S → σ.z ≤± S
+    → let A = σ ⊙ unturn q (r ⊛ x ⊕ d ⊛ 𝟘 ⊕ a ⊛ z) in
+      let A' = σ ⊙ unturn q (r ⊛ x' ⊕ d ⊛ 𝟘 ⊕ a ⊛ z') in
+      let E = S * (whole 251 / 250 * abs (x' - x) + whole 251 / 250 * abs (z' - z)) in
+      (A'.x - A.x ≤± E) × (A'.y - A.y ≤± E) × (A'.z - A.z ≤± E)
+unfolding follows
+row_moves q σ r d a x x' z z' S norm hr ha sx sy sz =
+    let one : (δ : ℝ) (v : Vec) → v · v ≤ 𝟙 + 𝟙 / 1024
+        → let u = unturn q (v ⊛ δ) in let K = whole 251 / 250 * abs δ in
+          (u.x ≤± K) × (u.y ≤± K) × (u.z ≤± K) =
+      λ δ v hv.
+        let eq : abs δ * abs δ ≡ δ * δ =
+          sym (abs-mul ℝ_algebra δ δ) ∙ abs_of_nonneg ℝ_algebra (δ * δ) (square δ) in
+        let sk : 𝟘 ≤ whole 251 / 250 * abs δ = linear (≤±-abs δ) (reify atom) in
+        turn_coordinates q (v ⊛ δ) (whole 251 / 250 * abs δ) norm sk
+          (linear (of_≡ eq & square δ & square δ ✕ hv) (reify atom)) in
+    let u₁ = one (x' - x) r hr in
+    let u₃ = one (z' - z) a ha in
+    (linear (≤±-mul _ _ _ _ sx u₁.0 & ≤±-mul _ _ _ _ sx u₃.0) (reify atom),
+      linear (≤±-mul _ _ _ _ sy u₁.1 & ≤±-mul _ _ _ _ sy u₃.1) (reify atom),
+      linear (≤±-mul _ _ _ _ sz u₁.2 & ≤±-mul _ _ _ _ sz u₃.2) (reify atom))
+
+-- ---- `skips`, put together: the spec's splat is faint at a pixel past a box of half-width
+-- 33/8 √t + M about a centre within err, when the renderer's rows w are within E of the spec's
+-- rows A, its trace t is at least 15/16 of theirs, and 360 E² ≤ (M - err)².
+pub skip_from_rows : (ceiling : ℝ) (s : Splat) (A₁ A₂ w₁ w₂ : Vec) (E inv t px py xc yc M err : ℝ)
+    → (w₁.x - A₁.x ≤± E) → (w₁.y - A₁.y ≤± E) → (w₁.z - A₁.z ≤± E)
+    → (w₂.x - A₂.x ≤± E) → (w₂.y - A₂.y ≤± E) → (w₂.z - A₂.z ≤± E)
+    → let A = A₁ · A₁ + whole 3 / 10 in
+      let B = A₁ · A₂ in
+      let C = A₂ · A₂ + whole 3 / 10 in
+      s.a ≡ C * inv → s.b ≡ neg B * inv → s.c ≡ A * inv
+    → inv * (A * C - B * B) ≡ 𝟙 → 𝟘 < inv
+    → 𝟘 ≤ t → whole 15 / 16 * ((w₁ · w₁ + whole 3 / 10) + (w₂ · w₂ + whole 3 / 10)) ≤ t
+    → err ≤ M → whole 360 * (E * E) ≤ (M - err) * (M - err)
+    → xc - s.x ≤± err → yc - s.y ≤± err
+    → let h = whole 33 / 8 * sqrt t + M in
+      (px ≤ xc - h) ⊎ (xc + h ≤ px) ⊎ (py ≤ yc - h) ⊎ (yc + h ≤ py)
+    → 𝟘 ≤ s.opacity → s.opacity ≤ 𝟙
+    → alpha ceiling s (distance s px py) ≤ 𝟙 / 300
+unfolding follows
+skip_from_rows ceiling s A₁ A₂ w₁ w₂ E inv t px py xc yc M err h₁ h₂ h₃ k₁ k₂ k₃ ea eb ec one pos
+    st floor room small hx hy out low high =
+    let A = A₁ · A₁ + whole 3 / 10 in
+    let B = A₁ · A₂ in
+    let C = A₂ · A₂ + whole 3 / 10 in
+    let rows = rows_trace A₁ A₂ w₁ w₂ E h₁ h₂ h₃ k₁ k₂ k₃ in
+    let T : A + C ≤ whole 4 / 3 * t + whole 30 * (E * E) = linear (rows & floor) (reify atom) in
+    let twelve = radius_twelve t (A + C) M err (whole 30 * (E * E)) st room T
+      (linear small (reify atom)) in
+    let positive : 𝟘 < A + C =
+      by_margin 1 (linear (square A₁.x & square A₁.y & square A₁.z & square A₂.x & square A₂.y
+        & square A₂.z) (reify atom)) in
+    let r = whole 33 / 8 * sqrt t + M - err in
+    let ib = inverse_box A B C inv r one pos positive twelve in
+    let gap : err ≤ whole 33 / 8 * sqrt t + M = linear (sqrt_nonneg t & room) (reify atom) in
+    let jb = rw (sym ea, sym eb, sym ec) at ib in
+    box_skip ceiling s px py xc yc (whole 33 / 8 * sqrt t + M) err jb.0 jb.1 hx hy gap
+      (linear jb.2 (reify atom)) out low high

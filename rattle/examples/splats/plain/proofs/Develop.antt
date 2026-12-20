@@ -19,7 +19,8 @@ from Rattle.lemmas.specs.Prelude use
 from Rattle.lemmas.specs.Reals use bit, by_margin, max_above, min_below
 from Rattle.lemmas.specs.Scalars use plus, times
 from Rattle.model.specs.Picture use develop
-from Rattle.model.specs.Space use clamp
+from Rattle.model.specs.Space use clamp, neg
+from Rattle.facts.specs.Box use clamp_code
 use Rattle.plain.crate.needs
 from Rattle.plain.crate.proofs.Tame use one64_value, zero64_value
 from Rattle.plain.specs.Refines use ε
@@ -57,6 +58,12 @@ mod _ {a b c : Float} {x y : ℝ} where
         (Is-choice (lt a b) a b h.0 k.0
           (λ test. min-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true a b h.0 k.0 test)))
           λ test. min-eq_right ℝ _ _ (lt_false a b h.0 k.0 test))
+
+-- The projection's `u.min(l).max(-l)`: the spec's clamp of what u and l stand for, when l ≥ 0.
+pub Is-clamp : {u l n m c : Float} {x y : ℝ} → 𝟘 ≤ y → m ≡ least u l → c ≡ greatest m n
+    → Is u x → Is l y → Is n (neg y) → Is c (clamp (neg y) y x)
+Is-clamp {x = x} {y = y} sy im ic hu hl hn =
+    rw (← clamp_code y x sy) (Is-max ic (Is-min im hu hl) hn)
 
 -- ---- The clamp
 

@@ -7,10 +7,10 @@
 use Prim.Native.Nat as Nat
 from Prim.Native.Nat use ℕ
 from Rattle.model.specs.Space use
-    abs, near, real, vector, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
-from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project, seen
+    abs, near, real, vec, vector, whole, ◌⊙◌, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
+from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project, seen, unseen, unturn
 from Rattle.model.specs.Tame use IsOne
-from Rattle.model.types use Camera, Gaussian, Scene, Vector
+from Rattle.model.types use Camera, Gaussian, Quaternion, Scene, Vector
 from Rattle.plain.types use project-Splat
 from RattleFloats.Value use IsFinite
 from RattleIeee.Float use Float
@@ -76,6 +76,39 @@ abbrev pub Coordinates : Camera → Vector → (x y z : Float) → Type 0
 Coordinates camera p x y z =
     Coordinate (seen camera (vector p)).x x × Coordinate (seen camera (vector p)).y y
     × Coordinate (seen camera (vector p)).z z
+
+-- Rᵀ v as plain finds it: each coordinate within 2⁻⁴⁸ (|v.x| + |v.y| + |v.z| + 1) of the spec's,
+-- for a finite v that is not huge.
+abbrev pub Unseen : Camera → (vx vy vz rx ry rz : Float) → Type 0
+Unseen camera vx vy vz rx ry rz =
+    let S = abs (real vx) + abs (real vy) + abs (real vz) + 𝟙 in
+    let u = unseen camera (vec (real vx) (real vy) (real vz)) in
+    IsFinite vx → IsFinite vy → IsFinite vz → S ≤ whole 1099511627776
+    → (IsFinite rx × near (S / 281474976710656) u.x (real rx))
+      × (IsFinite ry × near (S / 281474976710656) u.y (real ry))
+      × (IsFinite rz × near (S / 281474976710656) u.z (real rz))
+
+-- Rot(q)ᵀ v as plain finds it, for q within 2 in each coordinate: within 2⁻⁴⁴ (|v.x| + |v.y| +
+-- |v.z| + 1) of the spec's.
+abbrev pub Unturned : Quaternion → (vx vy vz rx ry rz : Float) → Type 0
+Unturned q vx vy vz rx ry rz =
+    let S = abs (real vx) + abs (real vy) + abs (real vz) + 𝟙 in
+    let u = unturn q (vec (real vx) (real vy) (real vz)) in
+    IsFinite vx → IsFinite vy → IsFinite vz → S ≤ whole 1099511627776
+    → (IsFinite rx × near (S / 17592186044416) u.x (real rx))
+      × (IsFinite ry × near (S / 17592186044416) u.y (real ry))
+      × (IsFinite rz × near (S / 17592186044416) u.z (real rz))
+
+-- A row j of the Jacobian as plain turns it back and scales it, `scale ⊙ Rot(q)ᵀ Rᵀ j`: within
+-- 2⁻²⁸ (|j.x| + |j.y| + |j.z| + 1) of the spec's, for a finite j that is not huge.
+abbrev pub Axis : Camera → Quaternion → Vector → (jx jy jz ax ay az : Float) → Type 0
+Axis camera q scale jx jy jz ax ay az =
+    let S = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
+    let A = vector scale ⊙ unturn q (unseen camera (vec (real jx) (real jy) (real jz))) in
+    IsFinite jx → IsFinite jy → IsFinite jz → S ≤ whole 1073741824
+    → (IsFinite ax × near (S / 268435456) A.x (real ax))
+      × (IsFinite ay × near (S / 268435456) A.y (real ay))
+      × (IsFinite az × near (S / 268435456) A.z (real az))
 
 abbrev pub Close : Float → ℝ → Type 0
 Close a x = IsFinite a × near δ x (real a)

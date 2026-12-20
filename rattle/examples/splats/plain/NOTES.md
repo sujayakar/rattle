@@ -3,6 +3,39 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## `render`'s contract is false for a tame input: the end-on needle (round 2, 11:20)
+
+A needle 4096 long that points almost straight at the camera, just past the near plane, with
+fx = 65536. Its image is a small spot whose width along x, `a₁ₓ = 4096 · fx · k · u`, is
+`1.34 · 10⁹ · u`; u is about 5 · 10⁻¹⁰, so a rounding of m.x by half an ulp of 4096 (2⁻⁴¹,
+which `row` makes when it adds a product near 4096 to a small one) moves `a₁ₓ` by 0.3 %, the
+covariance by 0.5 %, q by 0.04 at q = 8.5, and α by 2 %. The spec takes m exactly, so a pixel
+can be several levels off. Every f64 renderer that follows the reference does the same.
+
+Input (all f32, bit-exact; the generator is `/home/user/splat-work/proof-scratch/needle/make.py
+232`, which writes `needle.splt` and `needle.cams`):
+
+- camera: 64 × 64, fx = fy = 65536, cx = cy = 32; right = (0, 0.99999994, 0.0004750490188598633),
+  down = (0, 0, 1), ahead = (1, 0, 0), shift = (-4096, -0.5139274597167969, 0), background 0.
+  Tame: |right|² = 1 - 1.2 · 10⁻⁷, right · down = 4.75 · 10⁻⁴ ≤ 1/1024.
+- one Gaussian, degree 0: pos = (0.203125, 4096, 0.5139274597167969), scale = (4096, 0, 0),
+  rot = (1, 0, 0, 0), opacity 1, sh₀ = (232, 232, 232) (colour 65.946).
+
+Exactly, m = (1.105036 · 10⁻¹⁰, 0, 0.203125); `row` gives m.x 2⁻⁴¹ = 4.5 · 10⁻¹³ too large. At
+pixel (34, 31) the spec's q is 8.48430 (a₁ₓ = -0.718935, centre x = 31.500035653), α = 0.014377,
+light 0.94808, so `develop` allows bytes 241 and 242 only (the slack of ε = 10⁻⁶ in α, colour
+and light changes nothing). f64 finds q = 8.44458, α = 0.014665, light 0.96710.
+
+- The real binary (`demo plain needle.splt needle.cams 0`, built from this branch at 10:45)
+  gives **247** at (34, 31) and (34, 32): 5 levels outside what the contract allows.
+- `refsplat --double --ideal` also gives 247; `refsplat` in f32 gives 0.
+
+So `blend-pixel` (and with it `render`) cannot be proved, and `Shadows.form` is false for this
+input at any useful `qslack`: |form - q| = 0.0397 against `qslack (1 + q)` = 9.0 · 10⁻⁶. No
+looser `qslack` helps `pixel`, since the light itself is off. Left as found: spec and `Tame`
+unchanged. (A spec that took m within a relative 2⁻⁵⁰, or a `Tame` that bounded `fx · scale`
+or kept the needle off the near plane, would exclude it; that is for whoever owns the spec.)
+
 ## How to run it
 
 `plain` is built with `proved = False`, and Bazel declares `plain.dev` only for proved crates.
@@ -40,10 +73,13 @@ are closed and are not counted below.
 | `arrange` | 16 | 0 | a, b | two loop invariants, the sort, `Order` from the bit order of f64s |
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
-| `blend-pixel` | 1 | 1 | b, c | was false through `Shadows.skips` (tile counterexample); true as now stated, unproved |
-| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `form`, `skips` open |
+| `blend-pixel` | 1 | 1 | b, c | **cannot be proved**: `render`'s contract is false (end-on needle, top of this file) |
+| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` open; `form` open and **false** (end-on needle); round 2 added proved contracts on `unseen`, `unturn`, `axis` |
 
-**Now (stage 6): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`, `skips`.
+**Now (round 2, 13:00): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`,
+`skips`. Of these, `blend-pixel` cannot be proved (`render` is false) and `form` is false; `colour`
+and `skips` are believed true; round 2 gave `unseen`, `unturn` and a new `axis` (a row of J R M)
+proved contracts, so the rounding of the footprint's rows is done (see "Round 2" below).
 A full `.dev` (scratch flip) reports exactly these, in 8 s.
 
 **Stage 6** (2026-12-20; commits 0ecd70bc7 … on `proof-plain`), 5 open at the start, 1 closed:
@@ -64,7 +100,7 @@ A full `.dev` (scratch flip) reports exactly these, in 8 s.
   which is all `pixel` needs (its pixel is `at % width`, `at / width`, with `at < width·height`).
   `arrange` and `render` are still proved.
 - `tile` has a contract, proved (`Tiles.antt`).
-- The box is `radius = 4.125 √(a + c) + 9` (was `4 √(a + c) + 1`), so that `skips` may lose 2
+- The box is `radius = 4.125 √(a + c) + 9` (was `4 √(a + c) + 1`; 30 since round 2, 11:47), so that `skips` may lose 2
   pixels to the centre and some to the trace (next section). Extra tiles hold only pixels where
   α < 1/256, which `pixel` skips anyway: pictures of synth_small cameras 0–4 are byte-identical
   to stage 5 (max 1 level against `refsplat --double --ideal`; 3, 2, 2, 3, 1 pixels differ);
@@ -219,6 +255,111 @@ float error analysis; (d) false as stated.
      proved (`Project.antt`). `centre` is false as restated (§3, counterexample).
    - Still open after stage 5: `blend::pixel` and `project`'s `centre` (false), `colour`, `form`,
      `skips`. Stage 6: `centre` restated and proved; see Goals.
+
+## Round 2 (11:08–13:30): what was done, and what `skips` and `colour` need now
+
+- **`render` is false** (end-on needle, top of this file); so is `Shadows.form`, by 4400 times
+  its bound at a pixel of the picture. `form` is left as it was: no `qslack` that is small
+  enough to help `pixel` is true, and `pixel` cannot be proved anyway. The earlier hand estimate
+  (centre error, 1.6 times the bound) missed this: the error that matters is in the footprint's
+  width, `4096 · fx · k · Δu`, not in its centre.
+- **The relative checker** is in `facts/specs/Relative.antt`: `Rel e a x` (a finite and within
+  `e |x|` of x), `Rel-round` (one rounding of a value within `E |x|` adds `2⁻ᵖ (9/8 + E) |x|`,
+  for `tiny ≤ |x| ≤ huge`, `E ≤ 1`), `Rel-exact`, `Rel-cast`, `Rel-mul`, `Rel-add` (like signs),
+  `Rel-sqrt`, `Rel-div` (against `x r` with `r y = 1`), and the record `Relative a x` {error,
+  Needs, near} with builders `exactly`, `relatively`, `times_relative`, `plus_relative`,
+  `over_relative`, `cast_relative`, `root_relative` and `check_relative`, as `Estimate` has.
+  `squared_product` is a worked example: `((a b)(a b))` in f64 within 2⁻⁵⁰, where every need is
+  met by `linear tt` or a range. `fast` can use it as it stands.
+- **`facts/specs/Box.antt`**, the parts of `skips` that are not about floats: `clamp_cases`,
+  `clamp_moves` (the clamp moves no more than u), `clamp_still` (and not at all where u is past
+  an end by more than it moves: the case split of the end-on needle), `ratio_moves`
+  (`|u' - u| ≤ d (1 + |u|) / z'` for `u = x / z`), `box_skip` (a box of half-width h about a
+  centre within err: α ≤ 1/300 outside it once `12 trace ≤ (h - err)²`), `radius_twelve`
+  (`33/8 √t + M` is enough for `trace ≤ 4/3 t + η` once `12 η ≤ (M - err)²`), `rows_trace`
+  (`trace ≤ 5/4 t' + 30 E²` for rows within E per coordinate) and `turn_bound` (each coordinate
+  of the spec's `unturn` for a quaternion unit within 1/1024 is at most `√1.005 |v|`).
+
+- **Contracts in `project.rt`** (the code written out, same operations in the same order;
+  pictures byte-identical to stage 6 on `synth_small` 0–4, tile (48, 32) = 27, eye (31, 31) =
+  90):
+  - `unseen` ensures `Unseen`: each coordinate of Rᵀ v within `2⁻⁴⁸ (|v.x| + |v.y| + |v.z| + 1)`;
+  - `unturn` ensures `Unturned`: each coordinate of Rot(q)ᵀ v within `2⁻⁴⁴ (… + 1)`, for q within
+    2 per coordinate;
+  - `axis(camera, rot, scale, j)`, new, is `unturn(rot, unseen(camera, j)).each(scale)` and
+    ensures `Axis`: each coordinate of `scale ⊙ Rot(q)ᵀ Rᵀ j` within `2⁻²⁸ (|j.x| + |j.y| + |j.z|
+    + 1)`. For j₁ (at most about 2.4 · 10⁶) that is 0.009 pixels. Proved with `turn_moves` and
+    `turn_size` (`facts`' `Box`: unturn's entries are within 17 for q within 2).
+  These are written with the input's size in the bound, so they hold for every caller without a
+  `requires` on the input (they are implications from finiteness and a size cap).
+
+`skips`, step by step (each step's lemma is proved unless marked open):
+
+1. From `Skips`, `px < width` and `tile`'s contract: a pixel left of the box has
+   `px ≤ x - radius + 2⁻⁵⁰ |x - radius|`, right of it `px ≥ x + radius - 1 - …` (the `+ 15`
+   in `x1` gives one pixel less on that side). The tile half is proved (`Tiles.antt`:
+   `tile_left`, `px + 1 ≤ 16 at` left of the first tile; `tile_right`, `16 (at - 1) ≤ px` at or
+   past the end tile, given `px / 16 < count`, which `px < width` gives); left: the two
+   roundings in `at = fl(fl(x ∓ radius) / 16)` (+ 1).
+2. `box_skip` with `err = 2` (`Centre`) and `h = radius - 1 - 10⁻⁵`.
+3. `radius_twelve` with `t` the float `a + c`, so `M = 9 - 1 - 10⁻⁵` here: it needs
+   `trace ≤ 4/3 t + η` with `12 η ≤ (M - 2)² = 36`, i.e. `η ≤ 3`.
+4. `t` against the float rows: `t ≥ (1 - 2⁻⁴⁸)(|a₁|² + |a₂|² + 0.6)`, by `Relative` (sums of
+   squares). Open, routine with the checker.
+5. The float rows against the spec's, `rows_trace`: with `w = (k / k') a'` (k' the float `1/m.z`),
+   `trace ≤ 5/4 (k/k')² t' + 30 E²`, so `η = 30 E²` and E must be at most 0.31 with margin 9.
+   E is the sum of
+   - the rounding of the chain `j → unseen → unturn → each` at the float k', u': **done**, the
+     `Axis` contract, 0.009 pixels; what is left is to show that `Axis` at the float j₁ is within
+     that of `(k'/k)` times the spec's row but for the clamp term below (unseen and unturn are
+     linear in j, and the x coordinate of j₁ is the same `fx k'` up to one rounding);
+   - `4096 · fx · k · |Δc| · |(U Rᵀ e₃)ᵢ|`, with `|(U Rᵀ e₃)ᵢ| ≤ 1.003` (`turn_bound`, `|ahead|²
+     ≤ 1 + 1/1024`) and Δc the clamp's move: `clamp_moves`/`clamp_still` with the case split
+     `|u| ≤ L + 1/2` or past it, `ratio_moves` with `d = 2⁻³⁵` (`Coordinates`), and the float
+     limit's own error. This gives `|Δc| ≤ (1.5 + L) 2⁻³⁵ / 0.2`, L ≤ 6.5, so E ≈ 1.3 pixels.
+   So **margin 9 is not enough with the proved `m` (2⁻³⁵)**: E = 1.3 needs `M - err ≥ 17 E`
+   with err = 3 (centre 2, and the one pixel that `x1`'s `+ 15` loses), M ≈ 26–29 (timed in
+   stage 6 at margin 24: 11.9–15.4 s per camera against 11.2–13.1 s). The worst case of f64
+   itself is about 2⁻³⁶·⁶ per coordinate of m (three additions near 2¹⁴–2¹⁵ and the shift), so
+   even a sharp bound on m only brings M to about 12. **Changed at 11:47: the margin is now 30**
+   (`radius = 4.125 √(a + c) + 30`), which covers E up to about 1.45 (`M − err ≥ 2 + 19.3 E`
+   with η = 31 E²). Pictures byte-identical; 12.0–14.8 s per camera on `synth_small` 0–4
+   (stage 6 at margin 9: 11.2–13.1 s).
+6. Done for the clamp since: `clamp_code` (the code's `u.min(l).max(-l)` is the spec's
+   clamp for l ≥ 0), `clamp_limits` (the clamp moves no more than its limit), `clamp_relative`
+   (limit within d, argument within `e (1 + |u|)` for e ≤ 1/2, the form `ratio_moves` gives with
+   `e = d / z0`: the clamp within `d + 2 e (l + 1)`; the case split of the end-on needle in one
+   lemma), all in `facts`' `Box`; and `Is-clamp` in
+   `Develop.antt` (the float `max(min(u, l), -l)` is `Is` the spec's clamp of u's and l's
+   values). `x² ≤ K² → x ≤± K` is the library's `by_squares`.
+   `turn_coordinates` (each coordinate of the turn within K once `201/200 |v|² ≤ K²`) is
+   `turn_bound` through it, for the clamp term with `K = 251/250 |t|`.
+   `row_moves` (done): a row `σ ⊙ Rot(q)ᵀ Rᵀ (x, 0, z)` moves at most
+   `S · 251/250 (|x' - x| + |z' - z|)` per coordinate, for |right|², |ahead|² ≤ 1 + 1/1024 and
+   the scale within S; with S = 4096, x = fx k, z = -fx k c this is the end-on needle's E.
+   `skip_from_rows` (done) puts steps 2–5 together: from rows w within E of the spec's A, the
+   spec's conic as the inverse of [[A, B], [B, C]] (`s.a ≡ C inv`, …, `inv (AC - B²) = 1`,
+   `0 < inv`), a float trace t ≥ 15/16 of the rows' (`(w₁·w₁ + 0.3) + (w₂·w₂ + 0.3)`), a
+   centre within err and `360 E² ≤ (M - err)²`, a pixel past the box of half-width
+   `33/8 √t + M` has α ≤ 1/300. What is left for `skips` is to meet its hypotheses in
+   `project`'s context: E (u' by `quotient_moves`, which is `ratio_moves` with the division's
+   rounding, in the form `clamp_relative` takes; L', k', the clamp, `Axis`, `row_moves`), t (`Relative` on the
+   sums of squares), `0 < inv` from `det_positive`, the radius's own roundings
+   (`4.125 · sqrt` and `+ 30` against `33/8 √t + M`), and the tile lemmas with the roundings in
+   `at`. With M − err ≈ 30 − 3 the hypotheses allow E up to 1.42.
+   Still open for `skips`, in order: u' against u as a `Rel` (`ratio_moves`, or `Rel-div` with
+   m's error from `Coordinates`) and the float limit against L; k'/k (the code's `fx k` is
+   `fxk`, one rounding of `fx · (1/m.z)`); the spec's row against `Axis` at the float j (linear
+   in j, through `turn_bound`/`by_squares` for the clamp term's coefficient); a contract or a written-out sum for `V3::dot` on a₁·a₁ and a₂·a₂ (then `Relative` for
+   `t`, `sqrt`, `4.125 ·` and `+ M`); the spec's trace and determinant from `project`'s `inverse` (done:
+   `inverse_box` in `facts`' `Box`, `12 (A + C) ≤ r²` is `box_skip`'s condition; with
+   `det_positive` for D > 0, and `0 < inverse` still to take from D > 0); and `tile`/`Skips` to pixel bounds. About 3 hours.
+
+`colour` needs the `unseen` contract too (for `toward`), then `Relative` through
+`toward · toward`, the root and the inverse (`dot`, `sqrt`, `div` in the code), and an absolute
+`Estimate` through `shade` (16 harmonics × 3 channels, |d| ≤ 1 + 2⁻⁴⁰, coefficients ≤ 4096); it
+needs a contract on `shade` and `harmonics`. As before, if 2⁻¹⁶ is out of reach `Hue` can be
+loosened to 2⁻¹² without touching anything else — but nothing downstream can be proved now.
 
 ## What the open goals need (stage 6)
 
@@ -427,6 +568,15 @@ invariants are in `proofs/Invariants.antt`, not in the source.
 - `BUILD.bazel`: depends on `//examples/ray_tracer/lemmas` for its rounding checker
   (`Estimate`, `Near`, `check`) and float lemmas (`le_true`, `mul_rounds`, `limits`).
 
+- Round 2: `unseen` and `unturn` written out coordinate by coordinate (the same products and
+  sums in the same order as `times`/`plus`), each with a contract; `axis` factored out of
+  `project` (`unturn(rot, unseen(camera, j)).each(scale)` with `each` written out). Pictures
+  byte-identical to stage 6 (`synth_small` 0–4, tile, eye).
+- Round 2, 11:47: `fx * k` found once per axis (`let (fxk, fyk) = (fx * k, fy * k)`; it was
+  computed twice for each j, with the same rounding), `a` and `c` written out as sums of squares
+  (`a1.x * a1.x + a1.y * a1.y + a1.z * a1.z + 0.3`, as `V3::dot` did), and the box margin raised
+  from 9 to 30 pixels for `skips`. Pictures byte-identical (cams 0–4, tile 27, eye 90).
+
 ## Lemmas added
 
 All in `plain/proofs/`; none cites a goal unless it is in a `-returns`/`-init`/`-preserved`
@@ -464,6 +614,16 @@ answer file (`Tame`, `Develop`, `Arrange`, `Render`, `Invariants`).
 - `Project.antt`: `wide` (an f32 widened to f64 as an `Estimate` of itself), `fifth_value`
   (the literal 0.2 is `3602879701896397·2⁻⁵⁴`), `row_near` (an `IsRow` as an `Estimate`); the
   answers for `row`, `seen` and `project`'s `culled` clause.
+- Round 2, `facts`: `Relative.antt`'s checker (`Rel`, `Rel-round`, `Rel-exact`, `Rel-cast`,
+  `Rel-mul`, `Rel-add`, `Rel-sqrt`, `Rel-div`, the record `Relative` and its builders,
+  `check_relative`, `squared_product`); `Box.antt` (`clamp_cases`, `clamp_moves`,
+  `clamp_still`, `ratio_moves`, `box_skip`, `radius_twelve`, `rows_trace`, `turn_bound`,
+  `turn_moves`, `turn_size`, `clamp_code`, `clamp_limits`, `clamp_relative`, `inverse_box`,
+  `turn_coordinates`, `row_moves`,
+  `skip_from_rows`, `quotient_moves`).
+  `plain`'s `Tiles.antt`: `tile_left`, `tile_right`. `plain`'s
+  `Develop.antt`: `Is-clamp`. `plain`'s `Project.antt`: `difference64`, `one_value`,
+  `two_value`, and the answers for `unseen`, `unturn` and `axis`.
 - `Pictures.antt`: `in_append`, `each_starts`, `each_joins`, `each_grows` for the model's
   `each` (copied from the ray tracer's `Pixels`; the model has its own `each`).
 
@@ -530,5 +690,16 @@ bounds, 2–3 days. About 1–2 weeks in all.
   counterexample (none; worst 0.32 of the bound); 10:44 `tile`'s contract; 10:47 radius factor
   4.125; 10:51 `facts`' `exp_six`, `outside_box_twelve`; 10:52 `length_floor`; 10:54 m within
   2⁻³⁵, centre within 2. Full `.dev` 8 s; `--only project-` 3 s; `facts` build 20–40 s.
+- Round 2 (from 11:08 UTC): 11:14 relative checker in `facts` (`Relative`); 11:20 `render`
+  false for the end-on needle, confirmed on the real binary (247 where 241–242 are allowed) and
+  `refsplat --double --ideal` (247); 11:25 `Box` lemmas (clamp, ratio, box, radius, trace);
+  11:27 `turn_bound`; 11:32 `unseen`'s contract, 11:35 `unturn`'s, 11:41 `axis`'s, pictures
+  byte-identical after each. `facts` build 20–60 s per edit; `--only project-axis` 3 s.
+  11:45 `clamp_code`, `clamp_limits`; 11:47 margin 30 and the `fxk`/`a`/`c` rewrite (pictures
+  byte-identical, 12.0–14.8 s per camera); 11:49 `clamp_relative`; 11:50 `Is-clamp`; 11:53
+  `tile_left`/`tile_right`; 11:54 `inverse_box`, `turn_coordinates`; 11:55 `row_moves`; 11:56
+  `skip_from_rows`; 11:58 `quotient_moves`. 11:58 final full `.dev` (4 s): still 4 goals open
+  (`blend-pixel`; `project`'s `colour`, `form`, `skips`); full build of model, facts, plain,
+  fast and demo succeeds; camera 0, tile and eye byte-identical with the final binary.
 - Check times now (cached logic and libraries): full `.dev` 6–9 s; `--only PREFIX` 2–3 s;
   `bazel build //examples/splats/plain` with `proved = False` under 1 s (it checks no proofs).

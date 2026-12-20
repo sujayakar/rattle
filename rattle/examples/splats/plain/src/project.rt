@@ -8,8 +8,8 @@
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
-ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian };
-ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Close, Coordinates, Culled, Faint, Hue, IsRow, Kept, QNear, Skips, TileHigh, TileLow };
+ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian, Within };
+ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Close, Coordinates, Culled, Faint, Hue, IsRow, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -107,15 +107,29 @@ where
 }
 
 /// Rᵀ v
-fn unseen(camera: &Camera, v: V3) -> V3 {
-    vector(camera.right)
-        .times(v.x)
-        .plus(vector(camera.down).times(v.y))
-        .plus(vector(camera.ahead).times(v.z))
+fn unseen<level l>(camera: &Camera, v: V3) -> V3
+where
+    l >= 1,
+    logic l
+    requires { TameCamera camera.now }
+    ensures { Unseen camera.now v.x v.y v.z result.x result.y result.z }
+{
+    let (r, d, a) = (camera.right, camera.down, camera.ahead);
+    V3 {
+        x: r.x as f64 * v.x + d.x as f64 * v.y + a.x as f64 * v.z,
+        y: r.y as f64 * v.x + d.y as f64 * v.y + a.y as f64 * v.z,
+        z: r.z as f64 * v.x + d.z as f64 * v.y + a.z as f64 * v.z,
+    }
 }
 
 /// Rot(q)ᵀ v, with the rows of Rot(q) as the spec has them.
-fn unturn(q: Quaternion, v: V3) -> V3 {
+fn unturn<level l>(q: Quaternion, v: V3) -> V3
+where
+    l >= 1,
+    logic l
+    requires { Within 2 q.w × Within 2 q.x × Within 2 q.y × Within 2 q.z }
+    ensures { Unturned q v.x v.y v.z result.x result.y result.z }
+{
     let (w, x, y, z) = (q.w as f64, q.x as f64, q.y as f64, q.z as f64);
     let first = V3 {
         x: 1.0 - 2.0 * (y * y + z * z),
@@ -132,7 +146,23 @@ fn unturn(q: Quaternion, v: V3) -> V3 {
         y: 2.0 * (y * z + w * x),
         z: 1.0 - 2.0 * (x * x + y * y),
     };
-    first.times(v.x).plus(second.times(v.y)).plus(third.times(v.z))
+    V3 {
+        x: first.x * v.x + second.x * v.y + third.x * v.z,
+        y: first.y * v.x + second.y * v.y + third.y * v.z,
+        z: first.z * v.x + second.z * v.y + third.z * v.z,
+    }
+}
+
+/// A row j of the Jacobian, turned back into the Gaussian's frame and scaled: a row of J R M.
+fn axis<level l>(camera: &Camera, rot: Quaternion, scale: Vector, j: V3) -> V3
+where
+    l >= 1,
+    logic l
+    requires { TameCamera camera.now × Within 2 rot.w × Within 2 rot.x × Within 2 rot.y × Within 2 rot.z × Small 4096 scale }
+    ensures { Axis camera.now rot scale j.x j.y j.z result.x result.y result.z }
+{
+    let t = unturn(rot, unseen(camera, j));
+    V3 { x: t.x * scale.x as f64, y: t.y * scale.y as f64, z: t.z * scale.z as f64 }
 }
 
 fn harmonics(d: V3) -> [f64; 16] {
@@ -245,12 +275,14 @@ where
     let (u, v, k) = (m.x / m.z, m.y / m.z, 1.0 / m.z);
     let limit_x = 13.0 * camera.width as f64 / (20.0 * fx);
     let limit_y = 13.0 * camera.height as f64 / (20.0 * fy);
-    let j1 = V3 { x: fx * k, y: 0.0, z: -(fx * k * u.min(limit_x).max(-limit_x)) };
-    let j2 = V3 { x: 0.0, y: fy * k, z: -(fy * k * v.min(limit_y).max(-limit_y)) };
-    let scale = vector(g.scale);
-    let a1 = unturn(g.rot, unseen(camera, j1)).each(scale);
-    let a2 = unturn(g.rot, unseen(camera, j2)).each(scale);
-    let (a, b, c) = (a1.dot(a1) + 0.3, a1.dot(a2), a2.dot(a2) + 0.3);
+    let (fxk, fyk) = (fx * k, fy * k);
+    let j1 = V3 { x: fxk, y: 0.0, z: -(fxk * u.min(limit_x).max(-limit_x)) };
+    let j2 = V3 { x: 0.0, y: fyk, z: -(fyk * v.min(limit_y).max(-limit_y)) };
+    let a1 = axis(camera, g.rot, g.scale, j1);
+    let a2 = axis(camera, g.rot, g.scale, j2);
+    let a = a1.x * a1.x + a1.y * a1.y + a1.z * a1.z + 0.3;
+    let b = a1.dot(a2);
+    let c = a2.x * a2.x + a2.y * a2.y + a2.z * a2.z + 0.3;
 
     // a c - b² = |a1 × a2|² + 0.3 (|a1|² + |a2|²) + 0.09, by Lagrange's identity, which
     // subtracts nothing large.
@@ -266,14 +298,15 @@ where
 
     let x = fx * u + camera.cx as f64 - 0.5;
     let y = fy * v + camera.cy as f64 - 0.5;
-    // A radius that holds every pixel where α can reach 1/256. As q ≥ |d|² / (a + c), the trace
-    // of the covariance (facts' `far_q`), and α ≤ e^(-q/2) ≤ e^-8 < 1/256 where q ≥ 16
-    // (`faint`), it is enough that radius² ≥ 16 (a + c). The rest is for rounding: 4.125 instead
-    // of 4 lets a + c be off by 6% relatively (the trace of a needle reaches 10¹⁹, where an
-    // absolute error would be hopeless), and 9 pixels let the centre be off by 2 (`Centre`) and
-    // the trace by an absolute amount (an end-on needle's, from the clamp's u; plain/NOTES.md).
-    // The tiles this adds hold only pixels where α < 1/256, which `pixel` skips anyway.
-    let radius = 4.125 * (a + c).sqrt() + 9.0;
+    // A radius that holds every pixel where α can reach 1/255. As q ≥ |d|² / (a + c), the trace
+    // of the covariance (facts' `far_q`), and α ≤ e^(-q/2) ≤ e^-6 < 1/300 where q ≥ 12
+    // (`faint_twelve`), it is enough that radius² ≥ 12 (a + c) (`box_skip`). The rest is for
+    // rounding: 4.125 instead of √12 lets a + c be off by 4/3 relatively (the trace of a needle
+    // reaches 10¹⁹, where an absolute error would be hopeless), and 30 pixels let the centre be
+    // off by 2 (`Centre`) and the rows of J R M by about 1.4 each, as an end-on needle's are
+    // through the clamp's u when m is known only to 2⁻³⁵ (`radius_twelve`, `rows_trace`;
+    // plain/NOTES.md). The tiles this adds hold only pixels where α < 1/255, which `pixel` skips.
+    let radius = 4.125 * (a + c).sqrt() + 30.0;
     let (columns, rows) = ((camera.width + TILE - 1) / TILE, (camera.height + TILE - 1) / TILE);
     let tiles = TILE as f64;
 

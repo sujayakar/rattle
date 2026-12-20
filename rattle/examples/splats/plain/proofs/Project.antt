@@ -23,8 +23,8 @@ from RattleIeee.Float use Float
 use Rattle.plain.crate.needs
 from Rattle.lemmas.specs.Near use Near, Near-div, Near-self
 from Rattle.lemmas.specs.Scalars use Near-canonical, Near-step, minus
-from Rattle.lemmas.specs.Estimate use add as add_estimate, mul as mul_estimate, rule
-from Rattle.core.specs.Numbers.F64.Operators use IsProduct, IsSum
+from Rattle.lemmas.specs.Estimate use add as add_estimate, mul as mul_estimate, rule, sub as sub_estimate
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsSum
 from RattleFloats.Proofs.Shapes use round_snaps
 from RattleFloats.Proofs.Narrowing use widened
 from RattleSep.Proofs.Ieee.Fits use down_pos
@@ -35,13 +35,18 @@ from RattleIeee.Float use binary32, fin, inf, nan
 from std.Path use sym
 from Rattle.lemmas.specs.Estimate use cast as widen
 from reals.Field.Size use ≤±_cancel
-from Rattle.model.specs.Space use vector, whole, 𝟙, ◌·◌, ◌/◌
+from Rattle.model.specs.Space use abs, vector, whole, 𝟙, ◌·◌, ◌/◌
+from Rattle.lemmas.specs.Prelude use ≤±-abs
 from Rattle.model.specs.Tame use Small
 from Rattle.plain.crate.proofs.Tame use own
 from Rattle.plain.specs.Refines use IsRow
 from reals.Field.Size use ≤±_of_abs-≤
 from Rattle.model.types use Vector
 from Rattle.facts.specs.Exists use projects
+from Rattle.facts.specs.Box use turn_moves, turn_size
+from Rattle.model.specs.Space use vec
+from Rattle.model.specs.Splat use unseen, unturn
+from Rattle.lemmas.specs.Prelude use ≤±-mul
 from Rattle.model.specs.Splat use Splat as Projected, project, seen
 
 -- An f32 widened to an f64 stands for itself.
@@ -80,6 +85,19 @@ sum64 {c = c} is fa fb h k = step c is (add_estimate binary64 (exact fa h) (exac
 abbrev pub product64 : {a b c : Float} {x y : ℝ} → IsProduct binary64 a b c → T (fits binary64 a)
     → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x * y)
 product64 {c = c} is fa fb h k = step c is (mul_estimate binary64 (exact fa h) (exact fb k))
+
+abbrev pub difference64 : {a b c : Float} {x y : ℝ} → IsDifference binary64 a b c
+    → T (fits binary64 a) → T (fits binary64 b) → Estimate a x → Estimate b y → Estimate c (x - y)
+difference64 {c = c} is fa fb h k = step c is (sub_estimate binary64 (exact fa h) (exact fb k))
+
+-- The literals 1 and 2.
+pub one_value : real (of_bits binary64 4607182418800017408) ≡ rat (1 // 1)
+unfolding val
+one_value = refl
+
+pub two_value : real (of_bits binary64 4611686018427387904) ≡ rat (2 // 1)
+unfolding val
+two_value = refl
 
 -- The literal 0.5.
 pub half_value : real (of_bits binary64 4602678819172646912) ≡ rat (1 // 2)
@@ -237,8 +255,8 @@ mod _ where
              linear tt (reify atom))) in
       let it =
         minus {f = binary64} known.sub-x.ensures.value
-          (plus {f = binary64} known.add-8.ensures.value
-            (times {f = binary64} known.mul-17.ensures.value (wide known.cast.ensures.value tame.4)
+          (plus {f = binary64} known.add-10.ensures.value
+            (times {f = binary64} known.mul-21.ensures.value (wide known.cast.ensures.value tame.4)
               (given qu))
             (wide known.cast-3.ensures.value tame.8))
           (given halved) in
@@ -255,8 +273,8 @@ mod _ where
              linear tt (reify atom))) in
       let it₂ =
         minus {f = binary64} known.sub-y.ensures.value
-          (plus {f = binary64} known.add-9.ensures.value
-            (times {f = binary64} known.mul-18.ensures.value (wide known.cast-2.ensures.value tame.6)
+          (plus {f = binary64} known.add-11.ensures.value
+            (times {f = binary64} known.mul-22.ensures.value (wide known.cast-2.ensures.value tame.6)
               (given qv))
             (wide known.cast-4.ensures.value tame.9))
           (given halved) in
@@ -267,3 +285,230 @@ mod _ where
         abs-≤ _ _ (linear (h.1.1 & of_≡ place & of_≡ (ap real same) & of_≡ half_value) (reify atom))),
        (subst (λ a. IsFinite a) same₂ k.0,
         abs-≤ _ _ (linear (k.1.1 & of_≡ place₂ & of_≡ (ap real same₂) & of_≡ half_value) (reify atom))))
+
+  -- Rᵀ v, each coordinate within 2⁻⁴⁸ (|v.x| + |v.y| + |v.z| + 1): each v.i is its own estimate
+  -- of size |v.i| + 1, and each row of the camera is within 2.
+  pub project-unseen-returns {𝓁} : needs.project-unseen-returns-goal {𝓁}
+  project-unseen-returns known fx fy fz small =
+      let tame = known.requires in
+      let r = known.ranges in
+      let v = known.args.v in
+      let ax = ≤±-abs (real v.x) in
+      let ay = ≤±-abs (real v.y) in
+      let az = ≤±-abs (real v.z) in
+      let ex = given {size = abs (real v.x) + 𝟙} {error = 𝟘}
+        (Near-self _ v.x fx (linear ax (reify atom))) in
+      let ey = given {size = abs (real v.y) + 𝟙} {error = 𝟘}
+        (Near-self _ v.y fy (linear ay (reify atom))) in
+      let ez = given {size = abs (real v.z) + 𝟙} {error = 𝟘}
+        (Near-self _ v.z fz (linear az (reify atom))) in
+      let hx =
+        check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 281474976710656}
+          (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value known.cast.range.0 r.v-x.0
+                (wide_exact known.cast.ensures.value r.camera-right-x.0 tame.10.0) ex)
+              (product64 known.mul-2.ensures.value known.cast-2.range.0 r.v-y.0
+                (wide_exact known.cast-2.ensures.value r.camera-down-x.0 tame.11.0) ey))
+            (product64 known.mul-3.ensures.value known.cast-3.range.0 r.v-z.0
+              (wide_exact known.cast-3.ensures.value r.camera-ahead-x.0 tame.12.0) ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hy =
+        check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 281474976710656}
+          (sum64 known.add-4.ensures.value known.add-3.range.0 known.mul-6.range.0
+            (sum64 known.add-3.ensures.value known.mul-4.range.0 known.mul-5.range.0
+              (product64 known.mul-4.ensures.value known.cast-4.range.0 r.v-x.0
+                (wide_exact known.cast-4.ensures.value r.camera-right-y.0 tame.10.1) ex)
+              (product64 known.mul-5.ensures.value known.cast-5.range.0 r.v-y.0
+                (wide_exact known.cast-5.ensures.value r.camera-down-y.0 tame.11.1) ey))
+            (product64 known.mul-6.ensures.value known.cast-6.range.0 r.v-z.0
+              (wide_exact known.cast-6.ensures.value r.camera-ahead-y.0 tame.12.1) ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hz =
+        check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 281474976710656}
+          (sum64 known.add-6.ensures.value known.add-5.range.0 known.mul-9.range.0
+            (sum64 known.add-5.ensures.value known.mul-7.range.0 known.mul-8.range.0
+              (product64 known.mul-7.ensures.value known.cast-7.range.0 r.v-x.0
+                (wide_exact known.cast-7.ensures.value r.camera-right-z.0 tame.10.2) ex)
+              (product64 known.mul-8.ensures.value known.cast-8.range.0 r.v-y.0
+                (wide_exact known.cast-8.ensures.value r.camera-down-z.0 tame.11.2) ey))
+            (product64 known.mul-9.ensures.value known.cast-9.range.0 r.v-z.0
+              (wide_exact known.cast-9.ensures.value r.camera-ahead-z.0 tame.12.2) ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      ((hx.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.1), (hz.0, abs-≤ _ _ hz.1.1))
+
+  -- Rot(q)ᵀ v, each coordinate within 2⁻⁴⁴ (|v.x| + |v.y| + |v.z| + 1): the matrix's entries are
+  -- within 17 and found within 65 ulps, and each v.i is its own estimate of size |v.i| + 1.
+  pub project-unturn-returns {𝓁} : needs.project-unturn-returns-goal {𝓁}
+  unfolding fits val
+  project-unturn-returns known fx fy fz small =
+      let q = known.requires in
+      let r = known.ranges in
+      let v = known.args.v in
+      let ax = ≤±-abs (real v.x) in
+      let ay = ≤±-abs (real v.y) in
+      let az = ≤±-abs (real v.z) in
+      let ex = given {size = abs (real v.x) + 𝟙} {error = 𝟘}
+        (Near-self _ v.x fx (linear ax (reify atom))) in
+      let ey = given {size = abs (real v.y) + 𝟙} {error = 𝟘}
+        (Near-self _ v.y fy (linear ay (reify atom))) in
+      let ez = given {size = abs (real v.z) + 𝟙} {error = 𝟘}
+        (Near-self _ v.z fz (linear az (reify atom))) in
+      let one = of_bits binary64 4607182418800017408 in
+      let two = of_bits binary64 4611686018427387904 in
+      let e1 = given {size = whole 1} {error = 𝟘}
+        (Near-self (whole 1) one tt (linear (of_≡ one_value) (reify atom))) in
+      let e2 = given {size = whole 2} {error = 𝟘}
+        (Near-self (whole 2) two tt (linear (of_≡ two_value) (reify atom))) in
+      let w = wide_exact known.cast.ensures.value r.q-w.0 q.0 in
+      let x = wide_exact known.cast-2.ensures.value r.q-x.0 q.1 in
+      let y = wide_exact known.cast-3.ensures.value r.q-y.0 q.2 in
+      let z = wide_exact known.cast-4.ensures.value r.q-z.0 q.3 in
+      let c = known.cast.range.0 in
+      let c₂ = known.cast-2.range.0 in
+      let c₃ = known.cast-3.range.0 in
+      let c₄ = known.cast-4.range.0 in
+      -- first = (1 - 2 (y y + z z), 2 (x y - w z), 2 (x z + w y))
+      let f₁ =
+        difference64 known.sub.ensures.value tt known.mul-3.range.0 e1
+          (product64 known.mul-3.ensures.value tt known.add.range.0 e2
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value c₃ c₃ y y)
+              (product64 known.mul-2.ensures.value c₄ c₄ z z))) in
+      let f₂ =
+        product64 known.mul-6.ensures.value tt known.sub-2.range.0 e2
+          (difference64 known.sub-2.ensures.value known.mul-4.range.0 known.mul-5.range.0
+            (product64 known.mul-4.ensures.value c₂ c₃ x y)
+            (product64 known.mul-5.ensures.value c c₄ w z)) in
+      let f₃ =
+        product64 known.mul-9.ensures.value tt known.add-2.range.0 e2
+          (sum64 known.add-2.ensures.value known.mul-7.range.0 known.mul-8.range.0
+            (product64 known.mul-7.ensures.value c₂ c₄ x z)
+            (product64 known.mul-8.ensures.value c c₃ w y)) in
+      -- second = (2 (x y + w z), 1 - 2 (x x + z z), 2 (y z - w x))
+      let s₁ =
+        product64 known.mul-12.ensures.value tt known.add-3.range.0 e2
+          (sum64 known.add-3.ensures.value known.mul-10.range.0 known.mul-11.range.0
+            (product64 known.mul-10.ensures.value c₂ c₃ x y)
+            (product64 known.mul-11.ensures.value c c₄ w z)) in
+      let s₂ =
+        difference64 known.sub-3.ensures.value tt known.mul-15.range.0 e1
+          (product64 known.mul-15.ensures.value tt known.add-4.range.0 e2
+            (sum64 known.add-4.ensures.value known.mul-13.range.0 known.mul-14.range.0
+              (product64 known.mul-13.ensures.value c₂ c₂ x x)
+              (product64 known.mul-14.ensures.value c₄ c₄ z z))) in
+      let s₃ =
+        product64 known.mul-18.ensures.value tt known.sub-4.range.0 e2
+          (difference64 known.sub-4.ensures.value known.mul-16.range.0 known.mul-17.range.0
+            (product64 known.mul-16.ensures.value c₃ c₄ y z)
+            (product64 known.mul-17.ensures.value c c₂ w x)) in
+      -- third = (2 (x z - w y), 2 (y z + w x), 1 - 2 (x x + y y))
+      let t₁ =
+        product64 known.mul-21.ensures.value tt known.sub-5.range.0 e2
+          (difference64 known.sub-5.ensures.value known.mul-19.range.0 known.mul-20.range.0
+            (product64 known.mul-19.ensures.value c₂ c₄ x z)
+            (product64 known.mul-20.ensures.value c c₃ w y)) in
+      let t₂ =
+        product64 known.mul-24.ensures.value tt known.add-5.range.0 e2
+          (sum64 known.add-5.ensures.value known.mul-22.range.0 known.mul-23.range.0
+            (product64 known.mul-22.ensures.value c₃ c₄ y z)
+            (product64 known.mul-23.ensures.value c c₂ w x)) in
+      let t₃ =
+        difference64 known.sub-6.ensures.value tt known.mul-27.range.0 e1
+          (product64 known.mul-27.ensures.value tt known.add-6.range.0 e2
+            (sum64 known.add-6.ensures.value known.mul-25.range.0 known.mul-26.range.0
+              (product64 known.mul-25.ensures.value c₂ c₂ x x)
+              (product64 known.mul-26.ensures.value c₃ c₃ y y))) in
+      let hx =
+        check {size = whole 64 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 17592186044416}
+          (sum64 known.add-8.ensures.value known.add-7.range.0 known.mul-30.range.0
+            (sum64 known.add-7.ensures.value known.mul-28.range.0 known.mul-29.range.0
+              (product64 known.mul-28.ensures.value known.sub.range.0 r.v-x.0 f₁ ex)
+              (product64 known.mul-29.ensures.value known.mul-12.range.0 r.v-y.0 s₁ ey))
+            (product64 known.mul-30.ensures.value known.mul-21.range.0 r.v-z.0 t₁ ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hy =
+        check {size = whole 64 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 17592186044416}
+          (sum64 known.add-10.ensures.value known.add-9.range.0 known.mul-33.range.0
+            (sum64 known.add-9.ensures.value known.mul-31.range.0 known.mul-32.range.0
+              (product64 known.mul-31.ensures.value known.mul-6.range.0 r.v-x.0 f₂ ex)
+              (product64 known.mul-32.ensures.value known.sub-3.range.0 r.v-y.0 s₂ ey))
+            (product64 known.mul-33.ensures.value known.mul-24.range.0 r.v-z.0 t₂ ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hz =
+        check {size = whole 64 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 17592186044416}
+          (sum64 known.add-12.ensures.value known.add-11.range.0 known.mul-36.range.0
+            (sum64 known.add-11.ensures.value known.mul-34.range.0 known.mul-35.range.0
+              (product64 known.mul-34.ensures.value known.mul-9.range.0 r.v-x.0 f₃ ex)
+              (product64 known.mul-35.ensures.value known.mul-18.range.0 r.v-y.0 s₃ ey))
+            (product64 known.mul-36.ensures.value known.sub-6.range.0 r.v-z.0 t₃ ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      ((hx.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.1), (hz.0, abs-≤ _ _ hz.1.1))
+
+  -- A row of J R M: `unseen`'s error (2⁻⁴⁸ S) moves the exact `unturn` by at most 51 times it,
+  -- `unturn`'s own error is 2⁻⁴⁴ of its input's size (at most 7 S), and the scale (within 4096)
+  -- multiplies both and adds a rounding.
+  pub project-axis-returns {𝓁} : needs.project-axis-returns-goal {𝓁}
+  project-axis-returns known fx fy fz small =
+      let (tame, qw, qx, qy, qz, sc) = known.requires in
+      let r = known.ranges in
+      let j = known.args.j in
+      let q = known.args.rot in
+      let ajx = ≤±-abs (real j.x) in
+      let ajy = ≤±-abs (real j.y) in
+      let ajz = ≤±-abs (real j.z) in
+      let un = known.unseen.ensures.value fx fy fz (linear (small & ajx & ajy & ajz) (reify atom)) in
+      let v = known.unseen.result in
+      let b = λ (a : Float) (h : Within 2 a). ≤±_of_abs-≤ _ _ h.1 in
+      let (rx, ry, rz) = tame.10 in
+      let (dx, dy, dz) = tame.11 in
+      let (ax, ay, az) = tame.12 in
+      let row = λ (p t u : Float) (hp : Within 2 p) (ht : Within 2 t) (hu : Within 2 u).
+        ≤±-mul _ _ _ _ (b _ hp) ajx & ≤±-mul _ _ _ _ (b _ ht) ajy & ≤±-mul _ _ _ _ (b _ hu) ajz in
+      let ex = ≤±_of_abs-≤ _ _ un.0.1 in
+      let ey = ≤±_of_abs-≤ _ _ un.1.1 in
+      let ez = ≤±_of_abs-≤ _ _ un.2.1 in
+      let vx = abs-≤ (real v.x) (whole 2 * (abs (real j.x) + abs (real j.y) + abs (real j.z)) + (abs (real j.x) + abs (real j.y) + abs (real j.z) + 𝟙) / 281474976710656) (linear (ex & row _ _ _ rx dx ax & small & ajx & ajy & ajz) (reify atom)) in
+      let vy = abs-≤ (real v.y) (whole 2 * (abs (real j.x) + abs (real j.y) + abs (real j.z)) + (abs (real j.x) + abs (real j.y) + abs (real j.z) + 𝟙) / 281474976710656) (linear (ey & row _ _ _ ry dy ay & small & ajx & ajy & ajz) (reify atom)) in
+      let vz = abs-≤ (real v.z) (whole 2 * (abs (real j.x) + abs (real j.y) + abs (real j.z)) + (abs (real j.x) + abs (real j.y) + abs (real j.z) + 𝟙) / 281474976710656) (linear (ez & row _ _ _ rz dz az & small & ajx & ajy & ajz) (reify atom)) in
+      let ux = ≤±-abs (real v.x) in
+      let uy = ≤±-abs (real v.y) in
+      let uz = ≤±-abs (real v.z) in
+      let tu = known.unturn-t.ensures.value un.0.0 un.1.0 un.2.0
+        (linear (vx & vy & vz & small & ajx & ajy & ajz) (reify atom)) in
+      let moves = turn_moves q (b _ qw) (b _ qx) (b _ qy) (b _ qz) (vec (real v.x) (real v.y) (real v.z))
+        (unseen known.args.camera.now (vec (real j.x) (real j.y) (real j.z))) _ ex ey ez in
+      let sizes = turn_size q (b _ qw) (b _ qx) (b _ qy) (b _ qz) (vec (real v.x) (real v.y) (real v.z)) in
+      let t = known.unturn-t.result in
+      let S₂ = abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙 in
+      let et = λ (a : Float) (x : ℝ) (fin : IsFinite a) (close : abs (real a - x) ≤ S₂ / 17592186044416)
+          (big : x ≤± whole 17 * (abs (real v.x) + abs (real v.y) + abs (real v.z))).
+        given {size = whole 17 * S₂} {error = S₂ / 17592186044416}
+          (fin, (linear (big & ux & uy & uz) (reify atom), ≤±_of_abs-≤ _ _ close)) in
+      let cx =
+        check {size = whole 69632 * S₂} {error = whole 4096 * (S₂ / 17592186044416) + S₂ / 17179869184}
+          (product64 known.mul.ensures.value known.unturn-t.range-x.0 known.cast.range.0
+            (et _ _ tu.0.0 tu.0.1 sizes.0) (wide_exact known.cast.ensures.value r.scale-x.0 sc.0))
+          (linear (vx & vy & vz & small & ux & uy & uz & ajx & ajy & ajz) (reify atom)) in
+      let cy =
+        check {size = whole 69632 * S₂} {error = whole 4096 * (S₂ / 17592186044416) + S₂ / 17179869184}
+          (product64 known.mul-2.ensures.value known.unturn-t.range-y.0 known.cast-2.range.0
+            (et _ _ tu.1.0 tu.1.1 sizes.1) (wide_exact known.cast-2.ensures.value r.scale-y.0 sc.1))
+          (linear (vx & vy & vz & small & ux & uy & uz & ajx & ajy & ajz) (reify atom)) in
+      let cz =
+        check {size = whole 69632 * S₂} {error = whole 4096 * (S₂ / 17592186044416) + S₂ / 17179869184}
+          (product64 known.mul-3.ensures.value known.unturn-t.range-z.0 known.cast-3.range.0
+            (et _ _ tu.2.0 tu.2.1 sizes.2) (wide_exact known.cast-3.ensures.value r.scale-z.0 sc.2))
+          (linear (vx & vy & vz & small & ux & uy & uz & ajx & ajy & ajz) (reify atom)) in
+      let sx = ≤±_of_abs-≤ _ _ sc.0.1 in
+      let sy = ≤±_of_abs-≤ _ _ sc.1.1 in
+      let sz = ≤±_of_abs-≤ _ _ sc.2.1 in
+      ( (cx.0, abs-≤ _ _ (linear (cx.1.1 & ≤±-mul _ _ _ _ sx moves.0 & vx & vy & vz & ajx & ajy & ajz) (reify atom)))
+      , (cy.0, abs-≤ _ _ (linear (cy.1.1 & ≤±-mul _ _ _ _ sy moves.1 & vx & vy & vz & ajx & ajy & ajz) (reify atom)))
+      , (cz.0, abs-≤ _ _ (linear (cz.1.1 & ≤±-mul _ _ _ _ sz moves.2 & vx & vy & vz & ajx & ajy & ajz) (reify atom))) )

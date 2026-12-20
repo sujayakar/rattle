@@ -5,13 +5,18 @@
 -- absolute checker (a footprint's a reaches 10²², its smallest is 0.3): what one rounding does,
 -- and how relative errors pass through a product and a sum of like signs.
 
-from Rattle.lemmas.specs.Floats use IsFinite, Rounds, huge, real, rounding_error, tiny
+from Rattle.lemmas.specs.Floats use
+    IsFinite, Rounds, cast_rounds, div_rounds, huge, limits, mul_rounds, real, rounding_error, sqrt_rounds, tiny
+from Rattle.lemmas.specs.Floats use add_rounds
 from Rattle.lemmas.specs.Prelude use
-    Float, Format, abs, atom, follows, linear, of_≡, prec, whole, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌+◌,
+    Float, Format, abs, atom, binary64, follows, linear, of_≡, prec, whole, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌+◌,
     ◌-◌, ◌/◌, ◌≤±◌, ◌≤◌, ◌✕◌, ≤±-abs, ≤±-mul
 from Rattle.lemmas.specs.Reals use bit, gap_of_squares
 from Rattle.lemmas.specs.Prelude use
     multiple, sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, whole, ≤±_cancel, 𝟙, ◌≡◌, ◌≺◌
+from Rattle.lemmas.specs.Prelude use rounded, abs-≤, sym, to_≡, ≤_of_≡, ℝ_algebra
+from reals.Solver.Order use abs-mul, abs_of_nonneg
+use RattleIeee.Arithmetic as Ieee
 
 -- One rounding is off by at most 2⁻ᵖ of the exact value, and a tiny amount for underflow.
 pub relative : {f : Format} {a : Float} {x : ℝ} → Rounds f a x → abs x ≤ whole 2 * huge
@@ -64,3 +69,201 @@ relative_inverse b y r q g pos sr ry qb sg half h =
       (linear
         (of_≡ qb & of_≡ ry & multiple g (of_≡ ry) & sr ✕ above & sr ✕ below & (sg ✕ sr) ✕ wide)
         (reify atom))
+
+-- A relative estimate: a is finite and within e |x| of x.
+abbrev pub Rel : ℝ → Float → ℝ → Type 0
+Rel e a x = IsFinite a × (real a - x ≤± e * abs x)
+
+-- One rounding of a value v already within E |x| of x adds 2⁻ᵖ (9/8 + E) |x|, while |x| is
+-- between tiny and huge and E is at most 1.
+pub Rel-round : (f : Format) {c : Float} {v x E : ℝ} → Rounds f c v → v - x ≤± E * abs x
+    → tiny ≤ abs x → abs x ≤ huge → E ≤ 𝟙 → Rel (E + bit (prec f) * (whole 9 / 8 + E)) c x
+unfolding follows
+Rel-round f {v = v} {x = x} {E = E} step close low high most =
+    let ax = ≤±-abs x in
+    let sx : 𝟘 ≤ abs x = linear ax (reify atom) in
+    let rest : 𝟘 ≤ 𝟙 - E = linear most (reify atom) in
+    let av : abs v ≤ (𝟙 + E) * abs x = abs-≤ v _ (linear (close & ax) (reify atom)) in
+    let small : abs v ≤ whole 2 * huge = linear (av & high & rest ✕ sx) (reify atom) in
+    let (finite, err) = relative step small in
+    let sb : 𝟘 ≤ bit (prec f) = (limits f).0 in
+    let gap : 𝟘 ≤ (𝟙 + E) * abs x - abs v = linear av (reify atom) in
+    let above : 𝟘 ≤ abs x - tiny = linear low (reify atom) in
+    (finite, linear (err & close & sb ✕ gap & sb ✕ above) (reify atom))
+
+-- The checker: a relative estimate strings `Rel-round` and the lemmas above along a formula,
+-- and collects what they need, as `Estimate` does for absolute error.
+pub record Relative (a : Float) (x : ℝ) : Type 1 where
+  pub error : ℝ
+  pub Needs : Type 0
+  pub near : Needs → Rel error a x
+
+mod _ {c : Float} {z : ℝ} where
+  -- Any larger error holds too.
+  pub check_relative : (it : Relative c z) (error : ℝ) → it.Needs → it.error ≤ error
+      → Rel error c z
+  unfolding follows
+  check_relative it error needs most =
+      let h = it.near needs in
+      let ax = ≤±-abs z in
+      let sx : 𝟘 ≤ abs z = linear ax (reify atom) in
+      let gap : 𝟘 ≤ error - it.error = linear most (reify atom) in
+      (h.0, linear (h.1 & gap ✕ sx) (reify atom))
+
+  abbrev pub relatively : {e : ℝ} → Rel e c z → Relative c z
+  relatively {e} h = record { error = e; Needs = Unit; near = λ _. h }
+
+-- A float stands for its own value exactly.
+pub Rel-exact : {a : Float} → IsFinite a → Rel 𝟘 a (real a)
+unfolding follows
+Rel-exact finite = (finite, linear tt (reify atom))
+
+abbrev pub exactly : {a : Float} → IsFinite a → Relative a (real a)
+exactly finite = relatively (Rel-exact finite)
+
+mod _ (f : Format) {a b : Float} {x y : ℝ} where
+  pub Rel-mul : {e g : ℝ} → Rel e a x → Rel g b y → tiny ≤ abs (x * y) → abs (x * y) ≤ huge
+      → e + g + e * g ≤ 𝟙
+      → Rel ((e + g + e * g) + bit (prec f) * (whole 9 / 8 + (e + g + e * g))) (Ieee.mul f a b)
+          (x * y)
+  Rel-mul {e} {g} p q low high most =
+      let back = relative_product (real a) x (real b) y e g p.1 q.1 in
+      Rel-round f (mul_rounds f a b p.0 q.0) (rw (abs-mul ℝ_algebra x y) back) low high most
+
+  pub Rel-add : {e g : ℝ} (bound : ℝ) → Rel e a x → Rel g b y → 𝟘 ≤ x → 𝟘 ≤ y → e ≤ bound
+      → g ≤ bound → tiny ≤ x + y → x + y ≤ huge → bound ≤ 𝟙
+      → Rel (bound + bit (prec f) * (whole 9 / 8 + bound)) (Ieee.add f a b) (x + y)
+  unfolding follows
+  Rel-add {e} {g} bound p q sx sy eh ek low high most =
+      let ex = abs_of_nonneg ℝ_algebra x sx in
+      let ey = abs_of_nonneg ℝ_algebra y sy in
+      let sum : 𝟘 ≤ x + y = linear (sx & sy) (reify atom) in
+      let es = abs_of_nonneg ℝ_algebra (x + y) sum in
+      let gh : 𝟘 ≤ bound - e = linear eh (reify atom) in
+      let gk : 𝟘 ≤ bound - g = linear ek (reify atom) in
+      let pa : real a - x ≤± bound * x =
+        linear (p.1 & multiple e (of_≡ ex) & gh ✕ sx) (reify atom) in
+      let pb : real b - y ≤± bound * y =
+        linear (q.1 & multiple g (of_≡ ey) & gk ✕ sy) (reify atom) in
+      let back = relative_sum (real a) x (real b) y bound sx sy pa pb in
+      Rel-round f (add_rounds f a b p.0 q.0) (rw es back) (rw es low) (rw es high) most
+
+-- A cast: one rounding.
+pub Rel-cast : (f : Format) {a : Float} {x e : ℝ} → Rel e a x → tiny ≤ abs x → abs x ≤ huge
+    → e ≤ 𝟙 → Rel (e + bit (prec f) * (whole 9 / 8 + e)) (rounded f a) x
+Rel-cast f {a} p low high most = Rel-round f (cast_rounds f a p.0) p.1 low high most
+
+-- A root: the error carries over, with the root's own tiny slip and one rounding.
+pub Rel-sqrt : (f : Format) {a : Float} {x e : ℝ} → Rel e a x → 𝟘 ≤ x → 𝟘 ≤ e
+    → tiny ≤ bit (prec f) * sqrt x → tiny ≤ sqrt x → sqrt x ≤ huge → e + bit (prec f) ≤ 𝟙
+    → Rel ((e + bit (prec f)) + bit (prec f) * (whole 9 / 8 + (e + bit (prec f))))
+        (Ieee.sqrt f a) (sqrt x)
+unfolding follows
+Rel-sqrt f {a} {x} {e} p sx se slip low high most =
+    let sb : 𝟘 ≤ bit (prec f) = (limits f).0 in
+    let ex = abs_of_nonneg ℝ_algebra x sx in
+    let pa : real a - x ≤± e * x = linear (p.1 & multiple e (of_≡ ex)) (reify atom) in
+    let rest : 𝟘 ≤ 𝟙 - e = linear (most & sb) (reify atom) in
+    let sa : 𝟘 ≤ real a = linear (pa & rest ✕ sx) (reify atom) in
+    let (v, cut, step) = sqrt_rounds f a p.0 sa in
+    let root = relative_sqrt (real a) x e sa sx se pa in
+    let er = abs_of_nonneg ℝ_algebra (sqrt x) (sqrt_nonneg x) in
+    let close : v - sqrt x ≤± (e + bit (prec f)) * sqrt x =
+      linear (cut & root & slip) (reify atom) in
+    Rel-round f step (rw er close) (rw er low) (rw er high) most
+
+-- A quotient a / b, against x r where r is the inverse of y > 0: b's error is at most a half,
+-- doubles under the inverse, and then adds to a's as in a product.
+pub Rel-div : (f : Format) {a b : Float} {x y e g : ℝ} (r : ℝ) → Rel e a x → Rel g b y
+    → 𝟘 ≺ y → 𝟘 ≤ r → r * y ≡ 𝟙 → 𝟘 ≤ g → g ≤ 𝟙 / 2 → tiny ≤ abs (x * r)
+    → abs (x * r) ≤ huge → e + whole 2 * g + e * (whole 2 * g) ≤ 𝟙
+    → Rel ((e + whole 2 * g + e * (whole 2 * g))
+          + bit (prec f) * (whole 9 / 8 + (e + whole 2 * g + e * (whole 2 * g))))
+        (Ieee.div f a b) (x * r)
+unfolding follows
+Rel-div f {a} {b} {x} {y} {e} {g} r p q pos sr ry sg half low high most =
+    let sy : 𝟘 ≤ y = linear pos (reify atom) in
+    let ey = abs_of_nonneg ℝ_algebra y sy in
+    let qb : real b - y ≤± g * y = linear (q.1 & multiple g (of_≡ ey)) (reify atom) in
+    let room : 𝟘 ≤ 𝟙 / 2 - g = linear half (reify atom) in
+    let positive : 𝟘 ≺ real b = linear (qb & room ✕ sy & pos) (reify atom) in
+    let (k, inverse, step) = div_rounds f a b p.0 q.0 λ is_zero. positive (≤_of_≡ _ _ is_zero) in
+    let kb : k * real b ≡ 𝟙 = to_≡ (linear (of_≡ inverse) (reify atom)) in
+    let inv = relative_inverse (real b) y r k g pos sr ry kb sg half qb in
+    let er = abs_of_nonneg ℝ_algebra r sr in
+    let back = relative_product (real a) x k r e (whole 2 * g) p.1 (rw er inv) in
+    Rel-round f step (rw (abs-mul ℝ_algebra x r) back) low high most
+
+mod _ (f : Format) {a b : Float} {x y : ℝ} (h : Relative a x) (k : Relative b y) where
+  -- A product: the errors add, with their product, and one rounding.
+  abbrev pub times_relative : Relative (Ieee.mul f a b) (x * y)
+  times_relative =
+      record
+        { error =
+            (h.error + k.error + h.error * k.error)
+              + bit (prec f) * (whole 9 / 8 + (h.error + k.error + h.error * k.error))
+        ; Needs =
+            h.Needs × k.Needs × (tiny ≤ abs (x * y)) × (abs (x * y) ≤ huge)
+              × (h.error + k.error + h.error * k.error ≤ 𝟙)
+        ; near = λ met. Rel-mul f (h.near met.0) (k.near met.1) met.2 met.3 met.4 }
+
+  -- A sum of two numbers of like (here, positive) sign: the larger error, and one rounding.
+  abbrev pub plus_relative : (bound : ℝ) → Relative (Ieee.add f a b) (x + y)
+  plus_relative bound =
+      record
+        { error = bound + bit (prec f) * (whole 9 / 8 + bound)
+        ; Needs =
+            h.Needs × k.Needs × (𝟘 ≤ x) × (𝟘 ≤ y) × (h.error ≤ bound) × (k.error ≤ bound)
+              × (tiny ≤ x + y) × (x + y ≤ huge) × (bound ≤ 𝟙)
+        ; near = λ met.
+            let (m, n, sx, sy, eh, ek, low, high, most) = met in
+            Rel-add f bound (h.near m) (k.near n) sx sy eh ek low high most }
+
+  -- A quotient, against x r where r is the inverse of y.
+  abbrev pub over_relative : (r : ℝ) → r * y ≡ 𝟙 → Relative (Ieee.div f a b) (x * r)
+  over_relative r ry =
+      let E = h.error + whole 2 * k.error + h.error * (whole 2 * k.error) in
+      record
+        { error = E + bit (prec f) * (whole 9 / 8 + E)
+        ; Needs =
+            h.Needs × k.Needs × (𝟘 ≺ y) × (𝟘 ≤ r) × (𝟘 ≤ k.error)
+              × (k.error ≤ 𝟙 / 2) × (tiny ≤ abs (x * r)) × (abs (x * r) ≤ huge) × (E ≤ 𝟙)
+        ; near = λ met.
+            let (m, n, pos, sr, sg, half, low, high, most) = met in
+            Rel-div f r (h.near m) (k.near n) pos sr ry sg half low high most }
+
+mod _ (f : Format) {a : Float} {x : ℝ} (h : Relative a x) where
+  abbrev pub cast_relative : Relative (rounded f a) x
+  cast_relative =
+      record
+        { error = h.error + bit (prec f) * (whole 9 / 8 + h.error)
+        ; Needs = h.Needs × (tiny ≤ abs x) × (abs x ≤ huge) × (h.error ≤ 𝟙)
+        ; near = λ met. Rel-cast f (h.near met.0) met.1 met.2 met.3 }
+
+  abbrev pub root_relative : Relative (Ieee.sqrt f a) (sqrt x)
+  root_relative =
+      let E = h.error + bit (prec f) in
+      record
+        { error = E + bit (prec f) * (whole 9 / 8 + E)
+        ; Needs =
+            h.Needs × (𝟘 ≤ x) × (𝟘 ≤ h.error) × (tiny ≤ bit (prec f) * sqrt x)
+              × (tiny ≤ sqrt x) × (sqrt x ≤ huge) × (E ≤ 𝟙)
+        ; near = λ met.
+            let (m, sx, se, slip, low, high, most) = met in
+            Rel-sqrt f (h.near m) sx se slip low high most }
+
+-- For example, the square of a product of two f64 values is within 2⁻⁵⁰ of the exact one, as
+-- long as it neither underflows nor overflows.
+pub squared_product : (a b : Float) → IsFinite a → IsFinite b
+    → tiny ≤ abs (real a * real b) → abs (real a * real b) ≤ huge
+    → tiny ≤ abs ((real a * real b) * (real a * real b))
+    → abs ((real a * real b) * (real a * real b)) ≤ huge
+    → let p = Ieee.mul binary64 a b in
+      Rel (bit 50) (Ieee.mul binary64 p p) ((real a * real b) * (real a * real b))
+unfolding follows
+squared_product a b fa fb low high low₂ high₂ =
+    let p = times_relative binary64 (exactly fa) (exactly fb) in
+    check_relative (times_relative binary64 p p) (bit 50)
+      (((tt, tt, low, high, linear tt (reify atom)), (tt, tt, low, high, linear tt (reify atom)),
+        low₂, high₂, linear tt (reify atom)))
+      (linear tt (reify atom))

@@ -10,8 +10,8 @@ from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 from Rattle.lemmas.specs.Floats use IsFinite, le_false, le_true, lt_false, lt_true, rat-neg, real
 from Rattle.lemmas.specs.Prelude use
     Float, In, ap, atom, binary64, down, false, fin, follows, inl, inr, linear, of_≡, rat, refl,
-    true, up, whole_mono,
-    whole, whole-suc, ℕ, ℝ, ℝ_field, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌//◌, ◌≡◌, ◌≤◌, ◌≺◌
+    true, up, whole_mono, whole-mul, suc,
+    whole, whole-suc, ℕ, ℝ, ℝ_field, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≡◌, ◌≤◌, ◌≺◌
 from RattleFloats.Proofs.Fractions use //_le_iff
 from RattleFloats.Proofs.Real use rat_mono, rat_reflects
 from RattleFloats.Value use val
@@ -20,6 +20,7 @@ from RattleSep.Proofs.Ieee.Fits use down_pos
 from reals.Rational.RatLaws use //_nonneg
 use Rattle.plain.crate.needs
 from Rattle.plain.crate.proofs.Tame use wide_finite, wide_value
+from Rattle.plain.specs.Refines use TileHigh, TileLow
 
 -- `a as u32` rounds down, for 0 < a ≤ 2³².
 pub as_word : (a : Float)
@@ -88,3 +89,27 @@ mod _ where
                   rw (way.value-is, w.value-is, w.cast.ensures.value) word.1
             ]
       ]
+
+-- ---- From `Skips` to pixels: what a skipped tile says of the pixel against the box.
+
+-- Left of the first tile: the pixel is at least one short of 16 times where that tile was found,
+pub tile_left : (px n : ℕ) (at : Float) → IsFinite at → TileLow at n → px Nat./ 16 Nat.< n
+    → whole px + 𝟙 ≤ whole 16 * real at
+unfolding follows
+tile_left px n at finite low before =
+    let one : 1 Nat.≤ n = omega in
+    let h = low finite one in
+    let fits : suc px Nat.≤ 16 Nat.* n = omega in
+    let step = whole_mono ℝ (suc px) (16 Nat.* n) fits in
+    linear (step & of_≡ (whole-suc px) & of_≡ (whole-mul 16 n) & h) (reify atom)
+
+-- and at or past the end tile, at least 16 times one short of where that tile was found.
+pub tile_right : (px n count : ℕ) (at : Float) → IsFinite at → TileHigh at count n
+    → n Nat.≤ px Nat./ 16 → px Nat./ 16 Nat.< count → whole 16 * (real at - 𝟙) ≤ whole px
+unfolding follows
+tile_right px n count at finite high past inside =
+    let below : n Nat.< count = omega in
+    let h = high finite below in
+    let fits : 16 Nat.* n Nat.≤ px = omega in
+    let step = whole_mono ℝ (16 Nat.* n) px fits in
+    linear (step & of_≡ (whole-mul 16 n) & h) (reify atom)
