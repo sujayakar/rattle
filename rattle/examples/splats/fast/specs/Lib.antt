@@ -3,3 +3,6 @@
 
 -- What each stage leaves for the next.
 pub mod Stages
+
+-- A tile's pixels against the spec.
+pub mod Tiles

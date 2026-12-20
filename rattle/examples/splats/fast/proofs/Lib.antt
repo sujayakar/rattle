@@ -13,3 +13,9 @@ pub mod Threads
 
 -- `develop`'s offsets.
 pub mod Develop
+
+-- `sort`'s digits.
+pub mod Sort
+
+-- The frame between the stages.
+pub mod Frame

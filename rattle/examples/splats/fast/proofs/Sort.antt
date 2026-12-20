@@ -1,0 +1,135 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `sort`'s digits: at most 3 passes of at most 12 bits.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sort ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Nat use div-lt_iff_lt-mul, div-one, mod-eq_of_lt
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from Rattle.fast.specs.Stages use shown
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+
+-- At most 12 bits a digit: 1 pass of up to 12 bits, 2 of up to 24, or 3 of up to 32.
+pub bins-sort-loop-pass-init {𝓁} : needs.bins-sort-loop-pass-init-goal {𝓁}
+bins-sort-loop-pass-init known =
+    let w = known.width in
+    let b = known.bits in
+    let m = known.mask in
+    let c = known.if-bits-le12 in
+    let wide : (w.result ≤ 12) × (c.passes ≤ 3) =
+      elim c.branch [
+        inl one ↦
+          let e : w.result ≡ (b.result + 1 - 1) / 1 = w.is ∙ ap (λ p. (b.result + p - 1) / p) one.passes-is in
+          (omega (e, div-one (b.result + 1 - 1), one.if-bits-le12.is), omega one.passes-is)
+      | inr more ↦
+          elim more.if-bits.branch [
+            inl two ↦
+              let ps : c.passes ≡ 2 = more.passes-is ∙ two.passes-is in
+              let e : w.result ≡ (b.result + 2 - 1) / 2 = w.is ∙ ap (λ p. (b.result + p - 1) / p) ps in
+              let lt : (b.result + 2 - 1) / 2 < 13 =
+                (div-lt_iff_lt-mul {k = 2} {x = b.result + 2 - 1} {y = 13} omega).1 (omega two.if-bits.is) in
+              (omega (e, lt), omega ps)
+          | inr three ↦
+              let ps : c.passes ≡ 3 = more.passes-is ∙ three.passes-is in
+              let e : w.result ≡ (b.result + 3 - 1) / 3 = w.is ∙ ap (λ p. (b.result + p - 1) / p) ps in
+              let lt : (b.result + 3 - 1) / 3 < 13 =
+                (div-lt_iff_lt-mul {k = 3} {x = b.result + 3 - 1} {y = 13} omega).1 (omega b.is) in
+              (omega (e, lt), omega ps) ] ] in
+    let p : 2 ^ w.result ≤ 2 ^ 12 = two-pow-le-two-pow w.result 12 wide.0 in
+    let r : 2 ^ w.result % 4294967296 ≡ 2 ^ w.result = mod-eq_of_lt (omega p) in
+    let q : 1 * 2 ^ w.result ≡ 2 ^ w.result = omega in
+    (omega, wide.1, wide.0, omega (m.is, r, p, q), refl, refl)
+
+pub bins-sort-overflow_sub-mask {𝓁} : needs.bins-sort-overflow_sub-mask-goal {𝓁}
+bins-sort-overflow_sub-mask known =
+    let w = known.width in
+    let b = known.bits in
+    let c = known.if-bits-le12 in
+    let wide : (w.result ≤ 12) × (c.passes ≤ 3) =
+      elim c.branch [
+        inl one ↦
+          let e : w.result ≡ (b.result + 1 - 1) / 1 = w.is ∙ ap (λ p. (b.result + p - 1) / p) one.passes-is in
+          (omega (e, div-one (b.result + 1 - 1), one.if-bits-le12.is), omega one.passes-is)
+      | inr more ↦
+          elim more.if-bits.branch [
+            inl two ↦
+              let ps : c.passes ≡ 2 = more.passes-is ∙ two.passes-is in
+              let e : w.result ≡ (b.result + 2 - 1) / 2 = w.is ∙ ap (λ p. (b.result + p - 1) / p) ps in
+              let lt : (b.result + 2 - 1) / 2 < 13 =
+                (div-lt_iff_lt-mul {k = 2} {x = b.result + 2 - 1} {y = 13} omega).1 (omega two.if-bits.is) in
+              (omega (e, lt), omega ps)
+          | inr three ↦
+              let ps : c.passes ≡ 3 = more.passes-is ∙ three.passes-is in
+              let e : w.result ≡ (b.result + 3 - 1) / 3 = w.is ∙ ap (λ p. (b.result + p - 1) / p) ps in
+              let lt : (b.result + 3 - 1) / 3 < 13 =
+                (div-lt_iff_lt-mul {k = 3} {x = b.result + 3 - 1} {y = 13} omega).1 (omega b.is) in
+              (omega (e, lt), omega ps) ] ] in
+    let p : 2 ^ w.result ≤ 2 ^ 12 = two-pow-le-two-pow w.result 12 wide.0 in
+    let r : 2 ^ w.result % 4294967296 ≡ 2 ^ w.result = mod-eq_of_lt (omega p) in
+    let q : 1 * 2 ^ w.result ≡ 2 ^ w.result = omega in
+    omega (r, q, two-pow-pos w.result)
+
+pub bins-sort-overflow_sub-span {𝓁} : needs.bins-sort-overflow_sub-span-goal {𝓁}
+bins-sort-overflow_sub-span known =
+    let inv = known.loop-i.invariant in
+    let r = known.requires in
+    let keys = shown 0 known.args.counts.now known.args.keys.old in
+    let some_key = has_some keys 0 (omega (r.visible, known.if-visible-eq0.is)) in
+    let spans = r.spans 0 some_key.0 some_key.1 in
+    let lo = spans.0 in
+    let hi = spans.1 in
+    let i_lt : lo.0 < known.loop-i.i = omega (at_bound known.args.workers.old lo.0 lo.2, known.loop-i-test, known.len-parts.ensures.value) in
+    let j_lt : hi.0 < known.loop-i.i = omega (at_bound known.args.workers.old hi.0 hi.2, known.loop-i-test, known.len-parts.ensures.value) in
+    let a = inv.2 lo.0 lo.1 i_lt lo.2 lo.3 in
+    let b = inv.2 hi.0 hi.1 j_lt hi.2 hi.3 in
+    omega (a.0, lo.4, hi.4, b.1)
+
+-- In the first pass a worker reads whole chunks: chunk j's keys end inside the keys (`chunked`).
+pub bins-sort-closure-1-Fn-call-overflow_mul-from {𝓁} : needs.bins-sort-closure-1-Fn-call-overflow_mul-from-goal {𝓁}
+bins-sort-closure-1-Fn-call-overflow_mul-from known =
+    let first : known.args.self.now.pass.now ≡ 0 = known.if-pass-eq0-2.is in
+    let below : known.loop-j.j < length known.args.self.now.counts.now =
+      elim known.if-pass-eq0.branch [
+        inl way ↦ omega (known.loop-j-test.is, known.part-start.ensures.within, way.value-is,
+          way.len.ensures.value)
+      | inr way ↦ absurd (way.if-pass-eq0.is first)
+      ] in
+    let c = has_some known.args.self.now.counts.now known.loop-j.j below in
+    let fits = known.requires.lower.chunked first known.loop-j.j c.0 c.1 in
+    omega (fits, known.ranges.self-from-length)
+
+pub bins-sort-closure-1-Fn-call-overflow_mul-from-then-pass-eq0 {𝓁} : needs.bins-sort-closure-1-Fn-call-overflow_mul-from-then-pass-eq0-goal {𝓁}
+bins-sort-closure-1-Fn-call-overflow_mul-from-then-pass-eq0 known =
+    let first : known.args.self.now.pass.now ≡ 0 = known.if-pass-eq0-2.is in
+    let below : known.loop-j.j < length known.args.self.now.counts.now =
+      elim known.if-pass-eq0.branch [
+        inl way ↦ omega (known.loop-j-test.is, known.part-start.ensures.within, way.value-is,
+          way.len.ensures.value)
+      | inr way ↦ absurd (way.if-pass-eq0.is first)
+      ] in
+    let c = has_some known.args.self.now.counts.now known.loop-j.j below in
+    let fits = known.requires.lower.chunked first known.loop-j.j c.0 c.1 in
+    omega (fits, known.ranges.self-from-length)
+
+-- One thread's scatter of the first pass reads whole chunks too.
+pub bins-sort-overflow_mul-j {𝓁} : needs.bins-sort-overflow_mul-j-goal {𝓁}
+bins-sort-overflow_mul-j known =
+    let below : known.loop-j.j < length known.args.counts.now =
+      omega (known.loop-j-test.is, known.len.ensures.value) in
+    let c = has_some known.args.counts.now known.loop-j.j below in
+    let fits = known.requires.chunked known.loop-j.j c.0 c.1 in
+    omega (fits, known.ranges.keys-length)
+
+pub bins-sort-overflow_mul-j-then-pass-eq0 {𝓁} : needs.bins-sort-overflow_mul-j-then-pass-eq0-goal {𝓁}
+bins-sort-overflow_mul-j-then-pass-eq0 known =
+    let below : known.loop-j.j < length known.args.counts.now =
+      omega (known.loop-j-test.is, known.len.ensures.value) in
+    let c = has_some known.args.counts.now known.loop-j.j below in
+    let fits = known.requires.chunked known.loop-j.j c.0 c.1 in
+    omega (fits, known.ranges.keys-length)

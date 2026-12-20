@@ -23,6 +23,9 @@ use threads::take;
 ghost { from Rattle.model.specs.May use ◌∈◌ };
 ghost { from Rattle.model.specs.Picture use picture, standard, strict, ◌÷◌ };
 ghost { from Rattle.model.specs.Tame use Tame };
+ghost { from Rattle.fast.specs.Tiles use Gathered };
+ghost { from Rattle.fast.specs.Stages use Binnable, Drawable, Sortable };
+ghost { from native.List use get_elem? };
 
 /// For every tame scene and camera this gives a picture that the spec's strict rules allow, with
 /// a tolerance of one in a thousand (the budget, and the argument for each rule, are in
@@ -85,6 +88,50 @@ where
 pub fn declines(camera: &Camera) -> bool {
     let back = camera.background;
     back.red < 0.0 || back.green < 0.0 || back.blue < 0.0
+}
+
+/// `Frame::sort`'s gather: puts the places in the order of the sorted keys, `places[k]` being the
+/// place of the k-th key's slot, with the places cut into `parts` runs, one a thread.
+#[inline(always)]
+fn gather(from: &[Place], sorted: &[u64], places: &mut [Place], parts: usize)
+    requires { 0 < parts × parts ≤ 16 × length places.old ≤ length sorted.now }
+    requires slots {
+        (k key : ℕ) → k < length places.old → get_elem? sorted.now k ≡ Some key
+        → key % 4294967296 < length from.now
+    }
+    ensures gathered { Gathered from.now sorted.now places.new }
+    ensures same_length { length places.new ≡ length places.old }
+{
+    let visible = places.len();
+    let mut pieces: Vec<&mut [Place]> = Vec::with_capacity(parts);
+    {
+        let mut rest = &mut places[..];
+        let mut i = 0;
+        while i < parts {
+            let (_, count) = bins::part(visible, i, parts);
+            pieces.push(take(&mut rest, count));
+            i += 1;
+        }
+    }
+    threads::each(&mut pieces, &|i: usize, places: &mut &mut [Place]|
+        requires { i < parts.now × visible.now ≤ length sorted.now }
+        requires slots {
+            (k key : ℕ) → k < visible.now → get_elem? sorted.now k ≡ Some key
+            → key % 4294967296 < length from.now
+        }
+    {
+        // Copies of what the closure borrows, so that the stores below can't change them.
+        let (from, sorted) = (from, sorted);
+        let places = &mut **places;
+        let (start, count) = bins::part(visible, i, parts);
+        // The piece is `count` long (`part`'s sums); `each` can't tell the closure that.
+        let count = count.min(places.len());
+        let mut k = 0;
+        while k < count {
+            places[k] = from[(sorted[start + k] & 0xffff_ffff) as usize];
+            k += 1;
+        }
+    });
 }
 
 /// How many threads `render` uses.
@@ -188,7 +235,13 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn new() -> Frame {
+    pub fn new() -> Frame
+        ensures buffers {
+            length result.found_places ≡ length result.found × length result.places ≡ length result.found
+            × length result.keys ≡ length result.found × length result.spare ≡ length result.found
+            × length result.ranges ≡ length result.workers
+        }
+    {
         Frame {
             camera: None,
             threads: 1,
@@ -232,7 +285,22 @@ impl Frame {
     }
 
     /// Projects the scene's Gaussians, with `threads` threads for this and the later stages.
-    pub fn project(&mut self, scene: &Scene, camera: &Camera, threads: u32) {
+    pub fn project(&mut self, scene: &Scene, camera: &Camera, threads: u32)
+        requires size {
+            1 ≤ camera.now.width × camera.now.width ≤ 32768 × 1 ≤ camera.now.height
+            × camera.now.height ≤ 32768
+        }
+        requires buffers {
+            length self.old.found_places ≡ length self.old.found
+            × length self.old.places ≡ length self.old.found
+            × length self.old.keys ≡ length self.old.found × length self.old.spare ≡ length self.old.found
+            × length self.old.ranges ≡ length self.old.workers
+        }
+        ensures ready {
+            Sortable self.new.workers self.new.found_counts self.new.keys self.new.spare
+                self.new.found_places self.new.places self.new.visible
+        }
+    {
         // A `Place` has 4 bits for its worker.
         let threads = threads.max(1).min(16) as usize;
         self.threads = threads;
@@ -353,53 +421,54 @@ impl Frame {
     }
 
     /// Puts the visible splats' places in depth order.
-    pub fn sort(&mut self) {
+    pub fn sort(&mut self)
+        requires ready {
+            Sortable self.old.workers self.old.found_counts self.old.keys self.old.spare
+                self.old.found_places self.old.places self.old.visible
+        }
+        ensures binnable {
+            Binnable self.new.workers self.new.ranges self.new.places self.new.visible
+                self.new.columns self.new.rows
+        }
+    {
         let visible = self.visible;
         // Below about 100000 splats, waking the other threads costs more than they save.
         let parts = if visible < 100_000 { 1 } else { self.workers.len() };
         // The sort reads the bounds of the keys from the workers it is given, so the first holds
         // the bounds over all of them.
+        let (mut low, mut high, mut found) = (self.workers[0].low, self.workers[0].high, self.workers[0].found);
         let mut i = 1;
         while i < self.workers.len() {
             if self.workers[i].found {
-                let (low, high) = (self.workers[i].low, self.workers[i].high);
-                let first = &mut self.workers[0];
-                first.low = if first.found { first.low.min(low) } else { low };
-                first.high = if first.found { first.high.max(high) } else { high };
-                first.found = true;
+                low = if found { low.min(self.workers[i].low) } else { self.workers[i].low };
+                high = if found { high.max(self.workers[i].high) } else { self.workers[i].high };
+                found = true;
             }
             i += 1;
         }
+        let first = &mut self.workers[0];
+        first.low = low;
+        first.high = high;
+        first.found = found;
         let in_spare = bins::sort(&mut self.workers[..parts], &self.found_counts, &mut self.keys, &mut self.spare, visible);
         // Splats in depth order, so that binning reads them in turn.
         let sorted = if in_spare { &self.spare[..] } else { &self.keys[..] };
-        let from = &self.found_places[..];
-        let mut pieces: Vec<&mut [Place]> = Vec::with_capacity(parts);
-        {
-            let mut rest = &mut self.places[..visible];
-            let mut i = 0;
-            while i < parts {
-                let (_, count) = bins::part(visible, i, parts);
-                pieces.push(take(&mut rest, count));
-                i += 1;
-            }
-        }
-        threads::each(&mut pieces, &|i: usize, places: &mut &mut [Place]| {
-            // Copies of what the closure borrows, so that the stores below can't change them.
-            let (from, sorted) = (from, sorted);
-            let places = &mut **places;
-            let (start, count) = bins::part(visible, i, parts);
-            let mut k = 0;
-            while k < count {
-                places[k] = from[(sorted[start + k] & 0xffff_ffff) as usize];
-                k += 1;
-            }
-        });
+        gather(&self.found_places[..], sorted, &mut self.places[..visible], parts);
     }
 
     /// Lists each tile's splats. If there are 2^32 pairs or more, it lists none and the frame is
     /// crowded.
-    pub fn bin(&mut self) {
+    pub fn bin(&mut self)
+        requires binnable {
+            Binnable self.old.workers self.old.ranges self.old.places self.old.visible
+                self.old.columns self.old.rows
+        }
+        ensures drawable {
+            self.new.crowded ≡ false
+            → Drawable self.new.workers self.new.camera self.new.found self.new.starts self.new.list self.new.columns
+                self.new.rows
+        }
+    {
         let pairs = bins::bin(
             &mut self.workers,
             &self.places[..self.visible],
@@ -417,7 +486,14 @@ impl Frame {
     }
 
     /// For debugging: the splats that tile of pixel (px, py) lists, in order, with their fields.
-    pub fn probe(&self, px: u32, py: u32) -> Vec<[f64; 14]> {
+    pub fn probe(&self, px: u32, py: u32) -> Vec<[f64; 14]>
+        requires drawable {
+            self.now.crowded ≡ false
+            × Drawable self.now.workers self.now.camera self.now.found self.now.starts self.now.list
+                self.now.columns self.now.rows
+        }
+        requires inside { px / 16 < self.now.columns × py / 64 < self.now.rows }
+    {
         let t = ((py / TILE) * self.columns + px / WIDE) as usize;
         let mut out = Vec::new();
         let mut i = self.starts[t] as usize;
@@ -446,7 +522,13 @@ impl Frame {
     }
 
     /// Draws the tiles, each thread taking the next tile that no other has.
-    pub fn raster(&mut self) -> Vec<Color> {
+    pub fn raster(&mut self) -> Vec<Color>
+        requires drawable {
+            self.old.crowded ≡ false
+            → Drawable self.old.workers self.old.camera self.old.found self.old.starts self.old.list self.old.columns
+                self.old.rows
+        }
+    {
         let camera = match self.camera {
             Some(c) => c,
             None => return Vec::new(),

@@ -13,7 +13,7 @@ ghost { from native.List use get_elem? };
 /// Calls `work(i, &mut parts[i])` for every i, each on a thread of its own (this one does the
 /// last), and returns once all have returned.
 pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
-    requires { (a : _) → F-Fn.pre work.now a }
+    requires { (i : ℕ) → i < length parts.old → (w : _) → F-Fn.pre work.now (i, w) }
     ensures same_length { length parts.new ≡ length parts.old }
     ensures done {
         (i : ℕ) (a b : W) → get_elem? parts.old i ≡ Some a → get_elem? parts.new i ≡ Some b
@@ -25,7 +25,7 @@ pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
 
 /// `each`, for the parts from `first` on of a larger set.
 fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W], work: &F)
-    requires { (a : _) → F-Fn.pre work.now a }
+    requires { (i : ℕ) → first ≤ i → i < first + length parts.old → (w : _) → F-Fn.pre work.now (i, w) }
     requires { first + length parts.old < 2 ^ 64 }
     ensures same_length { length parts.new ≡ length parts.old }
     ensures done {
@@ -45,7 +45,7 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
     let (low, high) = parts.split_at_mut(middle);
     thread::join(
         move ||
-            requires { (a : _) → F-Fn.pre work.now a }
+            requires { (i : ℕ) → first ≤ i → i < first + length low.old → (w : _) → F-Fn.pre work.now (i, w) }
             requires { first + length low.old < 2 ^ 64 }
             ensures { length low.new ≡ length low.old }
             ensures {
@@ -54,7 +54,10 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
             }
         { each_from(first, low, work) },
         move ||
-            requires { (a : _) → F-Fn.pre work.now a }
+            requires {
+                (i : ℕ) → first + middle ≤ i → i < first + middle + length high.old → (w : _)
+                → F-Fn.pre work.now (i, w)
+            }
             requires { first + middle + length high.old < 2 ^ 64 }
             ensures { length high.new ≡ length high.old }
             ensures {
@@ -69,6 +72,7 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
 #[inline(always)]
 pub fn take<'a, T>(rest: &mut &'a mut [T], len: usize) -> &'a mut [T]
     requires { len ≤ length rest.old.old }
+    ensures lengths { length result.old ≡ len × length rest.new.old + len ≡ length rest.old.old }
 {
     let all = core::mem::take(rest);
     let (part, others) = all.split_at_mut(len);

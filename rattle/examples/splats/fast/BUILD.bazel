@@ -9,6 +9,7 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//examples/splats/facts",
         "//examples/splats/model",
         "//examples/splats/plain",
         "//library/std",

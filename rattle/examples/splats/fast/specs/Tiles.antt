@@ -1,0 +1,148 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The pixel contract of a tile, stated against the spec through `facts/specs/Blending.antt`:
+-- after `draw_all`, each pixel of the tile holds a light L and a light still to come T such that
+-- the spec's strict rules at ε = 1/1000 allow L plus the background times T for the whole order
+-- of the picture (`Shown … T L` with nothing left, or a halt). `develop` then gives a byte that
+-- the spec's `pixel` allows. What a splat must mean for that (`Stands`) is the numerical part of
+-- `project`'s contract; the f32 arithmetic of the rows, the exp and the sums is what a proof of
+-- `draw_all` spends between `Stands` and `Light` (NOTES.md, the error budget).
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.facts.specs.Blending use Shown
+from Rattle.model.specs.May use ◌>>=◌, ◌∈◌
+from Rattle.model.specs.Picture use Rules, gaussian, pixel, strict, ◌÷◌
+from Rattle.model.specs.Space use
+    Vec, clamp, exp, near, real, rgb, whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌⊕◌, ◌⊛◌
+from Rattle.model.specs.Splat use Splat, alpha, distance, project
+from Rattle.model.types use Camera, Color, Rgb, Scene
+from Rattle.fast.types use project-Splat
+from RattleIeee.Float use Float
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The rules, tolerance and cap that `render` keeps (NOTES.md, The rules).
+abbrev pub rules : Rules
+rules = strict (1 ÷ 1000)
+
+abbrev pub ε : ℝ
+ε = 𝟙 / 1000
+
+abbrev pub ceiling : ℝ
+ceiling = whole 99 / 100
+
+-- The footprint as fast stores it: q at pixel centre (px, py), from the centre, the slope of the
+-- centre line, 1 / w and 1 / c.
+abbrev pub fq : project-Splat → (px py : ℝ) → ℝ
+fq s px py =
+    let dy = py - real s.y in
+    let across = px - real s.x - real s.s * dy in
+    across * across * real s.iw + dy * dy * real s.ic
+
+-- α as fast means it, before f32 rounding: e^(8 fade − q/2), capped.
+abbrev pub fα : project-Splat → (px py : ℝ) → ℝ
+fα s px py = clamp 𝟘 ceiling (exp (whole 8 * real s.fade - fq s px py / 2))
+
+-- What a splat of `project` must mean for the Gaussian of index i (FACT q-region, reach, exp,
+-- direction; the budget's project rows): the spec's splat of that Gaussian, whose α fast's
+-- footprint finds to within 10⁻⁶ at every pixel centre, which is at least 1/255 − ε where q < reach
+-- and below 1/255 + ε where not, and whose colour the stored floats hold within ε.
+abbrev pub Stands : Scene → Camera → project-Splat → ℕ → Type 1
+Stands scene camera s i =
+    (sp : Splat) × (sp ∈ (gaussian scene i >>= project camera scene.sh_degree))
+    × near ε sp.color.x (real s.red) × near ε sp.color.y (real s.green)
+    × near ε sp.color.z (real s.blue)
+    × ((px py : ℕ) →
+        near (𝟙 / 1000000) (alpha ceiling sp (distance sp (whole px) (whole py)))
+          (fα s (whole px) (whole py))
+        × (fq s (whole px) (whole py) < real s.reach
+           → 𝟙 / 255 - ε ≤ alpha ceiling sp (distance sp (whole px) (whole py)))
+        × (real s.reach ≤ fq s (whole px) (whole py)
+           → alpha ceiling sp (distance sp (whole px) (whole py)) < 𝟙 / 255 + ε))
+
+-- A Gaussian that every splat of it leaves out of pixel (px, py) by its α.
+abbrev pub Faint : Scene → Camera → ℕ → (px py : ℕ) → Type 1
+Faint scene camera i px py =
+    (sp : Splat) → sp ∈ (gaussian scene i >>= project camera scene.sh_degree)
+    → alpha ceiling sp (distance sp (whole px) (whole py)) < 𝟙 / 255 + ε
+
+-- The tile's Gaussians `picks`, in their order, are `order` without Gaussians that are faint at
+-- (px, py).
+abbrev pub Thins : Scene → Camera → (px py : ℕ) → (order picks : List ℕ) → Type 1
+Thins _ _ _ _ [] [] = Unit {1}
+Thins scene camera px py [] (_ ∷ _) = Unit {1} → ⊥
+Thins scene camera px py (i ∷ order) [] = Faint scene camera i px py × Thins scene camera px py order []
+Thins scene camera px py (i ∷ order) (j ∷ picks) =
+    ((i ≡ j) × Thins scene camera px py order picks)
+    ⊎ (Faint scene camera i px py × Thins scene camera px py order (j ∷ picks))
+
+-- The Gaussians of a tile's list, through `index`, which gives each slot of the frame's splats
+-- its Gaussian.
+abbrev pub gaussians_of : (ℕ → ℕ) → List ℕ → List ℕ
+gaussians_of _ [] = []
+gaussians_of index (k ∷ rest) = index k ∷ gaussians_of index rest
+
+-- What `draw_all` needs: each listed splat stands for its Gaussian, and at every pixel of the
+-- tile the list's Gaussians are the picture's order without faint ones.
+abbrev pub TileInput :
+    Scene → Camera → (order : List ℕ) → (ℕ → ℕ) → List project-Splat → List ℕ
+    → (x0 y0 columns rows : ℕ) → Type 1
+TileInput scene camera order index splats list x0 y0 columns rows =
+    ((k id : ℕ) → get_elem? list k ≡ some id → (s : project-Splat) → get_elem? splats id ≡ some s
+        → Stands scene camera s (index id))
+    × ((c r : ℕ) → c Nat.< columns → r Nat.< rows
+        → Thins scene camera (x0 Nat.+ c) (y0 Nat.+ r) order (gaussians_of index list))
+
+-- Lane `lane` of vector k of a tile's array.
+abbrev pub Lane : List (List Float) → (k lane : ℕ) → Float → Type 0
+Lane vectors k lane x = (v : List Float) × (get_elem? vectors k ≡ some v) × (get_elem? v lane ≡ some x)
+
+-- The light the spec allows for the whole order, from L so far and T to come: nothing is left
+-- of the order, or the rules let the pixel halt.
+abbrev pub Ends : Scene → Camera → (px py : ℕ) → List ℕ → (T : ℝ) (L : Vec) → Type 1
+Ends scene camera px py order T L =
+    (rest : List ℕ) × Shown rules ε ceiling scene camera (whole px) (whole py) order T L rest
+    × ((rest ≡ []) ⊎ rules.halt ε T)
+
+-- A channel as the tile holds it: within 1/1024 of the light where that is at most 2 (the f32
+-- sums, at most 4.3·10⁻⁴ of it), and above 3/2 where the light is above 2 (the pixel saturates).
+abbrev pub Channel : ℝ → Float → Type 0
+Channel light x = (light ≤ whole 2 → near (𝟙 / 1024) light (real x))
+    × (whole 2 < light → 𝟙 + 𝟙 / 2 < real x)
+
+-- What `draw_all` leaves: pixel (c, r) of the tile is lane c % 8 of vector 64 (c / 8) + r, whose
+-- light so far and light to come end the spec's blend within the f32 error (FACT stop, sums).
+abbrev pub Light :
+    Scene → Camera → (order : List ℕ) → (x0 y0 columns rows : ℕ)
+    → (left red green blue : List (List Float)) → Type 1
+Light scene camera order x0 y0 columns rows left red green blue =
+    (c r : ℕ) → c Nat.< columns → r Nat.< rows
+    → (T : ℝ) × (L : Vec) × Ends scene camera (x0 Nat.+ c) (y0 Nat.+ r) order T L
+      × ((x : Float) → Lane left (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → near (T / 4096 + 𝟙 / 1099511627776) T (real x))
+      × ((x : Float) → Lane red (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.x x)
+      × ((x : Float) → Lane green (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.y x)
+      × ((x : Float) → Lane blue (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.z x)
+
+-- A background that `render` draws itself: no channel below 0 (`declines` sends the others to plain).
+abbrev pub Unsigned : Rgb → Type 0
+Unsigned background = (𝟘 ≤ real background.red) × (𝟘 ≤ real background.green) × (𝟘 ≤ real background.blue)
+
+-- What `develop` gives: pixel (x0 + c, top + y0 + r) of the picture, at its place in `out`
+-- (whose first row is the picture's row `top`), is one that the spec's pixel allows.
+abbrev pub Developed :
+    Scene → Camera → (order : List ℕ) → (top x0 y0 columns rows : ℕ) → List Color → Type 1
+Developed scene camera order top x0 y0 columns rows out =
+    (c r : ℕ) → c Nat.< columns → r Nat.< rows → (color : Color)
+    → get_elem? out ((y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c) ≡ some color
+    → color ∈ pixel rules ε ceiling scene camera order ((top Nat.+ y0 Nat.+ r) Nat.* camera.width Nat.+ x0 Nat.+ c)
+
+-- `Frame::sort`'s gather: the k-th place is the place of the k-th key's slot.
+abbrev pub Gathered : {A : Type 0} → List A → (sorted : List ℕ) → List A → Type 0
+Gathered from sorted places =
+    (k key : ℕ) → get_elem? sorted k ≡ some key → (p : _) → get_elem? places k ≡ some p
+    → get_elem? from (key Nat.% 4294967296) ≡ some p

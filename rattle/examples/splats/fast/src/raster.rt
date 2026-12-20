@@ -24,6 +24,9 @@ use model::{Color, Rgb};
 ghost { from Rattle.fast.specs.Stages use Finite };
 ghost { from Rattle.fast.types use project-Splat as SplatOf };
 ghost { from native.List use get_elem? };
+ghost { from Rattle.fast.specs.Tiles use Developed, Light, TileInput, Unsigned };
+ghost { from Rattle.model.types use Camera as CameraOf, Scene as SceneOf };
+ghost { from std.List use List };
 
 /// Vectors in a row of the tile (columns of vectors), and in the tile.
 const ACROSS: usize = (WIDE / 8) as usize;
@@ -167,9 +170,20 @@ impl Tile {
 
     /// Draws the splats of `list`, in order, over the tile at (x0, y0) with `columns` by `rows`
     /// of its pixels in the picture.
-    pub fn draw_all(&mut self, splats: &[Splat], list: &[u32], x0: u32, y0: u32, columns: u32, rows: u32)
+    pub fn draw_all<level l>(&mut self, splats: &[Splat], list: &[u32], x0: u32, y0: u32, columns: u32, rows: u32)
+    where
+        l >= 1,
+        logic l
         requires { columns ≤ 16 × 1 ≤ rows × rows ≤ 64 }
-        requires finite { (k : ℕ) (s : SplatOf) → get_elem? splats.now k ≡ Some s → Finite s }
+        requires finite {
+            (k id : ℕ) (s : SplatOf) → get_elem? list.now k ≡ Some id → get_elem? splats.now id ≡ Some s
+            → Finite s
+        }
+        ensures pixels {
+            (scene : SceneOf) (camera : CameraOf) (order : List ℕ) (index : ℕ → ℕ)
+            → TileInput scene camera order index splats.now list.now x0 y0 columns rows
+            → Light scene camera order x0 y0 columns rows self.new.left self.new.red self.new.green self.new.blue
+        }
     {
         self.start(columns, rows);
         let lanes = f32x8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
@@ -222,9 +236,10 @@ impl Tile {
             // Rows are taken eight at a time from the top one, so that most splats need one go.
             let (first, last) = (top as u32, bottom as u32);
             // Which vectors of which rows the splat reaches: bit 4 r + v. A vector is drawn where
-            // the lane nearest the centre line is within the span, by f32 arithmetic; this only
-            // chooses the vectors, whose lanes then decide for themselves, so an error here can
-            // only drop lanes at the edge of the region (FACT vectors in NOTES.md).
+            // the lane nearest the centre line is within the span, by f32 arithmetic on a line
+            // that is near the exact one; this only chooses the vectors, whose lanes then decide
+            // for themselves, so an error here can only drop lanes at the edge of the region
+            // (FACT vectors in NOTES.md).
             let centre = round32(splat.x - fx0);
             let ic = f32x8::splat(splat.ic);
             let reach = f32x8::splat(splat.reach);
@@ -257,6 +272,16 @@ impl Tile {
                 dy2.mul_add(eighth, fade).copy_to_slice(&mut bases[at..]);
                 j += 1;
             }
+            // Where the splat's centre line stays near the tile, the rows' numbers in f32 are
+            // within 2^-13 pixel of the exact ones (FACT rows in NOTES.md); elsewhere the centre
+            // line is worked out in f64, row by row, both to choose the vectors and to draw.
+            let far = (splat.x - fx0).abs() + splat.s.abs() * (top - (splat.y - fy0)).abs().max((bottom - (splat.y - fy0)).abs());
+            let close = far < 256.0;
+            if !close {
+                // Far off, centre and s·dy can each be 10^9 pixels and cancel, so the f32 line
+                // above can be pixels off: choose the vectors again from the f64 line.
+                far_reached(splat, fx0, fy0, first, last, &spans, &mut reached);
+            }
             // Rows past the last are no part of the splat or of the tile (TILE is at most 64).
             let below = if last >= 63 { !0u64 } else { (1u64 << (last + 1)) - 1 };
             let mut any = 0;
@@ -272,11 +297,9 @@ impl Tile {
             }
             let scale = f32x8::splat(splat.iw * (-1.0 / 16.0));
             let (red, green, blue) = (f32x8::splat(splat.red), f32x8::splat(splat.green), f32x8::splat(splat.blue));
-            // Where the splat's centre line stays near the tile, the rows' numbers in f32 are
-            // within 2^-13 pixel of the exact ones (FACT rows in NOTES.md); elsewhere they are
-            // worked out in f64, row by row.
-            let far = (splat.x - fx0).abs() + splat.s.abs() * (top - (splat.y - fy0)).abs().max((bottom - (splat.y - fy0)).abs());
-            if far < 256.0 {
+            // Close, the rows' numbers set up above are drawn with; far, they are worked out
+            // again in f64, row by row.
+            if close {
                 let mut v = 0;
                 while v < ACROSS {
                     let mut m = reached[v];
@@ -314,11 +337,21 @@ impl Tile {
 
     /// Writes the tile's pixels, with the background behind them, into `out`, rows of `width`
     /// pixels each, from its row y0 on.
-    pub fn develop(&self, out: &mut [Color], width: u32, x0: u32, y0: u32, columns: u32, rows: u32, background: Rgb)
+    pub fn develop<level l>(&self, out: &mut [Color], width: u32, x0: u32, y0: u32, columns: u32, rows: u32, background: Rgb)
+    where
+        l >= 1,
+        logic l
         requires { rows ≤ 64 }
         requires fits {
             x0 + columns ≤ width × y0 + rows ≤ 32768 × width ≤ 32768
             × (y0 + rows) * width ≤ length out.old
+        }
+        ensures pixels {
+            (scene : SceneOf) (camera : CameraOf) (order : List ℕ) (top : ℕ)
+            → camera.width ≡ width → camera.background ≡ background
+            → Unsigned background
+            → Light scene camera order x0 (top + y0) columns rows self.now.left self.now.red self.now.green self.now.blue
+            → Developed scene camera order top x0 y0 columns rows out.new
         }
     {
         let mut r = 0;
@@ -348,6 +381,36 @@ impl Tile {
             }
             r += 1;
         }
+    }
+}
+
+/// Which vectors of the rows `first` to `last` of the tile a splat far off reaches, as in
+/// `draw_all`, but from the centre line of each row worked out in f64 and rounded once. `spans`
+/// holds the rows' spans from `first` on. Kept out of line: it is rarely taken, and inline it
+/// slows the common route.
+#[cold]
+#[inline(never)]
+fn far_reached(splat: &Splat, fx0: f64, fy0: f64, first: u32, last: u32, spans: &[f32; 8 * GROUPS], reached: &mut [u64; ACROSS]) {
+    let mut v = 0;
+    while v < ACROSS {
+        reached[v] = 0;
+        v += 1;
+    }
+    let mut row = first;
+    // A tile has at most 64 rows; the second test only keeps the shift below in range.
+    while row <= last && row < 64 {
+        let span = spans[(row - first) as usize];
+        let line = round32((splat.x - fx0) + splat.s * ((row as f64 + fy0) - splat.y));
+        let mut v = 0;
+        while v < ACROSS {
+            let start = (8 * v) as f32;
+            let near = (start - line).max(line - (start + 7.0)).max(0.0);
+            if 0.0 < span && near * near < span {
+                reached[v] |= 1u64 << row;
+            }
+            v += 1;
+        }
+        row += 1;
     }
 }
 

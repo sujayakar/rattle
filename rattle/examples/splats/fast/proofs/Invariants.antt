@@ -6,7 +6,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.given
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from Rattle.fast.types use Worker
+from native.List use get_elem?
+from std.Option use some
+from std.Bool use true
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+
 from native.List use length
 from std.Path use ◌≡◌
 
@@ -18,4 +24,100 @@ raster-impl-Tile-develop = record {
       × (length now.out.old ≡ length now.args.out.old);
   loop-lane = λ now. (now.r < now.rows) × (length now.line.old ≡ now.columns)
       × (length now.out.old ≡ length now.args.out.old);
+}
+
+-- `far_reached` walks the rows from `first`, below 64.
+abbrev pub raster-far_reached {𝓁} : given.raster-far_reached-given {𝓁, _}
+raster-far_reached = record {
+  loop-v = λ now. ⊤;
+  loop-row = λ now. now.first ≤ now.row;
+  loop-v-then-row-lt64 = λ now. (now.first ≤ now.row) × (now.row < 64);
+}
+
+-- `sort`'s digits have at most 12 bits, and its shifts stay below 32.
+abbrev pub bins-sort {𝓁} : given.bins-sort-given {𝓁, _}
+bins-sort = record {
+  loop-pass = λ now. (now.pass ≤ now.passes) × (now.passes ≤ 3) × (now.width ≤ 12)
+      × (now.mask < 4096) × (length now.keys.old ≡ length now.args.keys.old)
+      × (length now.spare.old ≡ length now.args.spare.old);
+  loop-i = λ now. (now.i ≤ now.parts) × (now.workers.old ≡ now.args.workers.old)
+      × ((j : ℕ) (w : Worker) → j < now.i → get_elem? now.workers.old j ≡ some w → w.found ≡ true
+          → (now.low ≤ w.low) × (w.high ≤ now.high));
+  loop-d = λ now. ⊤;
+  loop-j = λ now. ⊤;
+  loop-ws = λ now. length now.runs + length now.ws.old ≡ now.parts;
+  loop-d-2 = λ now. length now.runs ≡ now.parts;
+  loop-i-2 = λ now. (now.i ≤ now.parts) × (length now.runs ≡ now.parts);
+}
+
+-- `Frame::sort` folds the workers' bounds into locals, which then bound every worker that found
+-- splats.
+abbrev pub impl-Frame-sort {𝓁} : given.impl-Frame-sort-given {𝓁, _}
+impl-Frame-sort = record {
+  loop-i = λ now. (1 ≤ now.i) × (now.i ≤ length now.self.old.workers) × (now.self.old ≡ now.args.self.old)
+      × ((j : ℕ) (w : Worker) → j < now.i → get_elem? now.self.old.workers j ≡ some w → w.found ≡ true
+          → (now.found ≡ true) × (now.low ≤ w.low) × (w.high ≤ now.high));
+}
+
+-- `Frame::raster` deals out rows of tiles: `order` holds row numbers, `owner` worker numbers,
+-- and each load stays below 2^33 a row dealt.
+abbrev pub impl-Frame-raster {𝓁} : given.impl-Frame-raster-given {𝓁, _}
+impl-Frame-raster = record {
+  loop-r = λ now. (now.r ≤ now.rows_count) × (length now.order ≡ now.r)
+      × ((j x : ℕ) → get_elem? now.order j ≡ some x → x < now.rows_count);
+  loop-r-2 = λ now. (now.r ≤ now.rows_count) × (length now.weights ≡ now.r)
+      × (length now.order ≡ now.rows_count)
+      × ((j x : ℕ) → get_elem? now.order j ≡ some x → x < now.rows_count);
+  loop-k = λ now. (1 ≤ now.k) × (length now.weights ≡ now.rows_count)
+      × (length now.order ≡ now.rows_count)
+      × ((j x : ℕ) → get_elem? now.order j ≡ some x → x < now.rows_count);
+  loop-m = λ now. (now.m ≤ now.k) × (now.k < length now.order) × (length now.weights ≡ now.rows_count)
+      × (length now.order ≡ now.rows_count)
+      × ((j x : ℕ) → get_elem? now.order j ≡ some x → x < now.rows_count);
+  loop-k-2 = λ now. (now.k ≤ length now.order) × (length now.weights ≡ now.rows_count)
+      × (length now.order ≡ now.rows_count) × (length now.owner ≡ now.rows_count)
+      × (length now.load ≡ now.threads)
+      × ((j x : ℕ) → get_elem? now.order j ≡ some x → x < now.rows_count)
+      × ((j x : ℕ) → get_elem? now.owner j ≡ some x → x < now.threads)
+      × ((j x : ℕ) → get_elem? now.load j ≡ some x → x ≤ now.k * 8589934592);
+  loop-i = λ now. (now.least < now.i) × (now.i ≤ now.threads) × (length now.load ≡ now.threads);
+  loop-workers = λ now. length now.parts + length now.workers.old ≡ now.threads;
+  loop-r-3 = λ now. (now.r ≤ now.rows_count) × (length now.owner ≡ now.rows_count)
+      × ((j x : ℕ) → get_elem? now.owner j ≡ some x → x < length now.parts);
+  loop-i-2 = λ now. ⊤;
+  loop-j = λ now. ⊤;
+}
+
+-- `gather` cuts the places into `part`'s runs: what is left starts at run i's start.
+abbrev pub gather {𝓁} : given.gather-given {𝓁, _}
+gather = record {
+  loop-i = λ now. (now.i ≤ now.parts) × (length now.pieces ≡ now.i)
+      × (length now.rest.old + now.visible * now.i / now.parts ≡ now.visible);
+}
+
+-- `Frame::project` keeps one list of ranges a worker, and deals out whole chunks: what is left
+-- of each buffer starts at chunk j.
+abbrev pub impl-Frame-project {𝓁} : given.impl-Frame-project-given {𝓁, _}
+impl-Frame-project = record {
+  loop-self = λ now. length now.self.old.ranges ≡ length now.self.old.workers;
+  loop-self-2 = λ now. (length now.self.old.ranges ≡ length now.self.old.workers)
+      × (now.threads ≤ length now.self.old.workers);
+  loop-i = λ now. (now.i ≤ now.threads) × (length now.parts ≡ now.i)
+      × (length now.workers.old + now.i ≡ now.threads) × (length now.ranges.old + now.i ≡ now.threads);
+  loop-j = λ now. (now.j ≤ now.chunks) × (length now.parts ≡ now.threads)
+      × (length now.splats.old + min now.n (now.j * 2048) ≡ now.n)
+      × (length now.places.old + min now.n (now.j * 2048) ≡ now.n)
+      × (length now.keys.old + min now.n (now.j * 2048) ≡ now.n)
+      × (length now.counts.old + now.j ≡ now.chunks);
+  loop-j-2 = λ now. ⊤;
+}
+
+-- `bin` keeps one start a tile and one past the last.
+abbrev pub bins-bin {𝓁} : given.bins-bin-given {𝓁, _}
+bins-bin = record {
+  loop-t = λ now. (now.t ≤ now.tiles) × (length now.starts.old ≡ now.tiles + 1);
+  loop-i = λ now. (now.i ≤ now.parts) × (now.sum ≤ 4294967295 + now.i * 4294967296);
+  loop-i-2 = λ now. now.i ≤ now.parts;
+  loop-row = λ now. ⊤;
+  loop-ws = λ now. ⊤;
 }

@@ -101,11 +101,11 @@ threshold at 9). This is what `fast` spends:
 
 | slack | spent by | bound |
 |---|---|---|
-| α within ε | Rows in f32. On the fast path (`far < 256`) the centre line is off by Δ ≤ 5·2⁻¹⁶ px (FACT rows), so α is off by at most 0.61 Δ / √w ≤ 1.1 Δ ≈ 1·10⁻⁴, because w ≥ 0.3. | 1·10⁻⁴ |
+| α within ε | Rows in f32. On the close route (`far < 256`) the centre line is off by Δ ≤ 5·2⁻¹⁶ px where \|dy\| < 2²⁴ and Δ ≤ 2·10⁻⁴ px above (FACT rows), so α is off by at most 0.61 Δ / √w ≤ 1.1 Δ ≈ 1·10⁻⁴, or 2.2·10⁻⁴ for an upright needle reaching 2²⁴ rows, because w ≥ 0.3. | 2.2·10⁻⁴ |
 | | the camera-space centre m = R·pos + t by compensated sums (FACT centre): within half an ulp of each mᵢ, so the end-on needle's cancellation costs nothing; what is left is the footprint's own f64 rounding, the Jacobian's row through Rᵀ and the quaternion's rows, which the study in plain/NOTES.md ("Conditioning") found at up to 2.5·10⁻⁷ in α on tame needles (a rough count of the roundings allows about 10⁻⁶). Before, m was a plain f64 sum, off by up to 2·2⁻⁵³·4096, and α by up to 3·10⁻³ (`bench/tools/cex.py`: `loud`, `dim`) | 1·10⁻⁶ (by search, not proved) |
 | | exp as P(y)⁸ (FACT exp): relative 8.9·10⁻⁶ where y ≥ −0.5725 and absolute 1.9·10⁻⁶ below, plus f32 rounding of about 12 operations | 1·10⁻⁵ |
 | | the footprint `w, iw, ic, reach` stored as f32: q is off by a relative 2·10⁻⁷. The opacity is folded into the exponent as fade = ln(o)/8 in f32: the `ln` error (2·10⁻⁷) and the rounding of fade (≤ 2⁻²⁵, as \|fade\| < 0.7) move α by a relative 2·10⁻⁷ + 8·2⁻²⁵ ≈ 4.4·10⁻⁷ | 1·10⁻⁶ |
-| | the off-tile path (f64 per row, then the line rounded to f32 in tile coordinates): Δ ≤ ulp(16 + 3√w)/2 | 2·10⁻⁶ |
+| | the far route (f64 per row, then the line rounded to f32 in tile coordinates, for the choice of vectors and the drawing alike): Δ ≤ ulp(16 + 3√w)/2 | 2·10⁻⁶ |
 | colour within ε | SH in f64 with FMA, rounded once to f32: relative 6·10⁻⁸ of the colour | ≤ ε while \|c\| ≤ 16384 (see below) |
 | | the view direction Rᵀm/\|Rᵀm\| in f64 is within 10⁻¹⁰ of the spec's (FACT direction); the 15 harmonics past the first have gradients that sum to under 20 on the unit sphere, and Tame bounds each coefficient by 4096 | 1·10⁻⁵ |
 | order (strict: relative 2⁻²²) | the f32 of the f64 depth: relative 2⁻²³ + 10⁻¹⁰ (above). In the capped mode, read as standard's absolute ε: a step of at most 2⁻¹⁰ < ε below depth 16384; Tame bounds depths below about 11197 | relative 2⁻²³ (absolute 9.8·10⁻⁴) |
@@ -160,8 +160,10 @@ early stop (`--nostop`).
     reach = min(9, 2 ln(255 o)); at q ≥ 9 − ε only the standard rules allow a skip.
 - **reach.** 255·o ≥ e^4.5 ⇔ 2 ln(255 o) ≥ 9. `ln` (an atanh series after taking out the power of 2) is within 2·10⁻⁷ on [1, 256). Any reach within [exact − 0.45, exact + 0.58] would satisfy the spec at ε = 10⁻³. That slack is not used.
 - **exp.** On y ∈ [−0.5725, 0], P(y) = 0.99999899 + 0.99991989 y + 0.49893129 y² + 0.16152750 y³ + 0.03118809 y⁴ is within a relative 1.1·10⁻⁶ of e^y. So P(y)⁸ is within 8.9·10⁻⁶ of e^{8y}. Here y = fade − q/16 with fade = (ln(255 o) − ln 255)/8 ≤ 0, so that e^{8y} = o e^{−q/2} = α. Inside the region q < 2 ln(255 o), so y > −(ln 255)/8 = −0.6927, in both modes (up to f32 rounding); on [−0.6927, −0.5725], P(y)⁸ is within a relative 4.6·10⁻⁴ but an absolute 1.9·10⁻⁶ of e^{8y}, since e^{8y} < 0.011 there. The range is the one the earlier code, which multiplied by o after the exp, had uncapped; folding o in only moves the capped mode's low-opacity lanes into the part already covered. Lanes with q ≥ reach are masked to α = 0 before P can leave the range.
-- **rows.** On the fast path, |x − x0| + |s|·max|dy| < 256. The rows of a group are dy = (row − y) in f32, then line = centre + s·dy and base = fade − dy²·ic/16 in f32 (one FMA). Each is off by at most 5·2⁻¹⁶ px from the f64 value for the line, and the base by 4u·(\|fade\| + dy²·ic/16).
-- **vectors.** A vector of a row is skipped only if, in f32, the lane nearest the centre line has dx² ≥ span, or the row has t ≤ 0. Such a lane's q is within a relative 10⁻⁶ of reach, so a skip can only drop a threshold event. Vectors are only a choice of work; each lane decides for itself.
+- **rows.** `draw_all` takes a splat by one of two routes, chosen by far = |x − x0| + |s|·max|dy| over the splat's rows in the tile (f64).
+  - Close (far < 256): the rows of a group are dy = f32(first − y) + lane, then line = centre + s·dy and base = fade − dy²·ic/16 in f32 (one FMA). dy is off by at most ulp(dy) where |dy| < 2²⁴, and by at most 7 + ulp(dy)/2 ≤ 2⁻²¹|dy| above (the lane is lost in the rounding there; an upright needle can have |dy| up to about 4·10⁹ with s ≈ 0). With |centre| < 256 and |s·dy| < 256 the line is off by at most 5·2⁻¹⁶ px where |dy| < 2²⁴, and by at most 2⁻¹³ + 4·2⁻¹⁶ ≤ 2·10⁻⁴ px in all; the base by 4u·(\|fade\| + dy²·ic/16) plus the relative 2⁻²⁰ of dy²·ic that dy's error carries.
+  - Far (far ≥ 256): the line of each row is worked out in f64 from x − x0, s and the row, and rounded once to f32, both to choose the vectors and to draw them; the span and base of each drawn row likewise. Off by ulp(16 + 3√w)/2 in tile coordinates. (Before the fix in round five's fourth part, the vectors were chosen from the f32 line of the close route, which loses pixels when centre and s·dy are each about 10⁷ or more and cancel: `cex.py`'s `far`.)
+- **vectors.** A vector of a row is skipped only if, in f32, the lane nearest the centre line has dx² ≥ span, or the row has t ≤ 0. The line is the route's own (close: within 2·10⁻⁴ px; far: the f64 line rounded), so such a lane is within that of where its q is reach; t and span take dy from f32 (above), off by a relative 2⁻²⁰ of dy²·ic ≤ reach. So the lane's q is within a relative 2·10⁻⁶ of reach (α within 10⁻⁷ of 1/255), and a skip can only drop a threshold event. Vectors are only a choice of work; each lane decides for itself. The rows are chosen from hy in f32 (relative 2⁻²⁴): a row left out has dy²·ic ≥ reach (1 − 2⁻²³), so q ≥ that too.
 - **centre.** m = R·pos + t, each row by `exact_row` (`exact_row4` lane by lane): R, pos and t
   hold f32s, so the three products are exact in f64, and the four terms are summed with TwoSum
   (s + e = a + b exactly, barring overflow: `facts/specs/Sums.antt`, `two_sum_steps`, stated over the operators' contracts so that `two_sum` and each lane of `two_sum4` can cite it as written; `f32_product_real` there gives the products exactly, and `sum_relative` the last addition, which is how plain's `exact_row` is proved within half an ulp) and the errors added
@@ -190,6 +192,7 @@ early stop (`--nostop`).
   - A splat's box covers the pixel centres within (x ± hx, y ± hy), with hx = √(a·reach), hy = √(c·reach), and a margin of 0.001 px. A splat whose box holds no pixel centre is dropped.
   - A box one tile wide or one tile high meets its region in every tile it covers, so all of them are listed.
   - Otherwise, for each row of tiles, the region's x-extent over the dy interval of that row's pixel centres is found at clamp(±widest). Here widest = b·√(reach/a), and x ± (s dy ± √(w(reach − dy²/c))) is concave in dy. The extent is widened by 0.001 px.
+  - Far centres (checked for |x|, |y| up to about 4·10⁹ px, round five's fourth part). The box and the extents are in f64 from x, y, s: at 4·10⁹ an f64 step is 5·10⁻⁷ px, and x + s·dr cancels to within a few of those, well inside the 0.001 px margin. widest is rounded to f32, a relative 2⁻²⁴ (up to about 240 px of dy at 4·10⁹), which looks dangerous, since a needle's rightmost point is sharp in dy; but the chords of an ellipse at a fixed x have their midpoints on the diameter through its rightmost point, so the region scaled by k = 1 − 2⁻²³ about the centre has its rightmost point in the band at a dy that the rounded widest still covers: what is dropped has q ≥ reach (1 − 2⁻²²), threshold events. hy as f32 clamps the band the same way (relative 2⁻²⁴). The box takes the f64 reach while the lanes take the f32 one; the extra sliver has q ≥ the exact reach, where the spec may leave the splat out.
 - **order.**
   - Keys are the bits of the f32 of the f64 depth, which rise with the value for positive floats.
   - The sort is stable, with ties in scene order. It sorts on (key − least key) with passes of ≤ 12 bits.
@@ -580,6 +583,287 @@ gone.
   what the next reads.
 - `sort`'s and `bin`'s returns: loop invariants of the histograms and the scatters (FACT shares),
   then the permutation (as `plain`'s `arrange`) and the order.
+
+### Round five, second part: `part`, the gather, the tile's pixel contract, the plan of `render`
+
+**`each` asks for less.** `threads::each` now requires `F-Fn.pre work (i, w)` only for
+i < length parts (it was every i), and still proves its `ensures done`. So a closure may require
+`i < parts`: the gather's and the sort's histogram closure do. `bins::part` requires i < parts,
+computes in u128 (n·(i + 1) can't overflow), and ensures start = n·i / parts,
+start + count = n·(i + 1) / parts ≤ n. Its 5 goals are closed (by `auto`). Same bytes; time within
+noise (part runs a few times a pass).
+
+**The gather** is now its own function, `gather(from, sorted, places, parts)` in `lib.rt`
+(`#[inline(always)]`, the same code), with `ensures gathered { Gathered from sorted places }`
+(`places[k]` is `from[slot of sorted[k]]`) and `same_length`, requiring 0 < parts ≤ 16, room in
+`sorted`, and every slot inside `from`. Open: its return (1) and 2 goals on the pieces' lengths,
+and 3 bound goals in its closure, which need the pieces' lengths (the sums of `part`) carried
+into the closure.
+
+**The tile's pixel contract** (`specs/Tiles.antt`), stated on `draw_all` and `develop`, both now
+`<level l>` (the statements are in `Type 1`):
+
+- `Stands scene camera s i`: splat `s` stands for Gaussian i: the spec's splat of i exists,
+  the stored colours are within ε of its colour, and at every pixel centre fast's α
+  (`fα` = clamp(e^{8·fade − fq/2}) with `fq` = (dx − s·dy)²/w + dy²/c from the stored floats)
+  is within 10⁻⁶ of the spec's α, at least 1/255 − ε where fq < reach, and below 1/255 + ε where
+  not. This is the numerical half of `project`'s contract, not yet in `Projected`.
+- `TileInput … order index splats list x0 y0 columns rows`: each listed splat `Stands` for its
+  Gaussian (`index` gives each slot of the frame its Gaussian), and at each pixel of the tile the
+  list's Gaussians are the picture's `order` with only Gaussians removed that are faint there
+  (`Thins`).
+- `draw_all` ensures `pixels`: for every scene, camera, order and index with `TileInput`, the
+  tile's lanes satisfy `Light`: each pixel has a T and an L that end the spec's strict blend at
+  ε = 1/1000 for the whole order (`Ends`: `facts`' `Shown … T L rest` with rest empty or
+  `halt ε T`), its `left` lane within T/4096 + 2⁻⁴⁰ of T, and each colour lane `Channel`
+  (within 1/1024 of L where L ≤ 2, above 3/2 where L > 2).
+- `develop` ensures `pixels`: given `Light` for the tile at picture row `top + y0`, the
+  camera's width and background, and a background with no channel below 0 (`Unsigned`), each
+  byte it writes is one that the spec's `pixel` allows (`Developed`).
+
+**`render`'s proof, as the stage contracts compose** (what is left is the per-stage work):
+
+1. `declines` → `plain::render`: its `strict (1/1000000)` picture is a `strict (1/1000)` one
+   (a lemma: `picture (strict a) ⊆ picture (strict b)` for a ≤ b, as ε is any up to the
+   tolerance). The same for `wild` and `crowded`.
+2. `Frame::project` (to state): the `Projected` of each chunk, composed by `each`'s `done`, plus
+   an `index : slot → Gaussian` (rising within a chunk), `Stands` for each visible splat, and
+   `Boxed`, `Counted`, `Spans` for `bin` and `sort`.
+3. `bins::sort` gives `Sorts`; `gather` gives `Gathered`; the order of the picture is
+   `gaussians_of index (slots of the sorted keys)`, and `Order (strict ε) ε scene camera order`
+   follows from FACT order and the near plane.
+4. `bins::bin` gives `Bins`; with FACT bins, a place that does not `meets` a tile is faint at
+   all its pixels, so each tile's list gives `Thins`, hence `TileInput`.
+5. `Frame::raster`: each row of tiles runs `draw_all` then `develop`; `each`'s `done` composes
+   the rows' `Developed` into every pixel of the picture, which is `each (w·h) (pixel …)`, so
+   `picture (strict (1 ÷ 1000))` with ε = 1/1000, ceiling 0.99.
+
+What was missing for that chain: the `Frame` invariant that carries 2 → 3 → 4 → 5 (now stated,
+below: `Sortable`, `Binnable`, `Drawable`), `Frame::project`'s contract, and the proofs of each
+stage's `returns`. Nothing here was found false.
+
+**Per FACT, the lemma it turns into** (to be stated in `fast/specs` beside `Tiles.antt`, or in
+`facts` for the ones that are not fast's):
+
+- *q-region*: for a splat whose stored w, iw, ic, s, x, y, reach are the f32 of the exact
+  footprint (relative 2·10⁻⁷), `fq < reach → 1/255 − ε ≤ alpha` and `reach ≤ fq → alpha <
+  1/255 + ε` (the last two parts of `Stands`), with `facts/specs/Footprint.antt` for det and
+  q = (dx − s dy)²/w + dy²/c.
+- *reach*: `ln` of `project` within 2·10⁻⁷ on [1, 256) after the power of 2 is taken out; so
+  `real reach` within 4·10⁻⁷ of 2 ln(255 o), and `real fade` within 4.4·10⁻⁷·|ln o| + 2⁻²⁵ of
+  ln(o)/8.
+- *exp*: for y ∈ [−0.6927, 0], |P(y)⁸ − e^{8y}| ≤ 8.9·10⁻⁶ e^{8y} + 1.9·10⁻⁶, and the f32
+  evaluation of P (Horner, 4 FMAs) then 3 squarings within 12 u of P(y)⁸.
+- *rows*: on the fast path (|x − x0| + |s|·max|dy| < 256), each lane of `line` is within
+  5·2⁻¹⁶ of x − x0 + s·dy and `base` within 4u(|fade| + dy²·ic/16) of fade − dy²·ic/16; so the
+  lane's α within 1.1·10⁻⁴ of `fα`.
+- *vectors*: a vector skipped by the f32 test (nearest lane's dx² ≥ span, or t ≤ 0) has every
+  lane with fq ≥ reach(1 − 10⁻⁶), hence α < 1/255 + ε: a skip by `Faint`.
+- *centre*: `exact_row` / `exact_row4` within half an ulp of R·pos + t (as plain's, from
+  `facts/specs/Sums.antt`).
+- *direction*: the computed Rᵀm/|Rᵀm| within 10⁻¹⁰ of the spec's direction, and so the colour
+  within 20·4096·10⁻¹⁰ + the f32 rounding of the colour (≤ ε while |c| ≤ 16384): the colour
+  parts of `Stands`.
+- *bins*: for a place of `project`, `meets ranges p tx ty ≡ false` → every pixel centre of tile
+  (tx, ty) has fq ≥ reach (the concavity of the extent in dy, the 0.001 px margin); this makes
+  `Bins` into `Thins`.
+- *order*: equal or rising f32 keys of two splats give depths with d₁ ≤ d₂ (1 + 2⁻²³ + 10⁻¹⁰), so
+  `rules.before` of strict; with the stable sort, `Pairwise Before order`.
+- *shares*: the lengths of the `take`n parts are the sums of `part` (structural; `part`'s new
+  `ensures` is the base).
+- *counts*: `project_all` ensures `counts.new[t] = counts.old[t] + #{its places that meet t}`;
+  summed over chunks and workers, `Counted`.
+- *stop*: a vector forgotten by `settle` has `left < STOP` in every lane, so T ≤ left (1 + 1.5·10⁻⁴)
+  < 10⁻⁴ + ε: `halt ε T` of strict, which `Ends` takes.
+- *sums*: with at most 2377 splats drawn at a pixel, the f32 `left` is within a relative
+  1.4·10⁻⁴ of T and each channel within 4.3·10⁻⁴·L of L: `Light`'s bounds.
+- *develop*: if v (the f32 of colour + left·bg) is within 0.0019 of the light, then
+  ⌊255·clamp(v, 0, 1) + 1/2⌋ ∈ `develop ε light`; `Light` and `Unsigned` give that bound.
+
+### Round five, third part: the frame's invariants between the stages
+
+`Frame` has no type invariant: what holds of its fields changes from stage to stage. So each
+stage method carries it as a contract, stated in `specs/Stages.antt`, and `draw` passes it on:
+
+| between | predicate | `ensures` on | `requires` on | at the call in `draw` |
+|---|---|---|---|---|
+| project → sort | `Sortable` | `Frame::project` (open) | `Frame::sort` | closed by `auto` |
+| sort → bin | `Binnable` | `Frame::sort` (open) | `Frame::bin` | closed by `auto` |
+| bin → raster | `crowded ≡ false → Drawable` | `Frame::bin` (open) | `Frame::raster` | closed by `auto` (after `if frame.crowded`) |
+
+- `Sortable workers counts keys spare from places visible`: 1 to 16 workers; `visible` visible
+  keys (`shown`) with room in the keys, spare keys and places; `Spans` over all the workers; each
+  visible key's slot inside the found places; and each chunk's visible keys inside the keys
+  (j·2048 + counts[j] ≤ length keys), which `bins::sort` now requires (`chunked`) and passes to
+  its histogram closure for the first pass, with `visible ≤ length from` for the later ones;
+  that closes 7 of `sort`'s and 5 of the closure's bound and overflow goals, and invariants on
+  the runs' loops (one `Scatter` a worker) 3 more of `sort`'s (its `loop-pass`
+  invariant also keeps the keys' and spare keys' lengths; the four j·2048 goals are answered in
+  `proofs/Sort.antt` with `has_some` on `counts`).
+- `Binnable workers ranges places visible columns rows`: 1 to 16 workers, columns·rows < 2³¹,
+  visible ≤ length places, and `Boxed` and `Counted` over the first `visible` (sorted) places.
+- `Drawable workers camera found starts list columns rows`: 1 to 16 workers; a camera of
+  1..32768 by 1..32768 pixels (`Tame`'s bounds) in `columns` × `rows` tiles of 16 × 64;
+  columns·rows < 2³¹; columns·rows + 1 starts, rising (between any two), each at most the list's
+  length; each listed id inside `found`, and each listed splat `Finite`.
+- `Frame::project` now also requires the camera's size (1..32768 each way), which `draw` gets
+  from `Tame` by `auto`; it closes the 5 overflow goals on the tile counts.
+
+What is proved at the calls, from these (by proof, in `proofs/Frame.antt`, not by reading):
+
+- `bins::sort`'s `spans`, for both `parts = 1` and `parts = all`: `Frame::sort` now folds the
+  workers' bounds into locals and writes worker 0 once (same work; the loop has the invariant
+  that the locals bound every worker before i that found splats), and the answer shows that
+  worker 0 of the slice `sort` is given covers each visible key: `LendsTo`, `set`, `at_take`.
+- `gather`'s `slots`: each of the first `visible` sorted keys is a visible key (the `Perm` of
+  `Sorts`, through `moves_to`), so its slot is inside the found places (`Sortable`).
+- `bins::sort`'s `parts`, `visible`, `room`, the `..parts` and `..visible` slices, and
+  `gather`'s sizes: by `auto` from `Sortable`.
+- `bins::bin`'s `parts`, `size`, `boxed`, `counted` and the `..visible` slice: by `auto` from
+  `Binnable`. So `Boxed` and `Counted` hold at the call **given** `Binnable`, which is
+  `Frame::sort`'s stated, open `ensures`: proving that needs `Sortable` to carry the places'
+  facts (each visible slot's place `Boxed`, and `Counted` over the visible places in slot
+  order), then `Gathered` with the `Perm` of `Sorts` (the length of `listed` is the same for a
+  permutation of the places: `listed_length` in `proofs/Frame.antt`, proved, not yet used).
+- `Frame::raster`: from `Drawable` and new loop invariants (row numbers below `rows`, worker
+  numbers below `threads`, each load ≤ k·2³³ after k rows dealt, the parts' count), 28 of its
+  39 goals close; `loop-r`, the insertion sort's swap (`loop-m`) and the dealing loop
+  (`loop-k-2`: `resize` of an empty vector gives `count` zeros, through `all_equal`, and a `set`
+  keeps the bounds) are answered in `proofs/Frame.antt` (`Below`, `AtMost`, `pushed_below`,
+  `set_below`, `set_at_most`, `zeros`). Open: the pixels' `take` (the rest's length is
+  (height − 64 r)·width: a product the tactic does not do), 9 goals of the drawing closure (each
+  part's rows need a `requires` on the closure saying ty < rows and the pixels' length), and the
+  sum of the tiles' stats (u64; a count of lanes, which needs a bound per tile).
+- `draw_all`'s `finite` now asks only for the splats that `list` names (all it reads), which
+  `Drawable` gives.
+- `threads::take` ensures the lengths of both parts (proved by `auto`), which closes 9 `take`
+  goals in `project`, `gather` and `raster`.
+- `Frame::project` requires that the per-slot buffers (`found`, `found_places`, `places`, `keys`,
+  `spare`) have one length and that there is one list of ranges per worker; `Frame::new`
+  ensures it (all empty), and `draw` gets it by `auto`. With invariants on its five loops (one
+  ranges list a worker; the parts dealt; what is left of each buffer starts at chunk j,
+  `length + min n (2048 j) ≡ n`), 10 of its 16 goals close. Open: 4 goals of the projecting
+  closure (the same `each` limit as below), the sum of the chunks' counts, and `ready`.
+- `gather`: an invariant on the pieces' loop (`length rest + visible·i/parts ≡ visible`) closes
+  its `take` and `each` goals; its closure now requires `visible ≤ length sorted` and the slots
+  (which `gather`'s `slots` gives), and caps `count` by the piece's length once a call
+  (`count.min(places.len())`: the two are equal, `each` can't tell the closure so). Its three
+  bound goals are closed (one answered in `proofs/Frame.antt`, `bit_and-two-pow-sub-one`). Open:
+  `Gathered` only.
+
+**What `each` should say next.** `each` requires the closure's precondition at every `w`, not
+at `parts[i]`, so no closure can ask for something of its own part (the raster's rows and pixels'
+lengths, the projecting chunks' lengths). Narrowing it to `get_elem? parts.old i ≡ Some w →
+pre (i, w)` (and `each_from`'s to `pre (first + i, w)`) is the next step; it reaches the two
+`join` closures (`at_take`, and `drop` for the high half) and every caller. Tried and backed
+out (for lack of time, not because it failed): stated that way, `auto` leaves `each_from`'s
+`work` and `join` preconditions (2, answerable as `done` is) and one goal in each caller whose
+closure requires i < parts (`at_bound` on the piece), 156 goals against 151 at the time, before any closure
+gains from it.
+
+Goals after this part (`dev.sh`, whole crate): **114 in 15 functions** (227 at the start of
+round five's second part, 212 before this third part).
+
+| function | goals | what they need |
+|---|---|---|
+| `draw_all` | 43 | 24 NaN (a copy-loop invariant on `chunk`, then `RattleSep.Proofs.Ieee.Nan`'s `sub_finite`, `finite_mul_finite`, with range bounds for sums), 6 overflows, 5 f32→f64, 4 bounds, 2 float→int, `pixels` |
+| `bins::bin` | 28 | 19 of its closure (`each`, above), the bands' `at` and `count` (5: a `loop-row` invariant), the list's `take`, the starts rising, `Bins` |
+| `bins::sort` | 10 | the histograms' prefix sums (the sum, the runs' `take`), the scatter closure (6, `each`), `Sorts` (2) |
+| `Frame::raster` | 11 | the pixels' `take`, 9 of the drawing closure (`each`, above), stats sum |
+| sort's histogram closure | 2 | the digit (permutation across passes), the histogram's count |
+| `Frame::project` | 6 | 4 of the closure (`each`), the counts' sum, `ready` |
+| `scatter_runs`, `scatter` | 4, 3 | the digit's histogram bounds |
+| `render`, `render_capped`, `gather`, `Frame::sort`, `Frame::bin`, `project_all`, `develop` | 1 each | their stated stage contract (`returns`) |
+
+Proved this part: `Frame::sort`'s calls (`Spans` for both `parts`, `slots`), the merge-loop
+invariant, `Frame::bin`'s call to `bins::bin` (all four clauses, from `Binnable`), `draw`'s
+calls (all of `Sortable`, `Binnable`, `Drawable`, `buffers`, the camera's size, from the
+callees' `ensures` and `Tame`), `threads::take`'s lengths, `Frame::new`'s `buffers`, the gather
+closure, the loop invariants of `Frame::project` (5 loops), `Frame::raster` (9 loops),
+`gather` (1), `bins::sort`'s runs (3) and pass (the keys' lengths), and `bins::bin`'s starts and
+sums (3: one start a tile and one more, the u64 sum below 2³² + i·2³², which with `bin` now
+requiring at most 16 workers closes 5 of its goals), and all of `Frame::probe` (the demo's debugging reader, which now requires
+`crowded ≡ false`, `Drawable` and a pixel inside the tiles; its 15 goals close by `auto`).
+Stated only: `Sortable` (`Frame::project`'s `ready`), `Binnable` (`Frame::sort`'s
+`binnable`), `Drawable` (`Frame::bin`'s `drawable`), `Gathered`. Nothing found false.
+
+A caution on the stated ones. They hold for the frames that `draw` builds, but each stage's
+`ensures` needs facts that the previous predicate does not yet carry, so it cannot be proved
+from its own `requires` until the chain is extended (by adding, not by weakening):
+`Frame::sort`'s `binnable` needs `columns·rows < 2³¹` and the visible places' `Boxed` and
+`Counted` facts in `Sortable`; `Frame::bin`'s `drawable` needs the camera's size, each visible
+place's id inside `found`, and each such splat `Finite` in `Binnable`. A frame that satisfied
+only `Binnable` with, say, a 40000-pixel camera would not give `Drawable`. Round six should
+carry them: `project` knows all of them (its camera `requires`, `Projected`).
+
+Timing. Same bytes as before these contract changes, except `Frame::sort`'s fold (a loop over
+at most 16 workers, once a frame) and the gather closure's `min` (once a thread): gate 52/52 at
+1 and 2 threads, `cex.py` 0 misses for fast and plain. A/B against the round-four build
+(`abn.py`, alternating, CPUs 0–1), 5 rounds, round four / after `part` / final, total ms:
+synth_small 4.96 / 4.89 / 4.94 (1 thread), 3.58 / 3.66 / 3.58 (2); bicycle 226.2 / 214.4 /
+222.9 (1), 123.6 / 120.0 / 117.9 (2); synth_big 303.1 / 300.1 / 302.9 (1), 173.4 / 168.4 / 181.9
+(2). That last one did not repeat: in 7 rounds of synth_big at 2 threads, once 167.4 against
+178.1, then (round four against two copies of the final binary) 166.4 against 164.3 and 162.2,
+with the two copies 1.3% apart. So the cost is within noise. An earlier reading of `sort` 4–5%
+slower at 1 thread did not repeat either (39.0 / 38.4 / 38.1 ms above).
+
+### Round five, fourth part: far needles (a bug, fixed)
+
+**`fast::render` broke its contract on a tame scene**, without taking a fallback. The scene is
+`cex.py`'s `far`, found by the proof of `plain`: a side-on needle (scale 2875) whose centre is
+4.1·10⁷ pixels left of the picture and 2.7·10⁷ below, crossing it. At (48, 8) fast drew 8 (the
+background) where 113–116 is allowed at 10⁻³, and at (49, 8) 8 where 46–48 is; plain gives 114
+and 47. A search over that family (`proof-scratch/round9/fasttest.py fast 2`) missed in 9 of
+its first 89 scenes, with centres 9.1·10⁶ to 1.7·10⁹ pixels off, and in 14 of the first 101.
+
+Cause (diagnosed with `proof-scratch/round9/diag/sel.py`, rerun here on `far` at (48, 8);
+confirmed in that changing only the choice of vectors removes every miss): `draw_all` chose the vectors a splat reaches from the f32 line
+centre + s·dy, with `centre = f32(x − x0)` and `s`, `dy` in f32. With x − x0 and s·dy each about
+4·10⁷ (f32 steps of 4), they cancel to a line off by pixels: −4.0 where the f64 line is −0.505,
+so a vector inside the needle's 3.2-pixel half-width was dropped. The f64 route (`far ≥ 256`)
+drew such rows correctly, but only the vectors the f32 choice had kept. FACT vectors claimed the
+choice could only drop threshold lanes, leaning on FACT rows' bound, which holds only for
+far < 256.
+
+Fix (`raster.rt`): after the f32 choice, a splat with far ≥ 256 has its vectors chosen again by
+`far_reached`, from each row's line in f64 rounded once (the line the far route draws with), and
+the same spans. The common route's code is as it was; `far` is now worked out for every splat
+before the masks rather than after, and `far_reached` is kept out of line and cold, since inline
+it cost 5% of the raster stage. FACT rows and FACT vectors above now say what holds on each
+route, including the upright needle (s ≈ 0, |dy| up to about 4·10⁹ with far < 256), where dy in
+f32 loses its lane and the close line is off by up to 2·10⁻⁴ px, not 5·2⁻¹⁶ (α within 2.2·10⁻⁴,
+still inside the budget).
+
+The other f32 or far-sensitive steps, for centres up to about 4·10⁹ pixels off:
+
+| place | safe? | why |
+|---|---|---|
+| `project`'s box (x ± hx, y ± hy, 0.001 px margin) | yes | f64; an f64 step at 4·10⁹ is 5·10⁻⁷ px. It uses the f64 reach; the lanes use the f32 one, and the sliver between has q ≥ the exact reach |
+| `columns`, the tile columns of each row of tiles | yes | f64 from x, y, s; x + s·dr cancels to within a few f64 steps. `widest` is rounded to f32 (up to 240 px of dy at 4·10⁹, against a needle's rightmost point that is sharp in dy), but by the chord argument in FACT bins what that drops has q ≥ reach (1 − 2⁻²²) |
+| `draw_all`'s rows, from `hy` in f32 | yes | a row left out has dy²·ic ≥ reach (1 − 2⁻²³), so q is at least that |
+| `draw_all`'s t and span, from dy in f32 | yes | relative errors only: dy off by 2⁻²¹ of itself, t by 2⁻²⁰·reach; threshold lanes only |
+| `draw_all`'s line on the close route | yes | far < 256 bounds both terms; 2·10⁻⁴ px at worst (FACT rows) |
+| `draw_all`'s line for the choice of vectors, far route | **no, fixed** | the bug above |
+| `draw_all`'s line, span and base on the far route | yes | f64 per row, rounded once in tile coordinates |
+| `bins::bin` | yes | integer only (tile boxes and `columns` from `project`) |
+| the keys | yes | the depth, not the position |
+
+Checks: `cex.py` (the worktree's, with `far`) 0 misses for fast and plain, and main's `cex3` 0
+for both; the family search, run on CPUs 0–1 against this build: 0 misses in all 101 scenes (57 of which draw something), including the 14 that missed; a second search
+with the needle's tip in the picture (the case `widest` matters for; `fast-proof-scratch/ftip.py fast 1 100`, the same family with q at the picture within about 100 px of the tip): 0 misses in 91 scenes, 45 drawing something, 12 of those with the needle longer than 10⁷ px. Gate 52/52 at 1
+and 2 threads; the 26 bench pictures are byte-identical to the build before the fix (no bench
+splat takes the far route's new choice, as expected). A/B at 1 thread, 7 rounds, round four /
+before the fix / after, ms: bicycle raster 123.3 / 122.7 / 126.1, total 217.7 / 214.5 / 220.5;
+saint-germain raster 84.2 / 84.6 / 86.2, total 130.2 / 130.2 / 131.8. So the raster stage is
+about 2.5% slower and the total about 1.3%. The cost is the `far` test, now made for every
+splat a tile lists (before, only for those that reached a vector), and the call's place in the
+loop; with `far_reached` inline it was 5–6% of the raster stage, and out of line but not `cold`
+3%.
+
+Goals: `far_reached` adds 7, all NaN (`x − x0`, `row + y0`, `s·dy`, the sums), the same family
+as `draw_all`'s 24, which need the splat `Finite` with range bounds; its loops are proved
+(`first ≤ row < 64`). The guard `row < 64` in its loop never cuts (rows are below 64), and
+spares `draw_all` a float-to-integer requires.
 
 ## The spec, from a fast renderer's side
 

@@ -9,6 +9,7 @@
 use Prim.Native.Nat as Nat
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.fast.types use Worker, project-Place, project-Splat
+from Rattle.model.types use Camera
 from RattleFloats.Value use IsFinite
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -124,3 +125,46 @@ Counted workers ranges places columns rows =
     ((i : ℕ) (w : Worker) → get_elem? workers i ≡ some w → columns * rows ≤ length w.counts)
     × ((tx ty : ℕ) → tx < columns → ty < rows
         → tally workers (ty * columns + tx) ≡ length (listed ranges places tx ty))
+
+-- What `Frame::project` leaves for `Frame::sort` (the frame's invariant between the two): the
+-- workers, at most 16 (a place has 4 bits for its worker); the visible keys, `visible` of them,
+-- with room for them in the keys, the spare keys and the places; the workers' bounds over them;
+-- each visible key's slot inside the found places; and each chunk's visible keys inside the keys.
+abbrev pub Sortable :
+    List Worker → (counts keys spare : List ℕ) → (from places : List project-Place) → ℕ → Type 0
+Sortable workers counts keys spare from places visible =
+    (0 < length workers) × (length workers ≤ 16)
+    × (length (shown 0 counts keys) ≡ visible)
+    × (visible ≤ length keys) × (visible ≤ length spare) × (visible ≤ length places)
+    × Spans workers (shown 0 counts keys)
+    × ((k key : ℕ) → get_elem? (shown 0 counts keys) k ≡ some key → slot key < length from)
+    × ((j c : ℕ) → get_elem? counts j ≡ some c → j * chunk + c ≤ length keys)
+
+-- What `Frame::sort` leaves for `Frame::bin` (the frame's invariant between the two): 1 to 16
+-- workers, and the places' facts over the first `visible` places, which are now in depth order.
+abbrev pub Binnable :
+    List Worker → List (List ℕ) → List project-Place → (visible columns rows : ℕ) → Type 0
+Binnable workers ranges places visible columns rows =
+    (0 < length workers) × (length workers ≤ 16) × (columns * rows < 2 ^ 31)
+    × (visible ≤ length places)
+    × Boxed ranges (take visible places) columns rows
+    × Counted workers ranges (take visible places) columns rows
+
+-- What `Frame::bin` leaves for `Frame::raster` (the frame's invariant between the two): one to
+-- 16 workers; a tame camera's size (`Tame`), in `columns` by `rows` tiles; one start per tile and
+-- one past the last, rising, inside the list; and each listed id a finite splat.
+abbrev pub Drawable :
+    List Worker → Option Camera → List project-Splat → (starts list : List ℕ) → (columns rows : ℕ)
+    → Type 0
+Drawable workers camera found starts list columns rows =
+    (0 < length workers) × (length workers ≤ 16)
+    × ((c : Camera) → camera ≡ some c
+        → (1 ≤ c.width) × (c.width ≤ 32768) × (1 ≤ c.height) × (c.height ≤ 32768)
+          × (columns ≡ (c.width + 16 - 1) / 16) × (rows ≡ (c.height + 64 - 1) / 64))
+    × (columns * rows < 2 ^ 31)
+    × (length starts ≡ columns * rows + 1)
+    × ((t u a b : ℕ) → t ≤ u → get_elem? starts t ≡ some a → get_elem? starts u ≡ some b → a ≤ b)
+    × ((t a : ℕ) → get_elem? starts t ≡ some a → a ≤ length list)
+    × ((k id : ℕ) → get_elem? list k ≡ some id → id < length found)
+    × ((k id : ℕ) (s : project-Splat) → get_elem? list k ≡ some id → get_elem? found id ≡ some s
+        → Finite s)

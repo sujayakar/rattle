@@ -1,0 +1,294 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The frame's invariants between the stages, at the calls.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Frame ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ∥∥₁_elim
+from std.Bool use cond
+from native.Bridge use le_prop
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use length-append, length-replicate, length-set, length-take_of_le, replicate
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from Rattle.core.specs.Traits.Clone use Appends, Equal, all_equal, or_itself
+use std.List.Permᴰ
+from std.Option use some
+from std.Bool use true
+from native.List use get_elem?, length, set, take, drop
+from Rattle.fast.types use Worker
+from Rattle.fast.specs.Stages use listed, meets, shown, top
+from Rattle.fast.types use project-Place
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_same, at_take
+
+pub impl-Frame-sort-sort-in_spare-requires-clause-spans {𝓁} : needs.impl-Frame-sort-sort-in_spare-requires-clause-spans-goal {𝓁}
+impl-Frame-sort-sort-in_spare-requires-clause-spans known k key at =
+    let r = known.requires.ready in
+    let inv = known.loop-i.invariant in
+    let workers = known.args.self.old.workers in
+    let first = known.borrow-first.new in
+    let parts = known.if-visible-lt100000.parts in
+    -- Worker 0, after the fold, is the first of the workers that `sort` is given.
+    let x0 : known.deref_mut-first.result.old ≡ workers = known.deref_mut-first.ensures.before in
+    let x1 : known.deref_mut.result.old ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.before in
+    let x2 : known.deref_mut-first.result.new ≡ known.borrow-deref_mut.new = known.deref_mut-first.ensures.after in
+    let x3 : known.index.result.old ≡ take parts known.deref_mut.result.old = known.index.ensures.value.0 in
+    let some_parts : 0 < parts =
+      elim known.if-visible-lt100000.branch [
+        inl one ↦ omega (one.parts-is)
+      | inr all ↦ omega (all.parts-is, all.len-parts.ensures.value, r.0)
+      ] in
+    let in0 : 0 < length known.deref_mut-first.result.old = omega (ap length x0, r.0) in
+    let e0 : get_elem? known.index.result.old 0 ≡ some first =
+      ap (λ l. get_elem? l 0) x3
+      ∙ at_take known.deref_mut.result.old parts 0 some_parts
+      ∙ ap (λ l. get_elem? l 0) (x1 ∙ sym x2 ∙ known.end-value)
+      ∙ at_set_same known.deref_mut-first.result.old 0 first in0 in
+    let f_found : first.found ≡ known.loop-i.found = ap (λ w. w.found) known.end-first in
+    let f_low : first.low ≡ known.loop-i.low = ap (λ w. w.low) known.end-first in
+    let f_high : first.high ≡ known.loop-i.high = ap (λ w. w.high) known.end-first in
+    -- The key, among the visible keys as `Sortable` names them.
+    let ks : shown 0 known.deref-5.result.now known.deref_mut-2.result.old
+        ≡ shown 0 known.args.self.old.found_counts known.args.self.old.keys =
+      ap (λ c. shown 0 c known.deref_mut-2.result.old) known.deref-5.ensures.value
+      ∙ ap (λ ks. shown 0 known.args.self.old.found_counts ks) known.deref_mut-2.ensures.before in
+    let at2 = ap (λ l. get_elem? l k) (sym ks) ∙ at in
+    let spans = r.6 k key at2 in
+    let lo = spans.0 in
+    let hi = spans.1 in
+    let done : length workers ≤ known.loop-i.i = omega (known.loop-i-test.is, known.len.ensures.value) in
+    let i_lt : lo.0 < known.loop-i.i = omega (at_bound workers lo.0 lo.2, done) in
+    let j_lt : hi.0 < known.loop-i.i = omega (at_bound workers hi.0 hi.2, done) in
+    let a = inv.3 lo.0 lo.1 i_lt lo.2 lo.3 in
+    let b = inv.3 hi.0 hi.1 j_lt hi.2 hi.3 in
+    ( (0, first, e0, f_found ∙ a.0, omega (f_low, a.1, lo.4))
+    , (0, first, e0, f_found ∙ b.0, omega (f_high, b.2, hi.4)) )
+
+-- Each of the first `visible` sorted keys is a visible key (`Sorts`' permutation), whose slot is
+-- inside the found places (`Sortable`).
+pub impl-Frame-sort-gather-requires-clause-slots {𝓁} : needs.impl-Frame-sort-gather-requires-clause-slots-goal {𝓁}
+impl-Frame-sort-gather-requires-clause-slots known k key k_lt at =
+    let r = known.requires.ready in
+    let visible = known.args.self.old.visible in
+    let spare = known.deref_mut-3.result.new in
+    let keys = known.deref_mut-2.result.new in
+    let p0 : known.index-3.result.old ≡ take visible known.deref_mut-4.result.old = known.index-3.ensures.value.0 in
+    let p1 : known.deref_mut-4.result.old ≡ known.args.self.old.places = known.deref_mut-4.ensures.before in
+    let len_p : length known.index-3.result.old ≡ visible =
+      ap length (p0 ∙ ap (take visible) p1) ∙ length-take_of_le visible known.args.self.old.places r.5 in
+    let k_vis : k < visible = omega (k_lt, len_p) in
+    -- The keys that the places are gathered by are the buffer that `sort` names.
+    let named : known.if-in_spare.sorted.now ≡ cond known.sort-in_spare.result spare keys =
+      elim known.if-in_spare.branch [
+        inl way ↦
+          ap (λ s. s.now) way.sorted-is ∙ ap (λ s. s.now) way.index-sorted.ensures.value
+          ∙ way.deref-then-in_spare.ensures.value ∙ sym known.deref_mut-3.ensures.after
+          ∙ sym (ap (λ b. cond b spare keys) way.if-in_spare.is)
+      | inr way ↦
+          ap (λ s. s.now) way.sorted-is ∙ ap (λ s. s.now) way.index-sorted-else-in_spare.ensures.value
+          ∙ way.deref-else-in_spare.ensures.value ∙ sym known.deref_mut-2.ensures.after
+          ∙ sym (ap (λ b. cond b spare keys) way.if-in_spare.is)
+      ] in
+    let at2 : get_elem? (take visible (cond known.sort-in_spare.result spare keys)) k ≡ some key =
+      at_take (cond known.sort-in_spare.result spare keys) visible k k_vis
+      ∙ ap (λ l. get_elem? l k) (sym named) ∙ at in
+    let ks : shown 0 known.deref-5.result.now known.deref_mut-2.result.old
+        ≡ shown 0 known.args.self.old.found_counts known.args.self.old.keys =
+      ap (λ c. shown 0 c known.deref_mut-2.result.old) known.deref-5.ensures.value
+      ∙ ap (λ ks. shown 0 known.args.self.old.found_counts ks) known.deref_mut-2.ensures.before in
+    let from : known.index-2.result.now ≡ known.args.self.old.found_places =
+      ap (λ s. s.now) known.index-2.ensures.value ∙ known.deref-6.ensures.value in
+    ∥∥₁_elim known.sort-in_spare.ensures.stage.0 le_prop (λ d.
+      let back = moves_to (Permᴰ.symm d) k key at2 in
+      let seen = ap (λ l. get_elem? l back.0) (sym ks) ∙ back.1 in
+      let inside = r.7 back.0 key seen in
+      omega (inside, ap length from))
+
+-- ---- `Frame::raster`'s lists of row and worker numbers stay below a bound.
+
+abbrev Below : List ℕ → ℕ → Type 0
+Below list b = (j x : ℕ) → get_elem? list j ≡ some x → x < b
+
+pushed_below : (list : List ℕ) (x b : ℕ) → x < b → Below list b → Below (list ++ [ x ]) b
+pushed_below [] x b small _ zero y found = let same : x ≡ y = grind only found in omega (small, same)
+pushed_below [] _ _ _ _ (suc _) _ found = absurd (grind only found)
+pushed_below (_ ∷ _) _ _ _ all zero y found = all zero y found
+pushed_below (_ ∷ rest) x b small all (suc j) y found =
+    pushed_below rest x b small (λ j' y'. all (suc j') y') j y found
+
+set_below : (list : List ℕ) (i v b : ℕ) → v < b → Below list b → Below (set list i v) b
+set_below list i v b small all j y found =
+    elim (at_set list i j v found) [
+      inl same ↦ omega (small, same.1)
+    | inr other ↦ all j y other.1
+    ]
+
+pub impl-Frame-raster-loop-r-preserved {𝓁} : needs.impl-Frame-raster-loop-r-preserved-goal {𝓁}
+impl-Frame-raster-loop-r-preserved known =
+    let inv = known.loop-r.invariant in
+    let pushed = known.push.ensures.value in
+    ( omega (known.loop-r-test.is, known.r.is)
+    , ap length pushed ∙ length-append known.loop-r.order [ known.loop-r.r ] ∙ omega (inv.1, known.r.is)
+    , subst (λ l. Below l known.args.self.old.rows) (sym pushed)
+        (pushed_below known.loop-r.order known.loop-r.r known.args.self.old.rows known.loop-r-test.is inv.2) )
+
+pub impl-Frame-raster-loop-m-preserved {𝓁} : needs.impl-Frame-raster-loop-m-preserved-goal {𝓁}
+impl-Frame-raster-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    let rows = known.args.self.old.rows in
+    let m = known.loop-m.m in
+    let old = known.loop-m.order in
+    let before : known.deref_mut.result.old ≡ old = known.deref_mut.ensures.before in
+    let after : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+    let sw = known.swap.ensures.value in
+    let swapped : known.borrow-deref_mut.new ≡ set (set old (m - 1) sw.1) m sw.0 =
+      sym after ∙ sw.4 ∙ ap (λ l. set (set l (m - 1) sw.1) m sw.0) before in
+    let at_x : get_elem? old (m - 1) ≡ some sw.0 = ap (λ l. get_elem? l (m - 1)) (sym before) ∙ sw.2 in
+    let at_y : get_elem? old m ≡ some sw.1 = ap (λ l. get_elem? l m) (sym before) ∙ sw.3 in
+    let len : length known.borrow-deref_mut.new ≡ length old =
+      ap length swapped ∙ length-set (set old (m - 1) sw.1) m sw.0 ∙ length-set old (m - 1) sw.1 in
+    ( omega (known.m.is, inv.0)
+    , omega (len, inv.1)
+    , inv.2
+    , omega (len, inv.3)
+    , subst (λ l. Below l rows) (sym swapped)
+        (set_below (set old (m - 1) sw.1) m sw.0 rows (inv.4 (m - 1) sw.0 at_x)
+          (set_below old (m - 1) sw.1 rows (inv.4 m sw.1 at_y) inv.4)) )
+
+-- ---- `gather`'s closure: its reads stay inside `sorted`'s first `visible`, whose slots are
+-- inside `from`.
+
+pub gather-closure-1-Fn-call-in_bounds-from {𝓁} : needs.gather-closure-1-Fn-call-in_bounds-from-goal {𝓁}
+gather-closure-1-Fn-call-in_bounds-from known =
+    let start = known.part-start.result.0 in
+    let key = known.element-sorted.value in
+    let capped : known.min-count.result ≤ known.part-start.result.1 =
+      grind (known.min-count.ensures.value) in
+    let inside : start + known.loop-k.k < known.args.self.now.visible.now =
+      omega (known.part-start.ensures.within, capped, known.loop-k-test.is) in
+    let slot = known.requires.lower.slots (start + known.loop-k.k) key inside known.element-sorted.is in
+    grind (bit_and-two-pow-sub-one 32 key, slot)
+
+abbrev AtMost : List ℕ → ℕ → Type 0
+AtMost list b = (j x : ℕ) → get_elem? list j ≡ some x → x ≤ b
+
+set_at_most : (list : List ℕ) (i v b : ℕ) → v ≤ b → AtMost list b → AtMost (set list i v) b
+set_at_most list i v b small all j y found =
+    elim (at_set list i j v found) [
+      inl same ↦ omega (small, same.1)
+    | inr other ↦ all j y other.1
+    ]
+
+-- Dealing row k to the least loaded worker: its load grows by under 2^33.
+pub impl-Frame-raster-loop-k-2-preserved {𝓁} : needs.impl-Frame-raster-loop-k-2-preserved-goal {𝓁}
+impl-Frame-raster-loop-k-2-preserved known =
+    let inv = known.loop-k-2.invariant in
+    let least = known.loop-i.least in
+    let threads = known.len-threads.result in
+    let k = known.loop-k-2.k in
+    let load = known.loop-k-2.load in
+    let owner = known.loop-k-2.owner in
+    let added = known.element-value-3.value + (known.element-value-2.value + 64) in
+    let load_before : known.deref_mut-2.result.old ≡ load = known.deref_mut-2.ensures.before in
+    let owner_before : known.deref_mut-3.result.old ≡ owner = known.deref_mut-3.ensures.before in
+    let new_load : known.borrow-deref_mut-2.new ≡ set load least added =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value ∙ ap (λ l. set l least added) load_before in
+    let new_owner : known.borrow-deref_mut-3.new ≡ set owner known.element-value-4.value least =
+      sym known.deref_mut-3.ensures.after ∙ known.end-value-2
+      ∙ ap (λ l. set l known.element-value-4.value least) owner_before in
+    let least_lt : least < threads = omega (known.loop-i.invariant.0, known.loop-i.invariant.1, known.loop-i-test.is) in
+    let was : known.element-value-3.value ≤ k * 8589934592 =
+      inv.7 least known.element-value-3.value (ap (λ l. get_elem? l least) (sym load_before) ∙ known.element-value-3.is) in
+    let raised : AtMost load ((k + 1) * 8589934592) = λ j x found. omega (inv.7 j x found) in
+    ( omega (known.loop-k-2-test.is, known.len-2.ensures.value, known.k.is)
+    , inv.1
+    , inv.2
+    , omega (ap length new_owner, length-set owner known.element-value-4.value least, inv.3)
+    , omega (ap length new_load, length-set load least added, inv.4)
+    , inv.5
+    , subst (λ l. Below l threads) (sym new_owner) (set_below owner known.element-value-4.value least threads least_lt inv.6)
+    , subst (λ l. AtMost l (known.k.result * 8589934592)) (sym new_load)
+        (subst (λ n. AtMost (set load least added) (n * 8589934592)) (sym known.k.is)
+          (set_at_most load least added ((k + 1) * 8589934592)
+            (omega (was, known.ranges-value-2.value)) raised)) )
+
+-- ---- What `resize` leaves in an empty vector of numbers: `count` zeros.
+
+replicate_only : (n x j c : ℕ) → get_elem? (replicate n x) j ≡ some c → c ≡ x
+unfolding replicate
+replicate_only zero _ _ _ found = absurd (grind only found)
+replicate_only (suc _) x zero c found = let e : x ≡ c = grind only found in sym e
+replicate_only (suc n) x (suc j) c found = replicate_only n x j c found
+
+take_empty : (n : ℕ) → take {A = ℕ} n [] ≡ []
+unfolding take
+take_empty zero = refl
+take_empty (suc _) = refl
+
+zeros : (count : ℕ) (old new : List ℕ)
+    → old ≡ []
+    → Appends (or_itself Equal) (take count old) (replicate (count - length old) 0) new
+    → (length new ≡ count) × ((j c : ℕ) → get_elem? new j ≡ some c → c ≡ 0)
+zeros count old new empty appended =
+    let clones : appended.0 ≡ replicate (count - length old) 0 =
+      all_equal {R = or_itself Equal} (λ o c h. elim h [ inl e ↦ e | inr e ↦ e ])
+        (replicate (count - length old) 0) appended.0 appended.1 in
+    let whole : new ≡ take {A = ℕ} count [] ++ replicate {A = ℕ} (count - length {A = ℕ} []) 0 =
+      appended.2 ∙ ap (λ c. take count old ++ c) clones
+      ∙ ap (λ l. take count l ++ replicate (count - length l) 0) empty in
+    let less : count - length {A = ℕ} [] ≡ count = omega in
+    let plain : new ≡ replicate {A = ℕ} count 0 =
+      whole ∙ ap (λ l. l ++ replicate {A = ℕ} (count - length {A = ℕ} []) 0) (take_empty count)
+      ∙ ap (λ n. replicate {A = ℕ} n 0) less in
+    ( ap length plain ∙ length-replicate count 0
+    , λ j c found. replicate_only count 0 j c (ap (λ l. get_elem? l j) (sym plain) ∙ found) )
+
+pub impl-Frame-raster-loop-k-2-init {𝓁} : needs.impl-Frame-raster-loop-k-2-init-goal {𝓁}
+impl-Frame-raster-loop-k-2-init known =
+    let inv = known.loop-k.invariant in
+    let rows = known.args.self.old.rows in
+    let threads = known.len-threads.result in
+    let owner = zeros rows known.with_capacity-owner.result known.borrow-resize-2.new
+      known.with_capacity-owner.ensures.value known.resize-2.ensures.value in
+    let load = zeros threads known.with_capacity-load.result known.borrow-resize-3.new
+      known.with_capacity-load.ensures.value known.resize-3.ensures.value in
+    let drawable = known.requires.drawable known.if-crowded.is in
+    let some_threads : 0 < threads = omega (drawable.0, known.len-threads.ensures.value) in
+    ( omega
+    , inv.1
+    , inv.2
+    , owner.0
+    , load.0
+    , inv.3
+    , λ j c found. omega (owner.1 j c found, some_threads)
+    , λ j c found. omega (load.1 j c found) )
+
+-- ---- For `Frame::sort`'s `binnable` (not yet used): how many places meet a tile does not
+-- depend on their order, so `Counted` over the found places in slot order gives it over the
+-- gathered places (with the `Perm` of `Sorts`).
+
+abbrev one : List (List ℕ) → (tx ty : ℕ) → project-Place → ℕ
+one ranges tx ty p = length (cond (meets ranges p tx ty) [ p.id ] [])
+
+listed_step : (ranges : List (List ℕ)) (tx ty : ℕ) (p : project-Place) (rest : List project-Place)
+    → length (listed ranges (p ∷ rest) tx ty) ≡ one ranges tx ty p + length (listed ranges rest tx ty)
+listed_step ranges tx ty p rest =
+    length-append (cond (meets ranges p tx ty) [ p.id ] []) (listed ranges rest tx ty)
+
+pub listed_length : (ranges : List (List ℕ)) (tx ty : ℕ) {a b : List project-Place}
+    → Permᴰ a b → length (listed ranges a tx ty) ≡ length (listed ranges b tx ty)
+listed_length _ _ _ Permᴰ.nil = refl
+listed_length ranges tx ty (Permᴰ.cons {a} {b} {l₁} {l₂} same rest) =
+    let f = one ranges tx ty in
+    omega (listed_step ranges tx ty a l₁, listed_step ranges tx ty b l₂, ap f same,
+      listed_length ranges tx ty rest)
+listed_length ranges tx ty (Permᴰ.swap {a} {b} {a'} {b'} {l} one_ two_) =
+    let f = one ranges tx ty in
+    omega (listed_step ranges tx ty a (b ∷ l), listed_step ranges tx ty b l,
+      listed_step ranges tx ty a' (b' ∷ l), listed_step ranges tx ty b' l, ap f one_, ap f two_)
+listed_length ranges tx ty (Permᴰ.trans first second) =
+    listed_length ranges tx ty first ∙ listed_length ranges tx ty second

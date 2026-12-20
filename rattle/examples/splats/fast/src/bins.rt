@@ -11,6 +11,7 @@ use crate::{CHUNK, Worker};
 use crate::project::{Place, TILE};
 use crate::threads::{self, take};
 
+ghost { from native.List use get_elem? };
 ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, Sorts, Spans, shown };
 
 /// Sorts the visible splats by depth, stably, by the keys' upper halves (the bits of the f32 of
@@ -23,6 +24,7 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
     requires visible { length (shown 0 counts.now keys.old) ≡ visible }
     requires room { visible ≤ length keys.old × visible ≤ length spare.old }
     requires spans { Spans workers.old (shown 0 counts.now keys.old) }
+    requires chunked { (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length keys.old }
     ensures stage { Sorts counts.now keys.old (take visible (cond result spare.new keys.new)) }
 {
     let parts = workers.len();
@@ -48,7 +50,13 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
     while pass < passes {
         let shift = width * pass;
         let (from, to): (&[u64], &mut [u64]) = if pass % 2 == 0 { (&*keys, &mut *spare) } else { (&*spare, &mut *keys) };
-        threads::each(workers, &|i: usize, worker: &mut Worker| {
+        threads::each(workers, &|i: usize, worker: &mut Worker|
+            requires { i < parts.now × mask.now < 4096 × shift.now < 32 }
+            requires chunked {
+                pass.now ≡ 0 → (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length from.now
+            }
+            requires room { visible.now ≤ length from.now }
+        {
             // Copies of what the closure borrows, which the stores below can't be seen not to
             // change otherwise.
             let (from, base, shift, mask) = (from, base, shift, mask);
@@ -144,7 +152,9 @@ struct Scatter<'a> {
 }
 
 /// Puts each key of `from` at `to[next[digit]]`, and moves that on.
-fn scatter(from: &[u64], to: &mut [u64], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32) {
+fn scatter(from: &[u64], to: &mut [u64], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32)
+    requires { shift < 32 × mask < 4096 }
+{
     let mut k = 0;
     while k < from.len() {
         let key = from[k];
@@ -156,7 +166,9 @@ fn scatter(from: &[u64], to: &mut [u64], next: &mut [u32; 4096], base: u32, shif
 }
 
 /// Puts each key of `from` at `runs[digit][next[digit]]`, and moves that on.
-fn scatter_runs(from: &[u64], runs: &mut [&mut [u64]], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32) {
+fn scatter_runs(from: &[u64], runs: &mut [&mut [u64]], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32)
+    requires { shift < 32 × mask < 4096 }
+{
     let mut k = 0;
     while k < from.len() {
         let key = from[k];
@@ -181,9 +193,16 @@ const WIDE: u32 = 12;
 
 /// Start and length of the i-th of `parts` nearly equal parts of n things.
 #[inline(always)]
-pub fn part(n: usize, i: usize, parts: usize) -> (usize, usize) {
-    let start = n * i / parts;
-    (start, n * (i + 1) / parts - start)
+pub fn part(n: usize, i: usize, parts: usize) -> (usize, usize)
+    requires { i < parts }
+    ensures { result.0 ≡ n * i / parts × result.0 + result.1 ≡ n * (i + 1) / parts }
+    ensures within { result.0 + result.1 ≤ n }
+{
+    // In u128, where n·(i + 1) can't overflow.
+    let (wide, all) = (n as u128, parts as u128);
+    let start = (wide * i as u128 / all) as usize;
+    let end = (wide * (i as u128 + 1) / all) as usize;
+    (start, end - start)
 }
 
 /// Lists each tile's splats in the order of `places`: `starts[t]` to `starts[t + 1]` in `list`
@@ -201,7 +220,7 @@ pub fn bin(
     starts: &mut Vec<u32>,
     list: &mut Vec<u32>,
 ) -> Option<usize>
-    requires parts { 0 < length workers.old }
+    requires parts { 0 < length workers.old × length workers.old ≤ 16 }
     requires size { columns_count * rows_count < 2 ^ 31 }
     requires boxed { Boxed ranges.now places.now columns_count rows_count }
     requires counted { Counted workers.old ranges.now places.now columns_count rows_count }
