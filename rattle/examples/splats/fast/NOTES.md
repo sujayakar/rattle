@@ -100,6 +100,7 @@ threshold at 9). This is what `fast` spends:
 | slack | spent by | bound |
 |---|---|---|
 | α within ε | Rows in f32. On the fast path (`far < 256`) the centre line is off by Δ ≤ 5·2⁻¹⁶ px (FACT rows), so α is off by at most 0.61 Δ / √w ≤ 1.1 Δ ≈ 1·10⁻⁴, because w ≥ 0.3. | 1·10⁻⁴ |
+| | the camera-space centre m = R·pos + t by compensated sums (FACT centre): within half an ulp of each mᵢ, so the end-on needle's cancellation costs nothing; what is left is the footprint's own f64 rounding, the Jacobian's row through Rᵀ and the quaternion's rows, which the study in plain/NOTES.md ("Conditioning") found at up to 2.5·10⁻⁷ in α on tame needles (a rough count of the roundings allows about 10⁻⁶). Before, m was a plain f64 sum, off by up to 2·2⁻⁵³·4096, and α by up to 3·10⁻³ (`bench/tools/cex.py`: `loud`, `dim`) | 1·10⁻⁶ (by search, not proved) |
 | | exp as P(y)⁸ (FACT exp): relative 8.9·10⁻⁶ where y ≥ −0.5725 and absolute 1.9·10⁻⁶ below, plus f32 rounding of about 12 operations | 1·10⁻⁵ |
 | | the footprint `w, iw, ic, reach` stored as f32: q is off by a relative 2·10⁻⁷. The opacity is folded into the exponent as fade = ln(o)/8 in f32: the `ln` error (2·10⁻⁷) and the rounding of fade (≤ 2⁻²⁵, as \|fade\| < 0.7) move α by a relative 2·10⁻⁷ + 8·2⁻²⁵ ≈ 4.4·10⁻⁷ | 1·10⁻⁶ |
 | | the off-tile path (f64 per row, then the line rounded to f32 in tile coordinates): Δ ≤ ulp(16 + 3√w)/2 | 2·10⁻⁶ |
@@ -159,13 +160,23 @@ early stop (`--nostop`).
 - **exp.** On y ∈ [−0.5725, 0], P(y) = 0.99999899 + 0.99991989 y + 0.49893129 y² + 0.16152750 y³ + 0.03118809 y⁴ is within a relative 1.1·10⁻⁶ of e^y. So P(y)⁸ is within 8.9·10⁻⁶ of e^{8y}. Here y = fade − q/16 with fade = (ln(255 o) − ln 255)/8 ≤ 0, so that e^{8y} = o e^{−q/2} = α. Inside the region q < 2 ln(255 o), so y > −(ln 255)/8 = −0.6927, in both modes (up to f32 rounding); on [−0.6927, −0.5725], P(y)⁸ is within a relative 4.6·10⁻⁴ but an absolute 1.9·10⁻⁶ of e^{8y}, since e^{8y} < 0.011 there. The range is the one the earlier code, which multiplied by o after the exp, had uncapped; folding o in only moves the capped mode's low-opacity lanes into the part already covered. Lanes with q ≥ reach are masked to α = 0 before P can leave the range.
 - **rows.** On the fast path, |x − x0| + |s|·max|dy| < 256. The rows of a group are dy = (row − y) in f32, then line = centre + s·dy and base = fade − dy²·ic/16 in f32 (one FMA). Each is off by at most 5·2⁻¹⁶ px from the f64 value for the line, and the base by 4u·(\|fade\| + dy²·ic/16).
 - **vectors.** A vector of a row is skipped only if, in f32, the lane nearest the centre line has dx² ≥ span, or the row has t ≤ 0. Such a lane's q is within a relative 10⁻⁶ of reach, so a skip can only drop a threshold event. Vectors are only a choice of work; each lane decides for itself.
+- **centre.** m = R·pos + t, each row by `exact_row` (`exact_row4` lane by lane): R, pos and t
+  hold f32s, so the three products are exact in f64, and the four terms are summed with TwoSum
+  (s + e = a + b exactly, barring overflow: `facts/specs/Sums.antt`, `two_sum_steps`, stated over the operators' contracts so that `two_sum` and each lane of `two_sum4` can cite it as written; `f32_product_real` there gives the products exactly, and `sum_relative` the last addition, which is how plain's `exact_row` is proved within half an ulp) and the errors added
+  back (Ogita, Rump and Oishi's Sum2): mᵢ is within half an ulp of itself plus
+  (3·2⁻⁵³)²·(|Rᵢ|·|pos| + |tᵢ|) ≤ 10⁻²⁷. Tame bounds every term by 4096·(1 + 2⁻¹⁰), so nothing
+  overflows. As a plain f64 sum, mᵢ was off by up to two roundings at 4096, and an end-on needle
+  (m.x ≈ 10⁻¹⁰ after 4096 − 4096 cancels) carried that into a₁ₓ with the gain
+  S·fx/m.z² ≈ 1.6·10¹⁰: α off by 3·10⁻³ (`loud`, `dim`). Cost: 12 more f64 additions per row; the
+  projection stage is 0–8 % slower and the total 0–3 % (Results, round six). The keys and the
+  near-plane test use the same m.
 - **direction.** The spec takes the view direction of the harmonics from the camera-space
   centre m = R·pos + t (the vector whose z is tested against the near plane): it is
   Rᵀm/|Rᵀm|, with Rᵀm = right·mx + down·my + ahead·mz. `project` computes m in f64 from the f32
   inputs, and Rᵀm from it, in both of its paths. Nothing cancels in the direction itself; the
   error comes only from m:
-  - each mᵢ is off by at most about 4u(|Rᵢ||pos| + |tᵢ|) ≤ 4u·11200 ≈ 5·10⁻¹², as Tame bounds
-    pos and t by 4096 in each coordinate and the rows of R by 1 + 2⁻¹⁰;
+  - each mᵢ is within half an ulp of itself (FACT centre; as a plain sum it was off by at most
+    about 4u(|Rᵢ||pos| + |tᵢ|) ≤ 4u·11200 ≈ 5·10⁻¹², which the bounds below still cover);
   - Rᵀ stretches that by at most 1.002√3, and adds 3u of |Rᵀm| in rounding; |Rᵀm| ≥ 0.99|m| for
     a nearly orthonormal R, and |m| ≥ mz > 0.2, so Rᵀm is off by a relative 5·10⁻¹¹;
   - the normalisation (a sqrt and a divide) doubles that and adds a few u: the direction is
@@ -785,3 +796,32 @@ What might pay next:
   place to find those of its band of rows. Splitting the places by band in the gather after the
   sort would let each read only its own.
 
+
+### Round six: m by compensated sums (FACT centre)
+
+`project` and `project_all` compute m = R·pos + t with `exact_row` / `exact_row4`, as plain does,
+instead of a plain f64 sum; nothing downstream changed.
+
+- `bench/tools/cex.py check … fast`: `loud` 128 → 0 (only 0 allowed) and the new `dim`
+  (background 0, so `render` itself draws it) 162 → 160 (159..161 allowed); tile, eye and needle
+  still pass (needle 247 → 242).
+- Gate at 1 and 2 threads: 52 of 52 within 1 level; none of the 26 pictures changed by a byte.
+- Time, A/B alternated with the old binary, 10 runs of 7 repeats each per cell, CPU 2 for one
+  thread and CPUs 2–3 for two, with another agent's builds on CPUs 0–1 (so ±5 % noise between
+  rounds): best of the bests, old → new.
+
+| scene | threads | project (ms) | total (ms) |
+|---|---|---|---|
+| bicycle | 1 | 65.51 → 67.77 (+3.4 %) | 213.37 → 212.50 (−0.4 %) |
+| bicycle | 2 | 33.75 → 35.15 (+4.1 %) | 110.69 → 113.19 (+2.3 %) |
+| knock-community-hall | 1 | 97.47 → 100.16 (+2.8 %) | 353.56 → 356.53 (+0.8 %) |
+| knock-community-hall | 2 | 50.73 → 51.21 (+0.9 %) | 187.69 → 188.54 (+0.5 %) |
+| synth_big | 1 | 112.97 → 120.87 (+7.0 %) | 286.97 → 294.73 (+2.7 %) |
+| synth_big | 2 | 63.06 → 66.37 (+5.2 %) | 161.44 → 164.42 (+1.8 %) |
+| synth_small | 1 | 1.10 → 1.10 (0 %) | 4.77 → 4.67 (−2.1 %) |
+| synth_small | 2 | 0.63 → 0.63 (0 %) | 2.88 → 2.90 (+0.7 %) |
+
+- A cheaper variant that compensates only m.x and m.y (m.z as before) could not be told from
+  this one in a three-way alternation (both within ±5 % of each other in every cell), so it was
+  not kept: m.z's rounding is relative 10⁻¹², which the end-on needle's gain turns into about
+  10⁻⁶ in α, and the full version leaves nothing to argue about.

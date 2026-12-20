@@ -15,7 +15,11 @@ plain/NOTES.md, "Conditioning"), for both tolerances in use: 1/1000000 (plain) a
   needle  the end-on needle: m.x is 1.1e-10 after 4096 - 4096 cancels, and an f64 rounding of
           m.x by 2⁻⁴¹ moves alpha by 2 % (plain/NOTES.md, top).
   loud    the needle with colour 1156 and background -672, so that its alpha error of 1.9e-3
-          (more than fast's tolerance) moves the light by 3.5 while the spec allows 1.8.
+          (more than fast's tolerance) moves the light by 3.5 while the spec allows 1.8. fast's
+          `render` hands a negative background to plain; the demo runs fast's stages directly.
+  dim     the needle of plain/NOTES.md's alpha error 3.0e-3 with background 0 and colour 2.28, so
+          that fast's `render` itself (no fallback) draws it: with m as a plain f64 sum, fast
+          gives 162 at (31, 32), where 159..161 is allowed at 1/1000.
 
 usage:
   cex.py write DIR                     write DIR/NAME.splt and DIR/NAME.cams
@@ -72,6 +76,15 @@ SCENES = {
         ((0x3E4FF000, 0x45800000, 0x3F0390C0), (0x45800000, 0, 0), (0x3F7FFFFC, 0, 0, 0), 0x3F800000,
          [(0x45800000, 0x45800000, 0x45800000)]),
         {(33, 31): {6: (0, 0), 3: (0, 0)}, (33, 32): {6: (0, 0), 3: (0, 0)}},
+    ),
+    "dim": (
+        0,
+        (64, 64, (0x47800000, 0x47800000, 0x41FD9B18, 0x4201F0B2),
+         ((0x37793445, 0x3F7FFFFF, 0x3A5B632D), (0, 0, 0x3F800000), (0x3F800000, 0, 0)), (0xC5800000, 0xBE955C7E, 0),
+         (0, 0, 0)),
+        ((0x3E4E5604, 0x45800000, 0x3E955C7E), (0x45800000, 0, 0), (0x3F800000, 0, 0, 0), 0x3F800000,
+         [(0x408CE1DF, 0x408CE1DF, 0x408CE1DF)]),
+        {(31, 32): {6: (160, 161), 3: (159, 161)}, (30, 32): {6: (13, 14), 3: (12, 15)}},
     ),
 }
 

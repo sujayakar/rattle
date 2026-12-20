@@ -9,7 +9,7 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian, Within };
-ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Close, Coordinates, Culled, Faint, Hue, IsRow, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis };
+ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Centred, IsShifted, Split, Close, Coordinates, Culled, Faint, Hue, IsRow, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -91,7 +91,13 @@ where
 }
 
 /// a + b, rounded, and what the rounding lost (Knuth's TwoSum): the two add up to a + b exactly.
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
+fn two_sum<level l>(a: f64, b: f64) -> (f64, f64)
+where
+    l >= 1,
+    logic l
+    requires { Within 1048576 a × Within 1048576 b }
+    ensures { Split a b result.0 result.1 }
+{
     let s = a + b;
     let b_part = s - a;
     (s, (a - (s - b_part)) + (b - b_part))
@@ -101,7 +107,13 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
 /// four f64s, which a compensated sum (Ogita, Rump and Oishi's Sum2) finds to within half an ulp
 /// of itself and (3 · 2⁻⁵³)² of the sum of their magnitudes: a cancellation such as the end-on
 /// needle's 4096 - 4096 (plain/NOTES.md) loses nothing.
-fn exact_row(r: Vector, p: Vector, t: f32) -> f64 {
+fn exact_row<level l>(r: Vector, p: Vector, t: f32) -> f64
+where
+    l >= 1,
+    logic l
+    requires { Small 2 r × Small 4096 p × Within 4096 t }
+    ensures { IsShifted r p t result }
+{
     let (s, e1) = two_sum(r.x as f64 * p.x as f64, r.y as f64 * p.y as f64);
     let (s, e2) = two_sum(s, r.z as f64 * p.z as f64);
     let (s, e3) = two_sum(s, t as f64);
@@ -116,6 +128,7 @@ where
     requires { TameCamera camera.now × Small 4096 p }
     ensures { Ahead camera.now p result.z }
     ensures coords { Coordinates camera.now p result.x result.y result.z }
+    ensures faithful { Centred camera.now p result.x result.y result.z }
 {
     V3 {
         x: exact_row(camera.right, p, camera.shift.x),

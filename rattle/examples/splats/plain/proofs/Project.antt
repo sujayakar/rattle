@@ -48,6 +48,10 @@ from Rattle.model.specs.Space use vec
 from Rattle.model.specs.Splat use unseen, unturn
 from Rattle.lemmas.specs.Prelude use ≤±-mul
 from Rattle.model.specs.Splat use Splat as Projected, project, seen
+from Rattle.facts.specs.Sums use two_sum_real, f32_product_real, widened_same, sum_relative
+from Prim.Native.Nat use ◌^◌
+from Rattle.lemmas.specs.Prelude use ≤_trans, whole_mono, binary32
+from Rattle.model.specs.Space use 𝟙
 
 -- An f32 widened to an f64 stands for itself.
 abbrev pub wide : {n : ℕ} {a c : Float} → IsRounded binary64 a c → Within n a → Estimate c (real a)
@@ -138,39 +142,158 @@ mod _ where
       let h : Near (whole 24576) (𝟙 / 68719476736) _ _ = check it (linear tt (reify atom)) in
       (h.0, abs-≤ _ _ (linear h.1 (reify atom)), abs-≤ _ _ h.1.1)
 
+  -- TwoSum (`facts/specs/Sums.antt`): s + e is a + b exactly, and e is at most what the checker
+  -- allows the rounding of a + b.
+  pub project-two_sum-returns {𝓁} : needs.project-two_sum-returns-goal {𝓁}
+  project-two_sum-returns known =
+      let (ha, hb) = known.requires in
+      let ra : abs (real known.args.a) ≤ whole (2 ^ 1000) =
+        ≤_trans _ _ _ ha.1 (whole_mono ℝ 1048576 (2 ^ 1000) omega) in
+      let rb : abs (real known.args.b) ≤ whole (2 ^ 1000) =
+        ≤_trans _ _ _ hb.1 (whole_mono ℝ 1048576 (2 ^ 1000) omega) in
+      let (S, E, sum) =
+        two_sum_real known.args.a known.args.b _ _ _ _ _ _ (ha.0, known.ranges.a.0) (hb.0, known.ranges.b.0)
+          ra rb known.add-s.ensures.value known.sub-b_part.ensures.value known.sub.ensures.value
+          known.sub-2.ensures.value known.sub-3.ensures.value known.add.ensures.value in
+      let h : Near (whole 2097152) (𝟙 / 1073741824) _ _ =
+        check
+          (sum64 known.add-s.ensures.value known.ranges.a.0 known.ranges.b.0
+            (given (Near-self (whole 1048576) known.args.a ha.0 (≤±_of_abs-≤ _ _ ha.1)))
+            (given (Near-self (whole 1048576) known.args.b hb.0 (≤±_of_abs-≤ _ _ hb.1))))
+          (linear tt (reify atom)) in
+      (S.0, E.0, sum, abs-≤ _ _ (linear (h.1.1 & of_≡ sum) (reify atom)))
+
+  -- r · p as `exact_row` multiplies it: each product within a rounding as the checker counts it,
+  -- 2⁻³⁸ (the product of two f32s is exact in f64, which the checker does not know).
+  pub f32_product : {a b ca cb c : Float} → IsRounded binary64 a ca → IsRounded binary64 b cb
+      → IsProduct binary64 ca cb c → T (fits binary32 a) → T (fits binary32 b) → T (fits binary64 ca)
+      → T (fits binary64 cb) → Within 2 a → Within 4096 b
+      → Near (whole 8193) (𝟙 / 274877906944) c (real a * real b)
+  f32_product ia ib ip fa fb fca fcb ha hb =
+      let it = product64 ip fca fcb (wide_exact ia fa ha) (wide_exact ib fb hb) in
+      check it (linear tt (reify atom))
+
+  pub project-exact_row-two_sum-s-requires {𝓁} : needs.project-exact_row-two_sum-s-requires-goal {𝓁}
+  project-exact_row-two_sum-s-requires known =
+      let (hr, hp, _) = known.requires in
+      let r = known.ranges in
+      let h1 = f32_product known.cast.ensures.value known.cast-2.ensures.value known.mul.ensures.value
+        r.r-x.0 r.p-x.0 known.cast.range.0 known.cast-2.range.0 hr.0 hp.0 in
+      let h2 = f32_product known.cast-3.ensures.value known.cast-4.ensures.value known.mul-2.ensures.value
+        r.r-y.0 r.p-y.0 known.cast-3.range.0 known.cast-4.range.0 hr.1 hp.1 in
+      ((h1.0, abs-≤ _ _ (linear h1.1 (reify atom))), (h2.0, abs-≤ _ _ (linear h2.1 (reify atom))))
+
+  pub project-exact_row-two_sum-s-2-requires {𝓁} : needs.project-exact_row-two_sum-s-2-requires-goal {𝓁}
+  project-exact_row-two_sum-s-2-requires known =
+      let (hr, hp, _) = known.requires in
+      let r = known.ranges in
+      let h1 = f32_product known.cast.ensures.value known.cast-2.ensures.value known.mul.ensures.value
+        r.r-x.0 r.p-x.0 known.cast.range.0 known.cast-2.range.0 hr.0 hp.0 in
+      let h2 = f32_product known.cast-3.ensures.value known.cast-4.ensures.value known.mul-2.ensures.value
+        r.r-y.0 r.p-y.0 known.cast-3.range.0 known.cast-4.range.0 hr.1 hp.1 in
+      let h3 = f32_product known.cast-5.ensures.value known.cast-6.ensures.value known.mul-3.ensures.value
+        r.r-z.0 r.p-z.0 known.cast-5.range.0 known.cast-6.range.0 hr.2 hp.2 in
+      let s1 = known.two_sum-s.ensures.value in
+      ((s1.0, abs-≤ _ _ (linear (h1.1 & h2.1 & of_≡ s1.2 & ≤±_of_abs-≤ _ _ s1.3) (reify atom))),
+       (h3.0, abs-≤ _ _ (linear h3.1 (reify atom))))
+
+  pub project-exact_row-two_sum-s-3-requires {𝓁} : needs.project-exact_row-two_sum-s-3-requires-goal {𝓁}
+  project-exact_row-two_sum-s-3-requires known =
+      let (hr, hp, ht) = known.requires in
+      let r = known.ranges in
+      let h1 = f32_product known.cast.ensures.value known.cast-2.ensures.value known.mul.ensures.value
+        r.r-x.0 r.p-x.0 known.cast.range.0 known.cast-2.range.0 hr.0 hp.0 in
+      let h2 = f32_product known.cast-3.ensures.value known.cast-4.ensures.value known.mul-2.ensures.value
+        r.r-y.0 r.p-y.0 known.cast-3.range.0 known.cast-4.range.0 hr.1 hp.1 in
+      let h3 = f32_product known.cast-5.ensures.value known.cast-6.ensures.value known.mul-3.ensures.value
+        r.r-z.0 r.p-z.0 known.cast-5.range.0 known.cast-6.range.0 hr.2 hp.2 in
+      let ht : Near (whole 4096) 𝟘 _ _ =
+        check (wide_exact known.cast-7.ensures.value r.t.0 ht) (linear tt (reify atom)) in
+      let s1 = known.two_sum-s.ensures.value in
+      let s2 = known.two_sum-s-2.ensures.value in
+      ((s2.0,
+        abs-≤ _ _
+          (linear (h1.1 & h2.1 & h3.1 & of_≡ s1.2 & ≤±_of_abs-≤ _ _ s1.3 & of_≡ s2.2 & ≤±_of_abs-≤ _ _ s2.3)
+            (reify atom))),
+       (ht.0, abs-≤ _ _ (linear ht.1 (reify atom))))
+
+  -- r · p + t by compensated sums: the products of f32s are exact (`facts`), and s₃ + e₁ + e₂ + e₃
+  -- is their sum and t exactly, by TwoSum; so only the last two additions round: e₁ + e₂ + e₃
+  -- by under 2⁻⁷⁹, and s₃ + E by half an ulp.
+  pub project-exact_row-returns {𝓁} : needs.project-exact_row-returns-goal {𝓁}
+  project-exact_row-returns known =
+      let (hr, hp, ht) = known.requires in
+      let r = known.ranges in
+      let x = known.args in
+      let up : (a : Float) → Within 2 a → abs (real a) ≤ whole 4096 =
+        λ a h. ≤_trans _ _ _ h.1 (whole_mono ℝ 2 4096 omega) in
+      let (_, P1) =
+        f32_product_real x.r.x x.p.x _ _ _ r.r-x.0 hr.0.0 r.p-x.0 hp.0.0 known.cast.range.0
+          known.cast-2.range.0 known.cast.ensures.value known.cast-2.ensures.value known.mul.ensures.value
+          (up _ hr.0) hp.0.1 in
+      let (_, P2) =
+        f32_product_real x.r.y x.p.y _ _ _ r.r-y.0 hr.1.0 r.p-y.0 hp.1.0 known.cast-3.range.0
+          known.cast-4.range.0 known.cast-3.ensures.value known.cast-4.ensures.value known.mul-2.ensures.value
+          (up _ hr.1) hp.1.1 in
+      let (_, P3) =
+        f32_product_real x.r.z x.p.z _ _ _ r.r-z.0 hr.2.0 r.p-z.0 hp.2.0 known.cast-5.range.0
+          known.cast-6.range.0 known.cast-5.ensures.value known.cast-6.ensures.value known.mul-3.ensures.value
+          (up _ hr.2) hp.2.1 in
+      let T : real known.cast-7.result ≡ real x.t =
+        ap real (widened_same x.t _ r.t.0 ht.0 known.cast-7.ensures.value) in
+      let s1 = known.two_sum-s.ensures.value in
+      let s2 = known.two_sum-s-2.ensures.value in
+      let s3 = known.two_sum-s-3.ensures.value in
+      let w : (n : ℕ) → (a : Float) → Within n a → real a ≤± whole n = λ n a h. ≤±_of_abs-≤ _ _ h.1 in
+      let px = ≤±-mul _ _ _ _ (w 2 x.r.x hr.0) (w 4096 x.p.x hp.0) in
+      let py = ≤±-mul _ _ _ _ (w 2 x.r.y hr.1) (w 4096 x.p.y hp.1) in
+      let pz = ≤±-mul _ _ _ _ (w 2 x.r.z hr.2) (w 4096 x.p.z hp.2) in
+      let small : (e : Float) → IsFinite e → abs (real e) ≤ 𝟙 / 1073741824 → Estimate e (real e) =
+        λ e fin size. given (Near-self (𝟙 / 1073741824) e fin (≤±_of_abs-≤ _ _ size)) in
+      let hE : Near (whole 1) (𝟙 / 604462909807314587353088) known.add-2.result
+          (real known.two_sum-s.result.1 + real known.two_sum-s-2.result.1 + real known.two_sum-s-3.result.1) =
+        check
+          (sum64 known.add-2.ensures.value known.add.range.0 known.two_sum-s-3.range-field-1.0
+            (sum64 known.add.ensures.value known.two_sum-s.range-field-1.0 known.two_sum-s-2.range-field-1.0
+              (small _ s1.1 s1.3) (small _ s2.1 s2.3))
+            (small _ s3.1 s3.3))
+          (linear tt (reify atom)) in
+      let target : ℝ = vector x.r · vector x.p + real x.t in
+      let facts_x = of_≡ P1 & of_≡ P2 & of_≡ P3 & of_≡ T & of_≡ s1.2 & of_≡ s2.2 & of_≡ s3.2 in
+      let bound : target ≤± whole 28672 = linear (px & py & pz & w 4096 x.t ht) (reify atom) in
+      let Y = real known.two_sum-s-3.result.0 + real known.add-2.result in
+      let close : Y - target ≤± 𝟙 / 604462909807314587353088 = linear (hE.1.1 & facts_x) (reify atom) in
+      let sizeY : abs Y ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (close & bound) (reify atom)) in
+      let (finite, rel) =
+        sum_relative _ _ _ (s3.0, known.two_sum-s-3.range-field-0.0) (hE.0, known.add-2.range.0)
+          known.add-3.ensures.value sizeY in
+      let absY : abs Y ≤ abs target + 𝟙 / 604462909807314587353088 =
+        abs-≤ _ _ (linear (close & ≤±-abs target) (reify atom)) in
+      (finite, abs-≤ _ _ bound, abs-≤ _ _ (linear (rel & absY & close) (reify atom)))
+
+  -- m.z within 2⁻³⁰, from `exact_row`'s half an ulp.
   pub project-seen-returns {𝓁} : needs.project-seen-returns-goal {𝓁}
   project-seen-returns known =
-      let shift = known.requires.0.19 in
-      let it =
-        plus {f = binary64} known.add-3.ensures.value (row_near known.row-3.ensures.value)
-          (wide known.cast-3.ensures.value shift.2) in
-      let h : Near (whole 28675) (whole 1 / 1073741824) _ _ = check it (linear tt (reify atom)) in
-      (h.0, abs-≤ _ _ h.1.1)
+      let h = known.exact_row-3.ensures.value in
+      (h.0, linear (h.2 & h.1) (reify atom))
 
-  -- Each coordinate of m = R p + t within 2⁻³⁵.
+  -- Each coordinate of m = R p + t within half an ulp of itself, as `exact_row` finds it.
+  pub project-seen-returns-clause-faithful {𝓁} : needs.project-seen-returns-clause-faithful-goal {𝓁}
+  project-seen-returns-clause-faithful known =
+      let hx = known.exact_row.ensures.value in
+      let hy = known.exact_row-2.ensures.value in
+      let hz = known.exact_row-3.ensures.value in
+      ((hx.0, hx.2), (hy.0, hy.2), (hz.0, hz.2))
+
+  -- Each coordinate of m = R p + t within 2⁻³⁵, from `exact_row`'s half an ulp.
   pub project-seen-returns-clause-coords {𝓁} : needs.project-seen-returns-clause-coords-goal {𝓁}
   project-seen-returns-clause-coords known =
-      let shift = known.requires.0.19 in
-      let hx : Near (whole 28674) (whole 1 / 34359738368) _ _ =
-        check
-          (sum64 known.add.ensures.value known.row.range.0 known.cast.range.0
-            (row_near known.row.ensures.value)
-            (wide_exact known.cast.ensures.value known.ranges.camera-shift-x.0 shift.0))
-          (linear tt (reify atom)) in
-      let hy : Near (whole 28674) (whole 1 / 34359738368) _ _ =
-        check
-          (sum64 known.add-2.ensures.value known.row-2.range.0 known.cast-2.range.0
-            (row_near known.row-2.ensures.value)
-            (wide_exact known.cast-2.ensures.value known.ranges.camera-shift-y.0 shift.1))
-          (linear tt (reify atom)) in
-      let hz : Near (whole 28674) (whole 1 / 34359738368) _ _ =
-        check
-          (sum64 known.add-3.ensures.value known.row-3.range.0 known.cast-3.range.0
-            (row_near known.row-3.ensures.value)
-            (wide_exact known.cast-3.ensures.value known.ranges.camera-shift-z.0 shift.2))
-          (linear tt (reify atom)) in
-      ((hx.0, abs-≤ _ _ hx.1.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.0, abs-≤ _ _ hy.1.1),
-       (hz.0, abs-≤ _ _ hz.1.0, abs-≤ _ _ hz.1.1))
+      let hx = known.exact_row.ensures.value in
+      let hy = known.exact_row-2.ensures.value in
+      let hz = known.exact_row-3.ensures.value in
+      ((hx.0, linear hx.1 (reify atom), linear (hx.2 & hx.1) (reify atom)),
+       (hy.0, linear hy.1 (reify atom), linear (hy.2 & hy.1) (reify atom)),
+       (hz.0, linear hz.1 (reify atom), linear (hz.2 & hz.1) (reify atom)))
 
   pub project-project-returns-then-z-le-clause-culled {𝓁} :
       needs.project-project-returns-then-z-le-clause-culled-goal {𝓁}

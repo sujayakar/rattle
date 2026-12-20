@@ -17,3 +17,6 @@ pub mod Inclusion
 pub mod Relative
 
 pub mod Box
+
+-- TwoSum is exact, stated over the operators' contracts.
+pub mod Sums

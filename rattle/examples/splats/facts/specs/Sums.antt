@@ -1,0 +1,258 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- TwoSum (Knuth): with s = a + b, t = s - a and e = (a - (s - t)) + (b - t), all in f64,
+-- s + e = a + b exactly, barring overflow. Stated over the operators' own contracts (`IsSum`,
+-- `IsDifference`), so that a renderer's proof can cite it for its code as written: plain's and
+-- fast's `two_sum`, which find the camera-space centre m = R·pos + t by compensated sums.
+
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsRounded, IsSum
+from RattleFloats.Proofs.Narrowing use widened
+from RattleFloats.Ieee use Float, binary64, canonicalize, fin, fits, inf, nan, rounded
+use RattleFloats.Ieee as F
+from RattleFloats.Proofs.ErrorFree use Good, Held-two^, add_good, mul_good, big, canonicalize_finite, sub_good, two_sum_exact
+from RattleFloats.Proofs.Held use Held, fl_stays
+from RattleFloats.Proofs.Shapes use round_snaps
+from RattleFloats.Proofs.Real use rat-add, rat-mul, rat_reflects, ℝ_algebra
+use Rattle.model.specs.Space as R
+from Rattle.lemmas.specs.Prelude use ℝ_field, ◌≤±◌, ≤_trans, linear
+from Rattle.lemmas.specs.Prelude use follows as follows_ℝ, atom as atom_ℝ
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.lemmas.specs.Floats use add_rounds, tiny
+from Rattle.facts.specs.Relative use relative
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use real
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use IsFinite, fl, val
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from reals.Rational.Dec use T
+from reals.Rational.Rat use abs, nat, neg, ℚ, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use ℚ_algebra
+from reals.Solver.Order use abs-add, abs-neg
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+use reals.Rational.Rat as Q
+use native.Nat as NatL
+from reals.Rational.Rat use ◌//◌, ◌<◌
+from reals.Rational.RatLaws use same
+from reals.Solver.Order use abs-mul, abs_nonneg
+from RattleFloats.Ieee use Format, binary32, low
+from RattleFloats.Proofs.Exact use Multiple, fl_of_Multiple, val_steps, //_same
+from RattleFloats.Proofs.ExactSteps use Multiple-mul
+from RattleFloats.Proofs.Rounding use step_pos
+from RattleFloats.Support.Numbers use pow-add, pow_pos
+from RattleFloats.Value use step
+from RattleFloats.Solve.Rat use ◌✕◌
+
+-- An f64 rounded to f64 is itself.
+pub own64 : (a : Float) → Good a → rounded binary64 a ≡ a
+own64 (fin s m e) held = round_snaps binary64 s m e _ _ held.1 (down_pos e) omega
+own64 (inf _) held = absurd held.0
+own64 (nan _ _ _) held = absurd held.0
+
+-- A result whose canonical form is a finite float is that float.
+pub settle : (r x : Float) → canonicalize r ≡ x → IsFinite x → r ≡ x
+settle (fin s m e) x h _ = sym (canonicalize_finite (fin s m e) tt) ∙ h
+settle (inf s) x h fx = absurd (subst IsFinite (sym h) fx)
+settle (nan a b c) x h fx = absurd (subst IsFinite (sym h) fx)
+
+-- One step of the code, as its contract states it, is the IEEE operation on what its operands
+-- stand for.
+one_step : (r x y X Y : Float) (op : Float → Float → Float) → x ≡ X → y ≡ Y → Good X → Good Y
+    → canonicalize r ≡ op (rounded binary64 x) (rounded binary64 y) → IsFinite (op X Y)
+    → r ≡ op X Y
+one_step r x y X Y op px py GX GY h finite =
+    settle r (op X Y)
+      (h ∙ ap₂ (λ p q. op (rounded binary64 p) (rounded binary64 q)) px py
+        ∙ ap₂ op (own64 X GX) (own64 Y GY))
+      finite
+
+-- The sizes of sums and differences, as in `RattleFloats.Proofs.ErrorFree`.
+sum_size : (x y : ℚ) (m n k : ℕ)
+    → abs x ≤ nat m
+    → abs y ≤ nat n
+    → nat m + nat n ≤ nat k
+    → (abs (x + y) ≤ nat k) × (abs (x - y) ≤ nat k)
+sum_size x y m n k p q r =
+    (lin (abs-add ℚ_algebra x y & p & q & r) (reify atom) unfold follows in tt,
+      lin (abs-add ℚ_algebra x (neg y) & abs-neg ℚ_algebra y & p & q & r) (reify atom)
+        unfold follows in tt)
+
+more : (x : ℚ) (m n : ℕ) → abs x ≤ nat m → N.◌≤◌ m n → abs x ≤ nat n
+more x m n h l = reals.Rational.RatLaws.≤_trans _ _ _ h (reals.Rational.RatLaws.nat_mono m n l)
+
+doubles : (n : ℕ) → nat n + nat n ≤ nat (N.◌+◌ n n)
+doubles n = reals.Solver.Linear.≤_of_≡ ℚ_algebra _ _ (sym (reals.Rational.RatLaws.nat-add n n))
+
+added : (x y : Float) (n : ℕ)
+    → Good x
+    → Good y
+    → abs (val x) ≤ nat n
+    → abs (val y) ≤ nat n
+    → Held binary64 (nat (N.◌+◌ n n))
+    → N.◌≤◌ (N.◌+◌ n n) (2 ^ 1020)
+    → (Good (F.add binary64 x y) × (abs (val (F.add binary64 x y)) ≤ nat (N.◌+◌ n n)))
+      × (Good (F.sub binary64 x y) × (abs (val (F.sub binary64 x y)) ≤ nat (N.◌+◌ n n)))
+added x y n X Y p q H l =
+    let (s, d) = sum_size _ _ n n _ p q (doubles n) in
+    let (a, u) = add_good x y X Y (more _ _ _ s l) in
+    let (b, v) = sub_good x y X Y (more _ _ _ d l) in
+    ((a, subst (λ z. abs z ≤ nat (N.◌+◌ n n)) (sym u) (fl_stays binary64 _ _ H s)),
+      (b, subst (λ z. abs z ≤ nat (N.◌+◌ n n)) (sym v) (fl_stays binary64 _ _ H d)))
+
+-- TwoSum, step by step as the code has it.
+pub two_sum_steps : (a b s t u v w e : Float)
+    → Good a
+    → Good b
+    → abs (val a) ≤ big
+    → abs (val b) ≤ big
+    → IsSum binary64 a b s
+    → IsDifference binary64 s a t
+    → IsDifference binary64 s t u
+    → IsDifference binary64 a u v
+    → IsDifference binary64 b t w
+    → IsSum binary64 v w e
+    → Good s × Good e × (val s + val e ≡ val a + val b)
+two_sum_steps a b s t u v w e A B p q hs ht hu hv hw he =
+    let h = F.add binary64 a b in
+    let f = F.sub binary64 h a in
+    let g = F.sub binary64 h f in
+    let c = F.sub binary64 a g in
+    let d = F.sub binary64 b f in
+    let ((H, hz), _) = added a b (2 ^ 1000) A B p q (Held-two^ 1001) omega in
+    let (_, (G₀, fz)) = added h a (2 ^ 1001) H A hz (more _ _ _ p omega) (Held-two^ 1002) omega in
+    let (_, (G, gz)) = added h f (2 ^ 1002) H G₀ (more _ _ _ hz omega) fz (Held-two^ 1003) omega in
+    let (_, (C, _)) = added a g (2 ^ 1003) A G (more _ _ _ p omega) gz (Held-two^ 1004) omega in
+    let (_, (D, _)) =
+      added b f (2 ^ 1003) B G₀ (more _ _ _ q omega) (more _ _ _ fz omega) (Held-two^ 1004) omega in
+    let (E, ev) = two_sum_exact a b A B p q in
+    let s_is : s ≡ h = one_step s a b a b (F.add binary64) refl refl A B hs H.0 in
+    let t_is : t ≡ f = one_step t s a h a (F.sub binary64) s_is refl H A ht G₀.0 in
+    let u_is : u ≡ g = one_step u s t h f (F.sub binary64) s_is t_is H G₀ hu G.0 in
+    let v_is : v ≡ c = one_step v a u a g (F.sub binary64) refl u_is A G hv C.0 in
+    let w_is : w ≡ d = one_step w b t b f (F.sub binary64) refl t_is B G₀ hw D.0 in
+    let e_is : e ≡ F.add binary64 c d = one_step e v w c d (F.add binary64) v_is w_is C D he E.0 in
+    let sum : val h + val (F.add binary64 c d) ≡ val a + val b =
+      lin ev (reify atom) unfold follows in tt in
+    (subst Good (sym s_is) H, subst Good (sym e_is) E,
+      ap₂ (λ x y. val x + val y) s_is e_is ∙ sum)
+
+-- A bound on a float's real value is one on its rational value.
+pub val_bound : (a : Float) (n : ℕ) → R.abs (real a) R.≤ R.whole n → abs (val a) ≤ nat n
+val_bound a n h =
+    rat_reflects (abs (val a)) (nat n)
+      (subst (λ z. z R.≤ R.whole n) (sym (rat-abs ℝ_algebra (val a))) h)
+
+-- TwoSum in the reals, for a and b up to 2¹⁰⁰⁰: s and e are finite f64s, and s + e = a + b.
+pub two_sum_real : (a b s t u v w e : Float)
+    → Good a
+    → Good b
+    → R.abs (real a) R.≤ R.whole (2 ^ 1000)
+    → R.abs (real b) R.≤ R.whole (2 ^ 1000)
+    → IsSum binary64 a b s
+    → IsDifference binary64 s a t
+    → IsDifference binary64 s t u
+    → IsDifference binary64 a u v
+    → IsDifference binary64 b t w
+    → IsSum binary64 v w e
+    → Good s × Good e × (real s R.+ real e ≡ real a R.+ real b)
+two_sum_real a b s t u v w e A B p q hs ht hu hv hw he =
+    let (S, E, sum) =
+      two_sum_steps a b s t u v w e A B (val_bound a _ p) (val_bound b _ q) hs ht hu hv hw he in
+    (S, E, sym (rat-add (val s) (val e)) ∙ ap R.rat sum ∙ rat-add (val a) (val b))
+
+-- ---- The product of two f32s is exact in f64: each is a whole number of f32 steps, fewer than
+-- 2²⁴ of them, and so the product is fewer than 2⁴⁸ f64 steps.
+
+steps_multiply :
+    (f : Format) (i j g : ℕ) → N.◌+◌ i j ≡ N.◌+◌ g (low f) → step f i Q.* step f j ≡ step f g
+steps_multiply f i j g e =
+    go (2 ^ i) (2 ^ j) (2 ^ low f) (pow_pos (low f))
+    ∙ //_same _ _ _ _ (NatL.mul-pos (pow_pos (low f)) (pow_pos (low f))) (pow_pos (low f)) (
+        ap (λ (z : ℕ). N.◌*◌ z (2 ^ low f))
+          (sym (pow-add 2 i j) ∙ ap (λ (z : ℕ). 2 ^ z) e ∙ pow-add 2 g (low f))
+        ∙ NatL.mul_assoc _ _ _)
+  where
+    go : (a b c : ℕ) → N.◌<◌ 0 c → a // c Q.* b // c ≡ N.◌*◌ a b // N.◌*◌ c c
+    go a b N.zero h = absurd (NatL.lt_irrefl 0 h)
+    go a b (N.suc c) h =
+        let e : a // N.suc c Q.* b // N.suc c ≡ N.◌*◌ a b // N.suc (N.◌+◌ c (N.◌*◌ (N.suc c) c)) =
+          unfold Q.◌*◌ ◌//◌ in same _ _ omega in
+        e ∙ ap (λ (z : ℕ). N.◌*◌ a b // z) omega
+
+-- An f32 step is an f64 step 925 places up.
+step32 : (j : ℕ) → step binary32 j ≡ step binary64 (N.◌+◌ 925 j)
+unfolding step
+step32 j =
+    //_same (2 ^ j) (2 ^ 149) (2 ^ N.◌+◌ 925 j) (2 ^ 1074) (pow_pos 149) (pow_pos 1074)
+      (ap (λ (z : ℕ). N.◌*◌ (2 ^ j) z) (pow-add 2 925 149)
+        ∙ turn (2 ^ j) (2 ^ 925) (2 ^ 149)
+        ∙ sym (ap (λ (z : ℕ). N.◌*◌ z (2 ^ 149)) (pow-add 2 925 j)))
+  where
+    turn : (x c d : ℕ) → N.◌*◌ x (N.◌*◌ c d) ≡ N.◌*◌ (N.◌*◌ c x) d
+    turn x c d = grind (NatL.mul_assoc, NatL.mul_comm)
+
+pub f32_product_fl : (a b : Float) → T (fits binary32 a) → IsFinite a → T (fits binary32 b) → IsFinite b
+    → fl binary64 (val a Q.* val b) ≡ val a Q.* val b
+f32_product_fl a b fa A fb B =
+    let (i, (p, n, a_is), short_a) = val_steps binary32 a fa A in
+    let (j, (q, m, b_is), short_b) = val_steps binary32 b fb B in
+    let g = N.◌+◌ (N.◌+◌ i j) 776 in
+    let e : N.◌+◌ (N.◌+◌ 925 i) (N.◌+◌ 925 j) ≡ N.◌+◌ g (low binary64) = omega in
+    let ma : Multiple binary64 (N.◌+◌ 925 i) (val a) = (p, n, a_is ∙ ap (λ z. (nat p - nat n) Q.* z) (step32 i)) in
+    let mb : Multiple binary64 (N.◌+◌ 925 j) (val b) = (q, m, b_is ∙ ap (λ z. (nat q - nat m) Q.* z) (step32 j)) in
+    let whole = Multiple-mul binary64 _ _ g _ _ e ma mb in
+    let steps : step binary64 (N.◌+◌ 925 i) Q.* step binary64 (N.◌+◌ 925 j) ≡ step binary64 g =
+      steps_multiply binary64 _ _ g e in
+    let sa : abs (val a) < nat (2 ^ 24) Q.* step binary64 (N.◌+◌ 925 i) = subst (λ z. abs (val a) < nat (2 ^ 24) Q.* z) (step32 i) short_a in
+    let sb : abs (val b) < nat (2 ^ 24) Q.* step binary64 (N.◌+◌ 925 j) = subst (λ z. abs (val b) < nat (2 ^ 24) Q.* z) (step32 j) short_b in
+    let pos = step_pos binary64 g in
+    let A0 = abs_nonneg ℚ_algebra (val a) in
+    let B0 = abs_nonneg ℚ_algebra (val b) in
+    let short : abs (val a Q.* val b) < nat (2 ^ 53) Q.* step binary64 g =
+      lin (abs-mul ℚ_algebra (val a) (val b) & sa ✕ sb & sa ✕ B0 & sb ✕ A0 & steps & pos)
+        (reify atom) unfold follows in tt in
+    fl_of_Multiple binary64 g _ whole short
+
+-- An f32 widened to f64 is itself.
+pub widened_same : (a ca : Float) → T (fits binary32 a) → IsFinite a → IsRounded binary64 a ca → ca ≡ a
+widened_same a ca fa A is = settle ca a (is ∙ widened a fa ∙ canonicalize_finite a A) A
+
+-- The product of two f32s up to 4096, widened and multiplied in f64 as the operators' contracts
+-- state it, is exactly the product of their values.
+pub f32_product_real : (a b ca cb c : Float)
+    → T (fits binary32 a) → IsFinite a → T (fits binary32 b) → IsFinite b
+    → T (fits binary64 ca) → T (fits binary64 cb)
+    → IsRounded binary64 a ca → IsRounded binary64 b cb → IsProduct binary64 ca cb c
+    → R.abs (real a) R.≤ R.whole 4096 → R.abs (real b) R.≤ R.whole 4096
+    → Good c × (real c ≡ real a R.* real b)
+f32_product_real a b ca cb c fa A fb B fca fcb ia ib ip p q =
+    let ea = widened_same a ca fa A ia in
+    let eb = widened_same b cb fb B ib in
+    let GA : Good a = (A, subst (λ z. T (fits binary64 z)) ea fca) in
+    let GB : Good b = (B, subst (λ z. T (fits binary64 z)) eb fcb) in
+    let pa = val_bound a 4096 p in
+    let pb = val_bound b 4096 q in
+    let B0 = abs_nonneg ℚ_algebra (val b) in
+    let size : abs (val a Q.* val b) ≤ nat (2 ^ 1020) =
+      lin (abs-mul ℚ_algebra (val a) (val b) & pa ✕ B0 & pb) (reify atom) unfold follows in tt in
+    let (G, v) = mul_good a b GA GB size in
+    let c_is : c ≡ F.mul binary64 a b = one_step c ca cb a b (F.mul binary64) ea eb GA GB ip G.0 in
+    (subst Good (sym c_is) G,
+      ap real c_is ∙ ap R.rat (v ∙ f32_product_fl a b fa A fb B) ∙ rat-mul (val a) (val b))
+
+-- One addition, as its contract states it, rounds a + b by at most half an ulp: a relative 2⁻⁵³,
+-- and a tiny amount for underflow.
+pub sum_relative : (a b c : Float) → Good a → Good b → IsSum binary64 a b c
+    → R.abs (real a R.+ real b) R.≤ R.whole (2 ^ 100)
+    → IsFinite c × (real c R.- (real a R.+ real b) ≤± bit 53 R.* (R.abs (real a R.+ real b) R.+ tiny R./ 8))
+unfolding follows_ℝ
+sum_relative a b c A B is size =
+    let r = relative (add_rounds binary64 a b A.0 B.0)
+      (≤_trans _ _ _ size (linear tt (reify atom_ℝ))) in
+    let c_is : c ≡ F.add binary64 a b =
+      settle c (F.add binary64 a b)
+        (is ∙ ap₂ (λ p q. F.add binary64 p q) (own64 a A) (own64 b B)) r.0 in
+    subst (λ z. IsFinite z × (real z R.- (real a R.+ real b) ≤± bit 53 R.* (R.abs (real a R.+ real b) R.+ tiny R./ 8)))
+      (sym c_is) r

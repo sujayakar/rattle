@@ -167,7 +167,7 @@ against 1.3 · 10⁹. All six fit S ≤ 64 (with 10× room), fx ≤ 4096 and |po
 
 `seen` now calls `exact_row(r, p, t)`: the three products (exact, f32 × f32) and the shift added
 with TwoSum, the errors summed and added back (Sum2 of Ogita, Rump and Oishi): within half an ulp
-of m and (3 · 2⁻⁵³)² · 16384 ≈ 10⁻²⁷ absolutely, which the replica confirms (the worst found with
+of m and (3 · 2⁻⁵³)² · 16384 ≈ 10⁻²⁷ absolutely (the proof, below, shows half an ulp plus 2⁻⁷⁸), which the replica confirms (the worst found with
 it, 2.52 · 10⁻⁷, is the same, to 4 digits, with m rounded once). Results:
 
 - needle (34, 31) and (34, 32): **242** (was 247); `loud`: 0 (allowed 0; was 127); tile 27, eye
@@ -177,13 +177,27 @@ it, 2.52 · 10⁻⁷, is the same, to 4 digits, with m rounded once). Results:
 - The bytes of the needles found by `needle2.py` under the tighter bounds (amplified) are within
   what the spec allows at 10⁻⁶ with exact m and outside it as written (e.g. S 256: allowed
   48–50, as written 127, exact 49).
-- **Proofs**: the answers for `seen` in `Project.antt` name the old additions (`add`, `add-3`)
-  and no longer check; `exact_row` and `two_sum` have no contracts, so `seen`'s `Ahead` and
-  `Coordinates` would need a TwoSum lemma (`s + e = a + b` exactly) to be proved again. The
-  local flip's `.dev` shows those 2 errors (so `seen`'s two clauses are unproved) plus the 4
-  open goals as before, and no goal in `exact_row` or `two_sum`. The change is on
-  its own commit (aaf7ede02, "plain: m by a compensated sum"), which can be dropped:
-  it touches only `plain/src/project.rt`.
+- **Proofs** (round 6, repaired): `two_sum` and `exact_row` have contracts, and `seen` is proved
+  again, with a new clause; `.dev` shows only the four open goals.
+  - `facts/specs/Sums.antt` (proved with `facts`), all stated over the operators' own contracts
+    (`IsSum`, `IsDifference`, `IsProduct`, `IsRounded`), so that fast's code can cite them as
+    written (its `two_sum`, and `two_sum4` lane by lane, are the same six steps):
+    - `two_sum_steps`, `two_sum_real`: TwoSum, for finite f64 terms up to 2¹⁰⁰⁰: s and e are
+      finite and s + e = a + b exactly (on `RattleFloats.Proofs.ErrorFree.two_sum_exact`).
+    - `f32_product_fl`, `f32_product_real`: two f32s widened and multiplied in f64 give their
+      product exactly (each is fewer than 2²⁴ f32 steps, an f32 step is an f64 step 925 places
+      up, so the product is fewer than 2⁴⁸ f64 steps: `Multiple-mul`, `fl_of_Multiple`).
+    - `sum_relative`: one addition rounds by a relative 2⁻⁵³ plus 2⁻¹²³ (`Relative.relative`).
+    - helpers: `own64`, `settle` (a step's contract is the IEEE operation), `widened_same`,
+      `val_bound` (a real bound is a rational one).
+  - `two_sum` (terms up to 2²⁰) ensures `Split`: s + e = a + b exactly, |e| ≤ 2⁻³⁰.
+  - `exact_row` ensures `IsShifted`: with x = r·p + t, |x| ≤ 28672 and the result within
+    |x|·2⁻⁵³ + 2⁻⁷⁸ of x: half an ulp, the products being exact and s₃ + e₁ + e₂ + e₃ = x exactly.
+  - **`seen` now promises** `faithful` (`Centred`): each coordinate of m within a relative 2⁻⁵³
+    of itself plus 2⁻⁷⁸; at the needle's m.x ≈ 1.1·10⁻¹⁰ that is 1.2·10⁻²⁶ + 3·10⁻²⁴, against
+    the 4.5·10⁻¹³ that a plain f64 sum lost. `coords` (2⁻³⁵) and `Ahead` (2⁻³⁰) are kept, as
+    `project`'s proof reads them, and now follow from `faithful` and |m| ≤ 28672.
+  - A test: with the last error dropped from `exact_row` (`0.0 * e3`), its proof no longer checks.
 
 ### What still exceeds 10⁻⁶ after exact m
 
@@ -586,6 +600,11 @@ checker that carries `|a − x| ≤ e |x| + f` (or `e · S + f` for a vector of 
      against 11.2–13.1 s for margin 9 in the same run, byte-identical pictures), or both. The proof also needs (a) as a relative error:
      write `a₁_f ≈ ρ · a₁'` with `ρ = k_f / k_s` and `a₁'` the spec's with the float `k`.
   3. `outside_box_twelve` with that `r`, then `Faint` (α ≤ 1/300 < 1/255 + ε).
+  **Round 6:** the first option of step 2 is now done: `seen`'s `faithful` clause gives m per row
+  within 2⁻⁵³|m| + 2⁻⁷⁸ (at most 2⁻³⁸, an eighth of 2⁻³⁵), so `|Δa₁|` ≈ 1.6 / 8 = 0.2 and the
+  small-trace case needs a margin of about 2 + 3.46 · (√(0.6 + 12 · 0.2²) − √0.6) ≈ 2.9
+  pixels: the current margin of 9 suffices on this count, with no change to the code. Steps 1–3
+  were not started this round.
   It is very likely true as the code now stands, and was with stage 5's box too: `Faint` needs
   only `q ≥ 2 ln 255 ≈ 11.08`, i.e. a radius of `3.33 √trace`, so the box's `4 √trace` already
   had `0.67 √trace ≥ 0.5` pixels of slack besides its margin, more than the true errors (centre
@@ -607,6 +626,17 @@ checker that carries `|a − x| ≤ e |x| + f` (or `e · S + f` for a vector of 
   put into the light's closeness (`Approx`, 1/1024), and at the 1/255 threshold Δα is about
   `(1/255) · 12 · qslack / 2`, below ε for `qslack ≤ 2⁻¹⁶`. The needle case (λ up to 10¹⁸) also
   needs `along`/`across` relative to the conic, as §3 says.
+  **Round 6, with exact m.** The centre's error from m is gone: `seen` now proves m within half
+  an ulp (`faithful`), so per row 2⁻⁵³|m| (2⁻³⁸ at most), not 2⁻³⁵; the proof of `form` should
+  read `faithful`, not `coords`. What is left of |form − q| comes from a₁, a₂ through Rᵀ j and
+  the quaternion's rows (the Conditioning section). Searched against `qslack (1 + q)` with the
+  replica's twosum m (`/home/user/splat-work/proof-scratch/round6/qslack.py`, and a climb on that
+  ratio, `round6/search/qsearch.py`, 2 seeds × 150 000 evaluations at today's `Tame`): the worst
+  is **0.81** of the bound (at q ≈ 77, in the far tail; 0.71 on the study's worst-α scene, where
+  q ≈ 95). So `form` as stated is not known false, with a margin of 1.24 by search; the study's
+  rough count (the true worst near 4 times the α error found) says it may be false by up to
+  about 3. If a proof shows that, restating `qslack` as 2⁻¹⁸ keeps 4 times room and is still
+  sufficient for `pixel` by the paragraph above (≤ 2⁻¹⁶). Left at 2⁻²⁰.
 - `colour` (`Hue`, within 2⁻¹⁶): probably true, with little room. The direction is
   `Rᵀm / |Rᵀm|` with `|m| ≥ m.z > 0.2` and m within about 2⁻³⁷ in f64, so `d` is within about
   2⁻³⁴·⁷; the colour's gradient in `d` is at most about `4096 · Σ|∇h_k| ≈ 2¹⁶`, so about 2⁻¹⁸·⁷,

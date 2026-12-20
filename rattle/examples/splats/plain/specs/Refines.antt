@@ -64,6 +64,21 @@ abbrev pub IsRow : Vector → Vector → Float → Type 0
 IsRow r p a =
     IsFinite a × (abs (real a) ≤ whole 24577) × near (𝟙 / 68719476736) (vector r · vector p) (real a)
 
+-- TwoSum, for terms up to 2²⁰: s + e is a + b exactly, and e, what rounding a + b to s lost, is
+-- at most 2⁻³⁰ (in truth half an ulp of s, 2⁻³²).
+abbrev pub Split : (a b s e : Float) → Type 1
+Split a b s e =
+    IsFinite s × IsFinite e × (real s + real e ≡ real a + real b) × (abs (real e) ≤ 𝟙 / 1073741824)
+
+-- A row of the camera times a point, plus a shift, by compensated sums: within half an ulp of
+-- itself, a relative 2⁻⁵³, and 2⁻⁷⁸ for the sum of the errors. (The products of two f32s are
+-- exact in f64, and s₃ + e₁ + e₂ + e₃ is their sum and t exactly, by TwoSum.)
+abbrev pub IsShifted : Vector → Vector → Float → Float → Type 0
+IsShifted r p t a =
+    let x = vector r · vector p + real t in
+    IsFinite a × (abs x ≤ whole 28672)
+    × near (abs x / 9007199254740992 + 𝟙 / 302231454903657293676544) x (real a)
+
 -- and how far ahead of the camera a point is: within 2⁻³⁰.
 abbrev pub Ahead : Camera → Vector → Float → Type 0
 Ahead camera p z = IsFinite z × near (𝟙 / 1073741824) (seen camera (vector p)).z (real z)
@@ -76,6 +91,16 @@ abbrev pub Coordinates : Camera → Vector → (x y z : Float) → Type 0
 Coordinates camera p x y z =
     Coordinate (seen camera (vector p)).x x × Coordinate (seen camera (vector p)).y y
     × Coordinate (seen camera (vector p)).z z
+
+-- What the compensated sums really give: each coordinate within half an ulp of itself, a relative
+-- 2⁻⁵³, and 2⁻⁷⁸.
+abbrev pub Faithful : ℝ → Float → Type 0
+Faithful x a = IsFinite a × near (abs x / 9007199254740992 + 𝟙 / 302231454903657293676544) x (real a)
+
+abbrev pub Centred : Camera → Vector → (x y z : Float) → Type 0
+Centred camera p x y z =
+    Faithful (seen camera (vector p)).x x × Faithful (seen camera (vector p)).y y
+    × Faithful (seen camera (vector p)).z z
 
 -- Rᵀ v as plain finds it: each coordinate within 2⁻⁴⁸ (|v.x| + |v.y| + |v.z| + 1) of the spec's,
 -- for a finite v that is not huge.

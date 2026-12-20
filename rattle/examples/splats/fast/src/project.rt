@@ -118,6 +118,44 @@ fn vector(v: Vector) -> V3 {
     v3(v.x as f64, v.y as f64, v.z as f64)
 }
 
+/// a + b, and what its rounding lost: the pair (s, e) with s + e = a + b exactly, barring
+/// overflow (Knuth's TwoSum; FACT centre in NOTES.md).
+#[inline(always)]
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let b_part = s - a;
+    (s, (a - (s - b_part)) + (b - b_part))
+}
+
+/// r · p + t, nearly exactly, as plain's `exact_row` has it: r, p and t hold f32s, so the three
+/// products are exact in f64 and the value is a sum of four f64s, which a compensated sum finds
+/// to within half an ulp of itself and (3 · 2⁻⁵³)² of the sum of their magnitudes. The end-on
+/// needle's cancellation (FACT centre) loses nothing.
+#[inline(always)]
+fn exact_row(r: V3, p: V3, t: f64) -> f64 {
+    let (s, e1) = two_sum(r.x * p.x, r.y * p.y);
+    let (s, e2) = two_sum(s, r.z * p.z);
+    let (s, e3) = two_sum(s, t);
+    s + ((e1 + e2) + e3)
+}
+
+/// `two_sum`, lane by lane.
+#[inline(always)]
+fn two_sum4(a: f64x4, b: f64x4) -> (f64x4, f64x4) {
+    let s = a + b;
+    let b_part = s - a;
+    (s, (a - (s - b_part)) + (b - b_part))
+}
+
+/// `exact_row`, lane by lane, for four points (px, py, pz).
+#[inline(always)]
+fn exact_row4(r: V3, px: f64x4, py: f64x4, pz: f64x4, t: f64) -> f64x4 {
+    let (s, e1) = two_sum4(f64x4::splat(r.x) * px, f64x4::splat(r.y) * py);
+    let (s, e2) = two_sum4(s, f64x4::splat(r.z) * pz);
+    let (s, e3) = two_sum4(s, f64x4::splat(t));
+    s + ((e1 + e2) + e3)
+}
+
 /// What stays the same for every Gaussian of one picture.
 #[derive(Clone, Copy)]
 pub struct View {
@@ -366,7 +404,8 @@ pub fn project(
     worker: u32,
 ) -> bool {
     let p = vector(g.pos);
-    let mz = dot(view.ahead, p) + view.shift.z;
+    // The camera-space centre m = R p + t, by compensated sums (FACT centre).
+    let mz = exact_row(view.ahead, p, view.shift.z);
     // The near plane, at 0.2, as the spec has it.
     if !(mz > 0.2) {
         return false;
@@ -376,8 +415,8 @@ pub fn project(
     if !(opacity * 255.0 > 1.0) {
         return false;
     }
-    let mx = dot(view.right, p) + view.shift.x;
-    let my = dot(view.down, p) + view.shift.y;
+    let mx = exact_row(view.right, p, view.shift.x);
+    let my = exact_row(view.down, p, view.shift.y);
     let k = 1.0 / mz;
     let (u, v) = (mx * k, my * k);
     let x = view.fx * u + view.cx - 0.5;
@@ -497,7 +536,8 @@ pub fn project_all(
         let g = [&gaussians[i], &gaussians[(i + 1).min(n - 1)], &gaussians[(i + 2).min(n - 1)], &gaussians[(i + 3).min(n - 1)]];
         let real = lane_index.simd_lt(splat((n - i) as f64));
         let (px, py, pz) = (four!(g, pos.x), four!(g, pos.y), four!(g, pos.z));
-        let mz = splat(view.ahead.x) * px + splat(view.ahead.y) * py + splat(view.ahead.z) * pz + splat(view.shift.z);
+        // m = R p + t by compensated sums, as in `project` (FACT centre).
+        let mz = exact_row4(view.ahead, px, py, pz, view.shift.z);
         let opacity = four!(g, opacity);
         // The near plane, and α ≤ o ≤ 1/255 (as in `project`).
         let mut keep = real & mz.simd_gt(splat(0.2)) & (opacity * splat(255.0)).simd_gt(splat(1.0));
@@ -505,8 +545,8 @@ pub fn project_all(
             i += 4;
             continue;
         }
-        let mx = splat(view.right.x) * px + splat(view.right.y) * py + splat(view.right.z) * pz + splat(view.shift.x);
-        let my = splat(view.down.x) * px + splat(view.down.y) * py + splat(view.down.z) * pz + splat(view.shift.y);
+        let mx = exact_row4(view.right, px, py, pz, view.shift.x);
+        let my = exact_row4(view.down, px, py, pz, view.shift.y);
         let k = splat(1.0) / mz;
         let (u, v) = (mx * k, my * k);
         let x = splat(view.fx) * u + splat(view.cx - 0.5);
