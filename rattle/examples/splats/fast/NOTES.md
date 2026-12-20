@@ -1921,3 +1921,87 @@ instead of a plain f64 sum; nothing downstream changed.
   this one in a three-way alternation (both within ±5 % of each other in every cell), so it was
   not kept: m.z's rounding is relative 10⁻¹², which the end-on needle's gain turns into about
   10⁻⁶ in α, and the full version leaves nothing to argue about.
+
+## Projection proof
+
+`Stands` (`specs/Tiles.antt`) for the splats of `project` and `project_all`: the plan, the
+budget, and the state. Started 2026-12-20 23:42 UTC on branch `proof-fast` (worktree, CPUs 2–3).
+
+### The identity
+
+For exact fields, Σ = [[a, b], [b, c]] with c > 0 and det = a c − b² > 0, s = b / c,
+iw = c / det, ic = 1 / c, and d = (dx, dy):
+
+    (dx − s dy)² · c / det + dy² / c
+      = (c dx² − 2 b dx dy + b² dy² / c) / det + dy² / c
+      = (c dx² − 2 b dx dy + a dy²) / det            (b² / c + det / c = a)
+      = dᵀ Σ⁻¹ d.
+
+The spec's splat has a' = c / det, b' = −b / det, c' = a / det (`project`'s `inverse`), and
+`distance` is a' dx² + 2 b' dx dy + c' dy², the same. Its centre x = fx u + cx − 1/2 is fast's
+`x` exactly (both with the −1/2), so `fq s px py` with exact fields is `distance sp px py`, and
+`fα` with exact fade 8 fade = ln o is `alpha ceiling sp` (both clamp at the ceiling, from below
+at 0 only in `fα`, which changes nothing as exp > 0).
+
+### Where the error comes from, and what it costs (relative to q, unless said)
+
+The perturbation of q by Σ's entries is not the hazard it looks like, because det is not
+a c − b² of the rounded entries. With det from the rows by Lagrange's identity, an error Δb in b
+moves q by 2 Δb · dy · (dx − s dy) / det, and |dy| ≤ √(q c), |dx − s dy| ≤ √(q w), so
+|Δq| ≤ 2 q Δb / √det. With |Δb| ≤ 3u |a1| |a2| and det ≥ 0.3 (|a1|² + |a2|²), that is a relative
+2u √(|a1| |a2| / 0.6): the √(A + C) amplification of plain's ceiling, about 10⁻¹⁰ at `Modest`'s
+largest S Z. The pieces:
+
+| source | how big | bound used |
+|---|---|---|
+| the centre m = R p + t (`exact_row`, FACT centre) and x = fx u + cx − 1/2 | half an ulp of m; then u = mx / mz, fx u, + cx: 4–6 ulps of \|x\| + \|cx\| px | plain's δ: 7.8·10⁻⁸ px at `Modest` (B_p = 2²³), Δq ≤ 4δ(1 + q) + 16δ² |
+| the rows a1, a2 (Jacobian, Rᵀ through `rotation`/`times`, scale) | a few ulps of S\|j\| per coordinate | plain's δr / ρ: ρ ≤ 1.31·10⁻⁷ at `Modest` |
+| a, b, c, det (dot products; Lagrange's sum of squares and positives) | 3u of \|a1\|², \|a1\|\|a2\|, \|a2\|²; det relative 6u (nothing cancels) | above: ≤ 10⁻¹⁰ |
+| s = b / c (f64), w = det / c, iw = c / det, ic = 1 / c | one rounding each, then iw, ic to f32: relative 2⁻²⁴ | fq's two terms are ≥ 0, so relative 2⁻²⁴ + 4u of q |
+| fade = (ln(255 o) − ln 255) / 8 in f32 | \|fade\| < 0.7: half an ulp ≤ 2⁻²⁵ (measured 2.98·10⁻⁸), ×8 in the exponent | relative 2.4·10⁻⁷ of α |
+| `ln` on [1, 256) | atanh series to t¹¹, t ≤ 1/3: measured 1.07·10⁻⁷ (`wt/lnerr.py`); a bound of 1.5·10⁻⁷ is easy (2t¹³/13 / (1 − t²) + roundings) | relative 1.5·10⁻⁷ of α |
+| reach = 2 ln(255 o) (or 9) in f32 | 3·10⁻⁷ + 2⁻²⁴·12 absolute | only the threshold clauses, which have ε = 10⁻³ |
+| colour (SH in f64 with FMA, then f32) | relative 2⁻²⁴ + direction 10⁻¹⁰ (FACT direction) × 20 × 4096 | ε while every channel is ≤ 16384 |
+
+**Budget against 10⁻⁶ on α.** α = o e^(−q/2) moves by at most (1 + q) e^(−q/2) / 2 ≤ 0.607 times
+a q error of the form η (1 + q). With η = (2ρ + 4δ(1 + η) + 16δ² + 2⁻²⁴ + 6u) at `Modest`'s
+constants (plain's numbers, without plain's axis shares κ, τ, ℓ, which fast does not have):
+η ≈ 2.6·10⁻⁷ + 3.1·10⁻⁷ + 6·10⁻⁸ ≈ 6.3·10⁻⁷, so 0.607 η ≈ 3.8·10⁻⁷; plus fade and `ln`, 2.4·10⁻⁷
++ 1.5·10⁻⁷ of α ≤ 0.99, 3.9·10⁻⁷. **Total ≈ 7.7·10⁻⁷ < 10⁻⁶**: it closes, with about 20 % to
+spare, if the proofs reach plain's constants for ρ and δ (plain needed four rounds of tightening
+to get there). If they don't, the tolerance that closes with plain's first constants (round 13,
+ρ about 10× larger) would be 5·10⁻⁶; I would ask for 2·10⁻⁶ only if the ρ share stays above
+2·10⁻⁶. No change to Tiles.antt is proposed yet.
+
+Under today's `Tame` alone (no `Modest`), the α clause is presumably false at the corners, as
+plain's `form` is (plain/NOTES.md, rounds 9 and 14): ρ grows with S Z, which `Tame` lets reach
+about 10¹⁰. So the α clause and the two reach clauses (which need q to a relative 10⁻³ near
+reach, also beyond `Tame`'s corners) take `Modest camera g` as a premise. Existence needs only
+m.z ≠ 0, fx ≠ 0, fy ≠ 0 and a c − b² ≠ 0 (det > 0.09), so it holds under `Tame`. The colour
+clause holds under `Tame` only where every channel is ≤ 16384 (f32's half-ulp is ε at 16777):
+`project_all` returns `bright` for that (result.3), and the scalar `project` returns nothing, so
+its colour clause needs the channels' bound as a premise (`project` is not called by `render`).
+
+### Lemmas
+
+Plain's proofs are not importable from fast, and most of them are stated over plain's `needs`
+(its code), so they are a guide, not a library. Generic ones that fast needs, to move to `facts`:
+
+- conic: the identity above (new, `facts/specs/Sheared.antt`), plain's `gram_perturb`,
+  `inverse_perturb`, `rows_share` and `real_inverse`, `by_squares` (ray_tracer lemmas already);
+- centre: `facts/specs/Sums.antt` has `two_sum_steps`, `f32_product_real`, `sum_relative` (FACT
+  centre); plain's `centre_of_magnitudes` and `shift_near`;
+- colour: plain's `Hues`/`Shading` harmonics bounds (`harmonics_move`, `weigh_moves`,
+  `shade_moves`, `unit_close`), which are about the spec's harmonics and move as they are; the
+  per-operation contracts of `shade` are fast's own (FMA chains like plain's);
+- reach: new, `ln`'s bound (series remainder and roundings) and the threshold facts
+  (`facts/specs/Footprint.antt`'s `faint` covers the far side);
+- exp/clamp: `alpha` vs `fα` is exact algebra once 8 fade ≈ ln o.
+
+### Order of work
+
+1. `project` (scalar): contracts on `two_sum` and `exact_row` (from `two_sum_steps`), `vector`,
+   `dot`, `unseen`, `rotation`/`times`, `ln`, `shade`; then `ensures stands` clause by clause:
+   existence and colour, the centre, the conic, reach and fade.
+2. `project_all`: the same lane by lane, a loop invariant for its kept splats, `stage`, and room
+   for the other agent's bookkeeping clauses (relayed later).

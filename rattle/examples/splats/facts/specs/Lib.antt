@@ -23,3 +23,6 @@ pub mod Sums
 
 -- Where float operations and casts give no NaN, and stay finite.
 pub mod Nans
+
+-- The footprint in fast's sheared form.
+pub mod Sheared

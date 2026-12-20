@@ -1,0 +1,26 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The footprint as fast stores it, sheared: with s = b / c, iw = c / det and ic = 1 / c, the
+-- distance (dx − s dy)² iw + dy² ic is the conic's c dx² − 2 b dx dy + a dy² over det.
+
+from Rattle.lemmas.specs.Prelude use atom, follows, linear, multiple, of_≡, to_≡, ◌&◌
+from Rattle.model.specs.Space use neg, whole, ℝ, ℝ_field, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from std.Path use ◌≡◌
+
+-- With k = 1 / (a c − b²): the sheared form is the conic [[c k, −b k], [−b k, a k]].
+pub sheared_core : (a b c k ic dx dy : ℝ)
+    → c * ic ≡ 𝟙 → (a * c - b * b) * k ≡ 𝟙
+    → (dx - b * ic * dy) * (dx - b * ic * dy) * (c * k) + dy * dy * ic
+      ≡ c * k * dx * dx + whole 2 * (neg b * k) * dx * dy + a * k * dy * dy
+unfolding follows
+sheared_core a b c k ic dx dy hc hk =
+    to_≡ (linear (multiple (b * k * dx * dy) (of_≡ hc)
+      & multiple (b * b * ic * k * dy * dy) (of_≡ hc) & multiple (ic * dy * dy) (of_≡ hk)
+      & multiple (a * k * dy * dy) (of_≡ hc)) (reify atom))
+
+pub sheared : (a b c k ic s iw dx dy : ℝ)
+    → c * ic ≡ 𝟙 → (a * c - b * b) * k ≡ 𝟙 → s ≡ b * ic → iw ≡ c * k
+    → (dx - s * dy) * (dx - s * dy) * iw + dy * dy * ic
+      ≡ c * k * dx * dx + whole 2 * (neg b * k) * dx * dy + a * k * dy * dy
+sheared a b c k ic s iw dx dy hc hk hs hw = rw (hs, hw) (sheared_core a b c k ic dx dy hc hk)
