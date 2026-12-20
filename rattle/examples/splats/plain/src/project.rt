@@ -90,6 +90,24 @@ where
     r.x as f64 * p.x as f64 + r.y as f64 * p.y as f64 + r.z as f64 * p.z as f64
 }
 
+/// a + b, rounded, and what the rounding lost (Knuth's TwoSum): the two add up to a + b exactly.
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let b_part = s - a;
+    (s, (a - (s - b_part)) + (b - b_part))
+}
+
+/// r · p + t, nearly exactly. The products of two f32s are exact in f64, so the value is a sum of
+/// four f64s, which a compensated sum (Ogita, Rump and Oishi's Sum2) finds to within half an ulp
+/// of itself and (3 · 2⁻⁵³)² of the sum of their magnitudes: a cancellation such as the end-on
+/// needle's 4096 - 4096 (plain/NOTES.md) loses nothing.
+fn exact_row(r: Vector, p: Vector, t: f32) -> f64 {
+    let (s, e1) = two_sum(r.x as f64 * p.x as f64, r.y as f64 * p.y as f64);
+    let (s, e2) = two_sum(s, r.z as f64 * p.z as f64);
+    let (s, e3) = two_sum(s, t as f64);
+    s + ((e1 + e2) + e3)
+}
+
 /// R p + t
 fn seen<level l>(camera: &Camera, p: Vector) -> V3
 where
@@ -100,9 +118,9 @@ where
     ensures coords { Coordinates camera.now p result.x result.y result.z }
 {
     V3 {
-        x: row(camera.right, p) + camera.shift.x as f64,
-        y: row(camera.down, p) + camera.shift.y as f64,
-        z: row(camera.ahead, p) + camera.shift.z as f64,
+        x: exact_row(camera.right, p, camera.shift.x),
+        y: exact_row(camera.down, p, camera.shift.y),
+        z: exact_row(camera.ahead, p, camera.shift.z),
     }
 }
 

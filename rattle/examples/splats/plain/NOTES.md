@@ -36,6 +36,192 @@ looser `qslack` helps `pixel`, since the light itself is off. Left as found: spe
 unchanged. (A spec that took m within a relative 2⁻⁵⁰, or a `Tame` that bounded `fx · scale`
 or kept the needle off the near plane, would exclude it; that is for whoever owns the spec.)
 
+## Conditioning (round 3, 2026-12-20, 12:00–13:40)
+
+A numerical study of how far plain's f64 arithmetic is from the spec on tame inputs, for the spec
+owner's decision on the needle. **Everything below is evidence from searches, not proof**: a
+search finds a lower bound on the worst case. The scripts are in
+`/home/user/splat-work/proof-scratch/study/` (not in the repository).
+
+### Tools
+
+- `oracle.py`: the spec in exact arithmetic. m, u, v, k, the limits, J, Rᵀ, the quaternion's rows,
+  a₁, a₂, a, b, c, the inverse and q are `Fraction`s (every input is an f32); exp and the length
+  of the direction are mpmath at 80 digits; the harmonics' constants are the spec's decimals.
+  It gives each splat's α and colour at a pixel for any scene, and for one-Gaussian scenes the
+  bytes `picture (strict t)` allows at a pixel (every ε ∈ [0, t], the near-plane and 1/255
+  slack, `develop`'s clamp). Checked: tile (48, 32) ∈ {26, 27}, eye (31, 31) ∈ {89, 90}, needle
+  (34, 31) ∈ {241, 242} at 10⁻⁶ (and {26–28}, {89–91}, {224–255} at 10⁻³). It also holds a
+  replica of plain's `project` and `pixel` as of `merged-4` in Python floats (`plain_project`,
+  `plain_alpha`), with m either as written, exact and rounded once, or by the compensated sum below.
+- `search.py`: random needles (random camera rotation, the needle's axis turned onto the line
+  of sight, m.x tuned so that a₁ₓ is of order 1) and hill-climbing on the f32 bits of every input
+  (pos, shift, R, quaternion, scale, cx, cy), objective max |α_plain − α_spec| over the pixels near
+  the centre with α ≥ 1/255. `needle2.py`: end-on needles under tighter bounds (right =
+  (r0, r1, r2), pos = (mz, P, pz), shift = (−P, −pz, 0), random over r0, r1, r2, pz, then over
+  the pixel). `turned.py`: the needle turned about the world z axis by a random angle and
+  rounded to f32, so that Rᵀ and the quaternion's rows round as in a generic pose (the axis-aligned
+  needle has exact zeros there), with m.y pinned to 0, then a climb. `generic.py`: the needle in a
+  generic pose (random camera rotation, the Gaussian at about −(P − 0.2) · ahead, so that the
+  small shift.x and shift.y tune m.x and m.y finely; a₁ₓ and a₂ₓ both tuned to order 1), then a
+  climb. `attrib.py`: a₁ with each step but one done exactly. `amplify.py`: gives a found scene colour 1156 (sh 4096) and a
+  negative background so that its α error shows in the bytes; `scenes.py`: the bench scenes.
+- How hard: `search.py` about 150 000 evaluations as written and 300 000 with m exact
+  (2–3 seeds × 240–300 s each); `needle2.py` 18 bound sets × 20 s plus 40 s at Tame's;
+  `turned.py` 3 × 240 s at Tame's with m exact, 45 s for each bound set, and 60 s each with the
+  compensated sum and as written; `generic.py` 3 × 300 s with m exact (180 000 evaluations),
+  150 s with the compensated sum and 2 × 150 s as written. The random phases alone never got above 10⁻⁸ as written: every
+  large error came from needles (built, or climbed from the needle of the top section). The
+  searches are of one family (a single thin Gaussian seen end-on near the near plane); none of
+  them varies the harmonics past degree 0.
+
+### What loses the digits
+
+- **As written: m, and nothing else matters.** `row` adds products near P = 4096 and a shift
+  near −P, so m.x (true value 10⁻¹⁰–10⁻⁴) is off by up to two roundings at P, 2 · 2⁻⁵³ P
+  (found: 1.5–2.0 of 2⁻⁵³ P). The footprint's row a₁ₓ = S · fx · (r·n − u · a·n) / m.z
+  carries it with the gain S · fx / m.z², about 1.6 · 10¹⁰ for Tame's bounds; α moves by up to
+  about 0.67 δa₁ₓ (at a₁ₓ² ≈ 0.3, q ≈ 2). At the worst found (`attrib.py`): a₁ₓ off by 4.5 · 10⁻³
+  from m, by 10⁻¹² from u, k and Rᵀ j together; the centre x is off by 2 · 10⁻⁷ px, the colour
+  by 10⁻¹⁵.
+- **With m exact: the Jacobian's row through Rᵀ and the quaternion.** In a generic pose,
+  Rᵀ j₁ has entries near fx / m.z ≈ 3 · 10⁵ whose combination along the needle cancels to about
+  10⁻¹⁰, so their roundings (an ulp of 3 · 10⁵ is 6 · 10⁻¹¹), times S, move a₁ₓ by
+  2–4 · 10⁻⁷: at the worst found (`generic.py`), Rᵀ j gives 1.5 · 10⁻⁷ and the quaternion's
+  rows 1.4 · 10⁻⁷ (3.8 · 10⁻⁷ together), and α moves by 2.5 · 10⁻⁷. The gain is S · fx / m.z (no longer over m.z², and no P). u, k and fx·k
+  lose 10⁻¹⁵ in a₁ₓ; the trace, the determinant (Lagrange's form), the eigen form, q and exp
+  add nothing visible (the α errors found are what a₁'s error explains); the colour is off by
+  10⁻¹⁵ (degree 0 only; its direction comes from Rᵀ m with |m| > 0.2, so it is well
+  conditioned). A rough count of the roundings in Rᵀ j and
+  the rows (about 10 ulps of fx / m.z, times S) puts the true worst near 10⁻⁶, so the margin of
+  10⁻⁶ over the 2.5 · 10⁻⁷ found is a factor of 4 by search and perhaps none by bound.
+
+### The decision table
+
+α error is |α_plain − α_spec| at a pixel with α ≥ 1/255, the worst found; "tolerance" is the
+smallest power of ten that the evidence supports for plain (worst found, with room for what a
+search misses: a factor of 2–3); fast is "fails" where a scene breaks its contract at 1/1000
+in the bytes, "survives" where its m error (which is plain's as written: fast computes m the
+same way, and gave 128 where plain gave 127 on every needle tried) plus its f32 budget
+(1.2 · 10⁻⁴, `fast/NOTES.md`) stays below 10⁻³ with room. **fast also fails `eye` under every
+row** (its direction is μ − eye, `bench/tools/cex.py`): no bound on magnitudes changes that.
+
+| Remedy (bounds: S scale, FX fx and fy, P pos and shift) | as written | tolerance | m exact | tolerance | fast at 1/1000 |
+|---|---|---|---|---|---|
+| today's `Tame` (S 4096, FX 65536, P 4096) | **3.0 · 10⁻³** | 10⁻² | 2.5 · 10⁻⁷ | 10⁻⁶ (thin) | **fails** (`loud`) |
+| S 4096, FX 16384, P 4096 | 6.4 · 10⁻⁴ | 10⁻³ | 4.0 · 10⁻⁸ | 10⁻⁶ | borderline (passes the bytes) |
+| S 4096, FX 4096, P 4096 | 1.5 · 10⁻⁴ | 10⁻³ | 8.8 · 10⁻⁹ | 10⁻⁷ | survives |
+| S 256, FX 65536, P 4096 | 1.7 · 10⁻⁴ | 10⁻³ | 8.0 · 10⁻⁹ | 10⁻⁷ | survives (passes the bytes) |
+| S 256, FX 16384, P 4096 | 4.6 · 10⁻⁵ | 10⁻⁴ | 2.3 · 10⁻⁹ | 10⁻⁸ | survives |
+| S 256, FX 4096, P 4096 | 1.0 · 10⁻⁵ | 10⁻⁴ | 6.1 · 10⁻¹⁰ | 10⁻⁸ | survives |
+| S 64, FX 65536, P 4096 | 4.7 · 10⁻⁵ | 10⁻⁴ | 2.6 · 10⁻⁹ | 10⁻⁸ | survives |
+| S 64, FX 16384, P 4096 | 1.0 · 10⁻⁵ | 10⁻⁴ | 6.2 · 10⁻¹⁰ | 10⁻⁸ | survives |
+| S 64, FX 4096, P 4096 | 2.5 · 10⁻⁶ | 10⁻⁵ | 1.6 · 10⁻¹⁰ | 10⁻⁹ | survives |
+| S 4096, FX 65536, P 1024 | 7.5 · 10⁻⁴ | 10⁻³ | 1.4 · 10⁻⁷ | 10⁻⁶ (thin) | borderline (passes the bytes) |
+| S 4096, FX 16384, P 1024 | 1.9 · 10⁻⁴ | 10⁻³ | as P 4096 | 10⁻⁶ | survives |
+| S 4096, FX 4096, P 1024 | 6.1 · 10⁻⁵ | 10⁻⁴ | as P 4096 | 10⁻⁷ | survives |
+| S 256, FX 65536, P 1024 | 4.0 · 10⁻⁵ | 10⁻⁴ | 9.2 · 10⁻⁹ | 10⁻⁷ | survives |
+| S 256, FX 16384, P 1024 | 1.5 · 10⁻⁵ | 10⁻⁴ | as P 4096 | 10⁻⁸ | survives |
+| S 256, FX 4096, P 1024 | 3.9 · 10⁻⁶ | 10⁻⁵ | as P 4096 | 10⁻⁸ | survives |
+| S 64, FX 65536, P 1024 | 1.2 · 10⁻⁵ | 10⁻⁴ | as P 4096 | 10⁻⁸ | survives |
+| S 64, FX 16384, P 1024 | 3.9 · 10⁻⁶ | 10⁻⁵ | as P 4096 | 10⁻⁸ | survives |
+| S 64, FX 4096, P 1024 | 8.6 · 10⁻⁷ | 10⁻⁵ (10⁻⁶ thin) | as P 4096 | 10⁻⁹ | survives |
+| what the six bench scenes need (below) | ~10⁻¹³ (estimate) | 10⁻⁶ easily | ~10⁻¹⁵ | 10⁻⁶ easily | no miss expected from m |
+
+One sentence per row, in order: as written, today's `Tame` is wrong by up to 3 · 10⁻³ in α
+(plain needs about 10⁻², fast fails), and with m exact the worst found is 4 times below 10⁻⁶. Each
+of S and fx divides the as-written error by the factor it is cut by, P by about 4 for 4 (as
+2⁻⁵³ P), so no single cut reaches 10⁻⁶ as written: all three tightest together reach 8.6 · 10⁻⁷,
+just under it. With m exact the error goes as S · fx (not P, not 1/m.z²), so any cut of S or fx
+by 4 or more gives 10⁻⁶ room by a factor of 20 or more. fast survives every row but today's
+`Tame` (where `loud` breaks it) and two borderline rows, S 4096 with fx 16384, and S 4096 with
+fx 65536 and P 1024 (it passed the byte tests built from them, but the α error found there is
+within a factor of about 1.5 of 10⁻³); exact m in plain does nothing for fast, which computes its own m.
+
+The `P 1024` rows with m exact were searched only twice (45 s each, the two rows with numbers);
+"as P 4096" means not searched: with m exact the error does not depend on P in the analysis,
+and those two runs agree with it. The m-exact numbers of the tighter rows are from `turned.py`
+(45 s each); at Tame's bounds `generic.py` found 1.8 times what `turned.py` did, so expect up to
+that factor in those rows too (no row's tolerance changes by it).
+
+### The bench scenes
+
+From `scenes.py` (`/home/user/splat-work/scenes/*.splt` with their `.cams`, splats with
+m.z > 0.2 whose centre is in the picture):
+
+| scene | max scale | max \|pos\| | fx | max \|shift\| | max scale·fx/depth | max S·fx·(\|pos\|+\|shift\|)/depth² | min depth |
+|---|---|---|---|---|---|---|---|
+| bicycle | 0.068 | 1.19 | 1158 | 1.71 | 82 | 260 | 0.59 |
+| hornedlizard | 3.08 | 201.3 | 1158 | 4.67 | 264 | 3.9 · 10³ | 0.56 |
+| knock-community-hall | 6.06 | 14.3 | 1158 | 12.3 | 1009 | 3.3 · 10³ | 2.1 |
+| saint-germain-villas | 5.57 | 47.8 | 1158 | 36.5 | 319 | 1.4 · 10³ | 8.9 |
+| synth_big | 2.12 | 20.0 | 1158 | 11.2 | 112 | 274 | 0.43 |
+| synth_small | 4.10 | 19.9 | 386 | 11.0 | 133 | 227 | 0.68 |
+
+The as-written gain (last but one column) is at most 3.9 · 10³ against 5.4 · 10¹³ for today's
+`Tame`, so the α error from m on these scenes is about 10⁻¹³; scale·fx/depth is at most 1009
+against 1.3 · 10⁹. All six fit S ≤ 64 (with 10× room), fx ≤ 4096 and |pos|, |shift| ≤ 1024
+(|pos| ≤ 256 for all but hornedlizard's 201).
+
+### Exact m in `plain/src/project.rt` (commit "plain: m by a compensated sum")
+
+`seen` now calls `exact_row(r, p, t)`: the three products (exact, f32 × f32) and the shift added
+with TwoSum, the errors summed and added back (Sum2 of Ogita, Rump and Oishi): within half an ulp
+of m and (3 · 2⁻⁵³)² · 16384 ≈ 10⁻²⁷ absolutely, which the replica confirms (the worst found with
+it, 2.52 · 10⁻⁷, is the same, to 4 digits, with m rounded once). Results:
+
+- needle (34, 31) and (34, 32): **242** (was 247); `loud`: 0 (allowed 0; was 127); tile 27, eye
+  90. `bench/tools/cex.py check … plain`: all pass.
+- synth_small cameras 0–4 against `refsplat --double --ideal`: max 1 level, 3, 2, 2, 3, 1 pixels
+  differ, byte-identical to plain as written.
+- The bytes of the needles found by `needle2.py` under the tighter bounds (amplified) are within
+  what the spec allows at 10⁻⁶ with exact m and outside it as written (e.g. S 256: allowed
+  48–50, as written 127, exact 49).
+- **Proofs**: the answers for `seen` in `Project.antt` name the old additions (`add`, `add-3`)
+  and no longer check; `exact_row` and `two_sum` have no contracts, so `seen`'s `Ahead` and
+  `Coordinates` would need a TwoSum lemma (`s + e = a + b` exactly) to be proved again. The
+  local flip's `.dev` shows those 2 errors (so `seen`'s two clauses are unproved) plus the 4
+  open goals as before, and no goal in `exact_row` or `two_sum`. The change is on
+  its own commit (aaf7ede02, "plain: m by a compensated sum"), which can be dropped:
+  it touches only `plain/src/project.rt`.
+
+### What still exceeds 10⁻⁶ after exact m
+
+Nothing found: the worst is 2.5 · 10⁻⁷ (`generic.py twosum 150 7`; bits below). The next step that loses
+digits is the Jacobian's row through Rᵀ and the quaternion's rows (above); an end-on needle at
+S = 4096, fx = 65536 and m.z near 0.2 in a pose where more of Rᵀ j's roundings line up could
+come near 10⁻⁶. Computing a₁ from J R Rot(q) in a form that doesn't cancel (the needle's axis
+against the line of sight, Rᵀ m, which is known exactly once m is) would remove it.
+
+### The worst scenes (f32 bit patterns)
+
+64 × 64 pictures, degree 0, opacity 1, scale (S, 0, 0), background 0 unless said.
+
+- As written, α error 3.0 · 10⁻³ at (31, 32) (`needle2.py 4096 4096 65536 40 1`): right =
+  (37793445, 3f7fffff, 3a5b632d), down = (0, 0, 3f800000), ahead = (3f800000, 0, 0), shift =
+  (c5800000, be955c7e, 0), fx = fy = 47800000, cx = 41fd9b18, cy = 4201f0b2; pos = (3e4e5604,
+  45800000, 3e955c7e), scale.x = 45800000, rot = (3f800000, 0, 0, 0). Spec α 0.360667, plain
+  0.363643.
+- The same family in bytes: `loud` in `bench/tools/cex.py` (α error 1.9 · 10⁻³; plain 127 and
+  fast 128 where only 0 is allowed).
+- m exact (the compensated sum), α error 2.5 · 10⁻⁷ at (30, 32) (`generic.py twosum 150 7`):
+  right = (3f54b6a0, 3f0e705c, 3ad67477), down = (bd2672ce, 3d824a16, bf7f4500), ahead =
+  (bf0e0f23, 3f5416e4, 3d9a90ac), shift = (3702daae, b7a402a4, 453c6075), fx = fy = 47800000,
+  cx = 41fc218e, cy = 41fd0d4f; pos = (44d10da4, c51c0e01, c3637500), scale.x = 45800000, rot =
+  (3ef18834, 0, bda3d2dd, 3f60cb32). Spec α 0.3673764, plain 0.3673761.
+- In a generic pose as written, the worst found was 5.1 · 10⁻⁴ (`generic.py f64`): the
+  axis-aligned needle, where one sum of products near P rounds and nothing else does, is worse.
+
+### Not checked
+
+- fast's own arithmetic was not modelled; its α error is read from its bytes on the found scenes
+  (amplified), and assumed to be plain's m error plus its f32 budget elsewhere.
+- No search over several Gaussians, degree > 0 harmonics, opacity < 1, wide footprints, or the
+  thresholds (α at 1/255, depth at 0.2, T at 1/10000), where an α error of any size can move a
+  byte by the size of a splat; the table is about α away from thresholds.
+- The near plane was kept as it is; keeping needles off it (m.z ≥ 1, say) divides the as-written
+  error by m.z² (25 at m.z = 1) and the exact-m error by m.z.
+
 ## How to run it
 
 `plain` is built with `proved = False`, and Bazel declares `plain.dev` only for proved crates.

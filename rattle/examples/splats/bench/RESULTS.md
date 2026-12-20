@@ -126,6 +126,7 @@ live in `/home/user/splat-work/` (`$WORK`).
 | `tools/fetch_scenes.sh` | download + convert the real scenes, write cameras, make the synthetic ones |
 | `tools/bench.py`, `tools/summarize.py` | benchmark driver and table summariser |
 | `tools/gate.sh`, `tools/times.sh` | correctness gate and timings for the Rattle `fast` renderer (below) |
+| `tools/cex.py` | regression scenes (tile, eye, needle, loud): tame inputs on which a renderer has been outside its contract; `write DIR`, or `check DEMO plain\|fast [DIR]` checks the named pixels against the bytes the spec allows and exits 1 on a miss (below) |
 | `common/splat_io.h` | C++ loaders, PPM/PFM writers, timer used by all C++ programs |
 | `reference/refsplat.cpp` | scalar single-thread oracle (Inria port); `--double`, `--ideal`, `--antialias`, `--pfm` |
 | `reference/SEMANTICS.md` | every semantic decision in the Inria code, with file:line references |
@@ -281,6 +282,31 @@ scenes (and 13× / 6× on synth_big). **The bar the Rattle renderer has to beat 
     three independent CPU implementations agree to within the stated errors.
   - The pixel-centre convention was derived from `ndc2Pix` and the projection matrix, and
     then confirmed by DhruvDS2's independent +0.5 convention producing the same images.
+
+### Regression scenes (`tools/cex.py`)
+
+Four one-Gaussian, 64 × 64 scenes, each tame, with the bytes that `picture (strict tolerance)`
+allows at a few pixels, for plain's tolerance 1/1000000 and fast's 1/1000. The allowed bytes come
+from an exact evaluator of the spec (`plain/NOTES.md`, "Conditioning").
+
+```sh
+bazel build //examples/splats/demo
+python3 examples/splats/bench/tools/cex.py check bazel-bin/examples/splats/demo/demo plain
+python3 examples/splats/bench/tools/cex.py check bazel-bin/examples/splats/demo/demo fast
+```
+
+Results on 2026-12-20 (branch `proof-plain`):
+
+| scene | pixel | allowed (1e-6 / 1e-3) | plain as of merged-4 | plain, m exact | fast |
+|---|---|---|---|---|---|
+| tile | (48, 32) | 26–27 / 26–28 | 27 | 27 | 27 |
+| eye | (31, 31) | 89–90 / 89–91 | 90 | 90 | **0** |
+| needle | (34, 31), (34, 32) | 241–242 / 224–255 | **247** | 242 | 247 |
+| loud | (33, 31) | 0 / 0 | **127** | 0 | **128** |
+
+fast misses `eye` (its view direction is `μ − eye`, which is 0 there) and `loud` (the needle's
+α error, 1.9·10⁻³, is above its tolerance; the colour 1156 and background −672 make it show in
+the bytes).
 
 ## Formats
 

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+"""Regression scenes: tame inputs on which a renderer has been outside its contract.
+
+Each scene is one Gaussian and one 64 x 64 camera, given here bit for bit (f32), with the bytes
+that `picture (strict tolerance)` allows at a few pixels. The allowed bytes were computed by an
+exact evaluator of the spec (rational arithmetic, exp and sqrt to 80 digits; see
+plain/NOTES.md, "Conditioning"), for both tolerances in use: 1/1000000 (plain) and 1/1000 (fast).
+
+  tile    a thin splat whose last tile the reference's tile range misses; pixel (48, 32) is
+          2.1 pixels from its centre, alpha 0.105.
+  eye     a camera whose rotation is a rotation only to within 1/1024, and a Gaussian at its eye
+          -Rᵀt; the spec's view direction is Rᵀm, which is well defined.
+  needle  the end-on needle: m.x is 1.1e-10 after 4096 - 4096 cancels, and an f64 rounding of
+          m.x by 2⁻⁴¹ moves alpha by 2 % (plain/NOTES.md, top).
+  loud    the needle with colour 1156 and background -672, so that its alpha error of 1.9e-3
+          (more than fast's tolerance) moves the light by 3.5 while the spec allows 1.8.
+
+usage:
+  cex.py write DIR                     write DIR/NAME.splt and DIR/NAME.cams
+  cex.py check DEMO RENDERER [DIR]     run `DEMO RENDERER NAME.splt NAME.cams 0 out.ppm 1` on each
+                                       scene and check the named pixels (exit 1 on a miss)
+RENDERER is plain (tolerance 1/1000000) or fast (1/1000); --tolerance 6 or 3 overrides it.
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def f(bits):
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+IDENTITY = ((0x3F800000, 0, 0), (0, 0x3F800000, 0), (0, 0, 0x3F800000))
+
+# name: (degree, camera, gaussian, {pixel: {exponent of tolerance: (lowest, highest) byte}})
+# camera: w, h, (fx, fy, cx, cy), rows of R, t, background; gaussian: pos, scale, rot, opacity,
+# sh coefficients. All as f32 bit patterns.
+SCENES = {
+    "tile": (
+        0,
+        (64, 64, (0x42800000, 0x42800000, 0x42000000, 0x42020000), IDENTITY, (0, 0, 0), (0, 0, 0)),
+        ((0x40100000, 0, 0x41200000), (0x3E03F07B, 0, 0), (0x3F800000, 0, 0, 0), 0x3F800000,
+         [(0x3FE2DFC5, 0x3FE2DFC5, 0x3FE2DFC5)]),
+        {(48, 32): {6: (26, 27), 3: (26, 28)}},
+    ),
+    "eye": (
+        1,
+        (64, 64, (0x42800000, 0x42800000, 0x42000000, 0x42000000),
+         ((0x3F800000, 0, 0), (0, 0x3F800000, 0), (0, 0, 0x3F800800)), (0, 0, 0xC5000000), (0, 0, 0)),
+        ((0, 0, 0x45000800), (0x3C23D70A, 0x3C23D70A, 0x3C23D70A), (0x3F800000, 0, 0, 0), 0x3F800000,
+         [(0, 0, 0)] * 4),
+        {(31, 31): {6: (89, 90), 3: (89, 91)}},
+    ),
+    "needle": (
+        0,
+        (64, 64, (0x47800000, 0x47800000, 0x42000000, 0x42000000),
+         ((0, 0x3F7FFFFF, 0x39F91000), (0, 0, 0x3F800000), (0x3F800000, 0, 0)), (0xC5800000, 0xBF0390C0, 0),
+         (0, 0, 0)),
+        ((0x3E500000, 0x45800000, 0x3F0390C0), (0x45800000, 0, 0), (0x3F800000, 0, 0, 0), 0x3F800000,
+         [(0x43680000, 0x43680000, 0x43680000)]),
+        {(34, 31): {6: (241, 242), 3: (224, 255)}, (34, 32): {6: (241, 242), 3: (224, 255)}},
+    ),
+    "loud": (
+        0,
+        (64, 64, (0x47800000, 0x47800000, 0x4200DF35, 0x41FBFADA),
+         ((0, 0x3F7FFFFF, 0x39F91000), (0, 0, 0x3F800000), (0x3F800000, 0, 0)), (0xC5800000, 0xBF0390C0, 0),
+         (0xC427FCF3, 0xC427FCF3, 0xC427FCF3)),
+        ((0x3E4FF000, 0x45800000, 0x3F0390C0), (0x45800000, 0, 0), (0x3F7FFFFC, 0, 0, 0), 0x3F800000,
+         [(0x45800000, 0x45800000, 0x45800000)]),
+        {(33, 31): {6: (0, 0), 3: (0, 0)}, (33, 32): {6: (0, 0), 3: (0, 0)}},
+    ),
+}
+
+
+def write(directory):
+    os.makedirs(directory, exist_ok=True)
+    for name, (degree, cam, g, _) in SCENES.items():
+        w, h, (fx, fy, cx, cy), rows, t, bg = cam
+        with open(os.path.join(directory, name + ".cams"), "wb") as out:
+            out.write(b"CAMS0001" + struct.pack("<I", 1) + struct.pack("<II", w, h))
+            out.write(struct.pack("<4f", f(fx), f(fy), f(cx), f(cy)))
+            for row, ti in zip(rows, t):
+                out.write(struct.pack("<4f", *(f(x) for x in row), f(ti)))
+            out.write(struct.pack("<3f", *(f(x) for x in bg)))
+        pos, scale, rot, opacity, sh = g
+        assert len(sh) == (degree + 1) ** 2
+        vals = [f(x) for x in list(pos) + list(scale) + list(rot) + [opacity]]
+        for c in sh:
+            vals += [f(x) for x in c]
+        with open(os.path.join(directory, name + ".splt"), "wb") as out:
+            out.write(b"SPLT0001" + struct.pack("<II", 1, degree))
+            out.write(struct.pack("<%df" % len(vals), *vals))
+
+
+def read_ppm(path):
+    data = open(path, "rb").read()
+    head = data.split(maxsplit=4)
+    assert head[0] == b"P6"
+    w, h = int(head[1]), int(head[2])
+    return w, data[len(data) - 3 * w * h:]
+
+
+def check(demo, renderer, directory, exponent):
+    write(directory)
+    misses = 0
+    for name, (_, _, _, pixels) in SCENES.items():
+        out = os.path.join(directory, "%s_%s.ppm" % (name, renderer))
+        run = subprocess.run([demo, renderer, os.path.join(directory, name + ".splt"),
+                              os.path.join(directory, name + ".cams"), "0", out, "1"], capture_output=True)
+        if run.returncode != 0:
+            print("%-7s %s exited with %d" % (name, renderer, run.returncode))
+            misses += 1
+            continue
+        w, rgb = read_ppm(out)
+        for (px, py), allowed in pixels.items():
+            low, high = allowed[exponent]
+            got = tuple(rgb[3 * (py * w + px):3 * (py * w + px) + 3])
+            ok = all(low <= b <= high for b in got)
+            misses += not ok
+            print("%-7s (%d, %d) %s: %s, allowed %d..%d at 1e-%d  %s"
+                  % (name, px, py, renderer, got, low, high, exponent, "ok" if ok else "MISS"))
+    return misses
+
+
+def main():
+    args = sys.argv[1:]
+    exponent = None
+    if "--tolerance" in args:
+        i = args.index("--tolerance")
+        exponent = int(args[i + 1])
+        del args[i:i + 2]
+    if len(args) == 2 and args[0] == "write":
+        write(args[1])
+        return 0
+    if len(args) in (3, 4) and args[0] == "check":
+        demo, renderer = args[1], args[2]
+        if exponent is None:
+            exponent = {"plain": 6, "fast": 3}[renderer]
+        directory = args[3] if len(args) == 4 else tempfile.mkdtemp(prefix="cex")
+        misses = check(demo, renderer, directory, exponent)
+        print("%d miss(es)" % misses)
+        return 1 if misses else 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
