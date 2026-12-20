@@ -16,7 +16,9 @@ use model::{Camera, Color, Gaussian, Quaternion, Rgb, Scene, Vector};
 use std::io::Write;
 use std::time::Instant;
 
-const USAGE: &str = "usage: demo plain SCENE.splt CAMERAS.cams INDEX OUT.ppm [REPEAT]";
+const USAGE: &str = "usage: demo plain|fast SCENE.splt CAMERAS.cams INDEX OUT.ppm [REPEAT]\n\
+    (fast takes its thread count from SPLAT_THREADS, by default every processor, and stops\n\
+    regions at q = 9 if SPLAT_CAP=1)";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -40,28 +42,84 @@ fn main() {
         fail("the scene or the camera isn't tame (see model/specs/Tame.antt)");
     }
 
-    let mut times = Vec::new();
-    let mut pixels = Vec::new();
-    for _ in 0..repeat.max(1) {
-        let start = Instant::now();
-        pixels = match mode {
-            "plain" => plain::render(&scene, &camera),
-            _ => fail(USAGE),
-        };
-        times.push(start.elapsed().as_secs_f64() * 1000.0);
-    }
+    let pixels = match mode {
+        "plain" => {
+            let mut times = Vec::new();
+            let mut pixels = Vec::new();
+            for _ in 0..repeat.max(1) {
+                let start = Instant::now();
+                pixels = plain::render(&scene, &camera);
+                times.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            report(mode, &camera, &scene, "total", &mut times);
+            pixels
+        }
+        "fast" => fast_mode(&scene, &camera, repeat.max(1)),
+        _ => fail(USAGE),
+    };
+    write_ppm(&args[5], &camera, &pixels);
+}
+
+/// Prints the best and median of `times`, in milliseconds.
+fn report(mode: &str, camera: &Camera, scene: &Scene, stage: &str, times: &mut Vec<f64>) {
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
     eprintln!(
-        "{} {}x{} {} gaussians: best {:.1} ms, median {:.1} ms over {}",
+        "{} {}x{} {} gaussians: {:<8} best {:.2} ms, median {:.2} ms over {}",
         mode,
         camera.width,
         camera.height,
         scene.gaussians.len(),
+        stage,
         times[0],
         times[times.len() / 2],
         times.len()
     );
-    write_ppm(&args[5], &camera, &pixels);
+}
+
+/// Renders with `fast`, keeping its room from one repeat to the next, and times each stage.
+fn fast_mode(scene: &Scene, camera: &Camera, repeat: usize) -> Vec<Color> {
+    let threads: u32 = match std::env::var("SPLAT_THREADS") {
+        Ok(text) => text.parse().unwrap_or_else(|_| fail("SPLAT_THREADS isn't a number")),
+        Err(_) => match std::thread::available_parallelism() {
+            Ok(count) => count.get() as u32,
+            Err(_) => 1,
+        },
+    };
+    let threads = threads.max(1);
+    let mut frame = fast::Frame::new();
+    frame.capped = std::env::var("SPLAT_CAP").map(|text| text == "1").unwrap_or(false);
+    let mut stages: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut pixels = Vec::new();
+    for _ in 0..repeat {
+        let t0 = Instant::now();
+        frame.project(scene, camera, threads);
+        let t1 = Instant::now();
+        frame.sort();
+        let t2 = Instant::now();
+        frame.bin();
+        let t3 = Instant::now();
+        pixels = frame.raster();
+        let t4 = Instant::now();
+        stages[0].push((t1 - t0).as_secs_f64() * 1000.0);
+        stages[1].push((t2 - t1).as_secs_f64() * 1000.0);
+        stages[2].push((t3 - t2).as_secs_f64() * 1000.0);
+        stages[3].push((t4 - t3).as_secs_f64() * 1000.0);
+        stages[4].push((t4 - t0).as_secs_f64() * 1000.0);
+    }
+    let names = ["project", "sort", "bin", "raster", "total"];
+    for (k, name) in names.iter().enumerate() {
+        report("fast", camera, scene, name, &mut stages[k]);
+    }
+    if let Ok(text) = std::env::var("SPLAT_PROBE") {
+        let parts: Vec<u32> = text.split(',').map(|p| p.parse().unwrap_or(0)).collect();
+        for row in frame.probe(parts[0], parts[1]) {
+            let words: Vec<String> = row.iter().map(|v| format!("{:.9}", v)).collect();
+            println!("{}", words.join(" "));
+        }
+    }
+    let (visible, pairs) = frame.counts();
+    eprintln!("fast: {} threads, {} visible, {} pairs, stats {:?} timing {:?}", threads, visible, pairs, frame.stats, frame.timing);
+    pixels
 }
 
 fn fail(message: &str) -> ! {

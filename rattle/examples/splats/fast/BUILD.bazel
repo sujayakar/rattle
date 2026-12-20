@@ -1,0 +1,16 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# The contract of `render` is stated in full, but not yet proved (see NOTES.md).
+rattle_library(
+    name = "fast",
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//examples/splats/model",
+        "//examples/splats/plain",
+        "//library/std",
+    ],
+)

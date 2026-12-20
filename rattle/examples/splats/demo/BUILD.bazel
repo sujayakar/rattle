@@ -3,13 +3,14 @@
 
 load("//bazel:rules.bzl", "rattle_binary")
 
-# A driver with no contract around the renderers. `plain` isn't proved yet.
+# A driver with no contract around the renderers. `plain` and `fast` aren't proved yet.
 rattle_binary(
     name = "demo",
     o3 = True,
     proved = False,
     whole_program = True,
     deps = [
+        "//examples/splats/fast",
         "//examples/splats/model",
         "//examples/splats/plain",
         "//library/std",

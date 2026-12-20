@@ -1,0 +1,581 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where a Gaussian lands in the picture, how far it spreads, and its colour, all in f64.
+//!
+//! The footprint is kept in a form that stays accurate however thin it is. With the covariance
+//! Σ = [[a, b], [b, c]] in pixels², the spec's distance from the centre is
+//!
+//!   q = dᵀ Σ⁻¹ d = (dx − s dy)² / w + dy² / c,   s = b / c,   w = det Σ / c,
+//!
+//! which is a sum of two squares over positive weights (w ≥ 0.3 and c ≥ 0.3, by the dilation),
+//! so it subtracts nothing large except `dx − s dy`, the distance from the footprint's centre
+//! line in that row. `det Σ` comes from Lagrange's identity, as in plain.
+//!
+//! A splat is drawn at a pixel where q < Q, with Q = min(9, 2 ln(255 o)). Below 2 ln(255 o),
+//! α = o exp(−q/2) is above 1/255, and at 9 the spec allows a skip; so the pixels drawn are
+//! the ones the spec must draw and some of the ones it may (FACT q-region in NOTES.md).
+
+use core::simd::prelude::*;
+use core::simd::StdFloat;
+use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
+
+/// A Gaussian as the rasterizer sees it, in 64 bytes.
+#[derive(Clone, Copy)]
+pub struct Splat {
+    /// The centre, in pixels.
+    pub x: f64,
+    pub y: f64,
+    /// The footprint's centre line is x + s (py − y) in row py.
+    pub s: f64,
+    /// The variance across the centre line, and its inverse.
+    pub w: f32,
+    pub iw: f32,
+    /// 1 / c, where c is the variance in y.
+    pub ic: f32,
+    /// The splat is drawn where q < reach.
+    pub reach: f32,
+    pub opacity: f32,
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    /// Half the height of the region q < reach, sqrt(c reach).
+    pub hy: f32,
+}
+
+/// What binning needs of a splat, in 16 bytes: its slot, and the box of tiles that holds its
+/// region q < reach. Where the box is more than one tile wide and high, `at` locates in its
+/// worker's `ranges` the columns of tiles that the region meets in each row of tiles of the box.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub id: u32,
+    /// The worker in the top 4 bits, and the start in its `ranges` below.
+    pub at: u32,
+    /// The tiles from (x0, y0) to (x1, y1), both included.
+    pub x0: u16,
+    pub y0: u16,
+    pub x1: u16,
+    pub y1: u16,
+}
+
+/// The columns of tiles, from the first to the last, that the region q < reach of a splat meets
+/// in the rows of pixels from `top` to `bottom`, as first | last << 16, or 1 for none. The box's
+/// columns are from x0 to x1.
+#[inline(always)]
+fn columns(x: f64, y: f64, s: f64, w: f64, ic: f64, reach: f64, hy: f64, widest: f64, top: f64, bottom: f64, x0: u16, x1: u16) -> u32 {
+    let d0 = (top - y).max(-hy);
+    let d1 = (bottom - y).min(hy);
+    if !(d0 <= d1) {
+        return 1;
+    }
+    // The rightmost point of the region in these rows is where its boundary is rightmost, or at
+    // the nearer edge of the rows, since x + s dy + sqrt(w (reach − ic dy²)) is concave in dy;
+    // likewise the leftmost (FACT bins in NOTES.md).
+    let dr = widest.max(d0).min(d1);
+    let dl = (-widest).max(d0).min(d1);
+    let right = x + s * dr + (w * (reach - ic * dr * dr)).max(0.0).sqrt() + 0.001;
+    let left = x + s * dl - (w * (reach - ic * dl * dl)).max(0.0).sqrt() - 0.001;
+    let first = (left * (1.0 / WIDE as f64)).floor().max(x0 as f64);
+    let last = (right * (1.0 / WIDE as f64)).floor().min(x1 as f64);
+    if !(first <= last) {
+        return 1;
+    }
+    first as u32 | ((last as u32) << 16)
+}
+
+/// A tile's height, and its width, in pixels.
+pub const TILE: u32 = 32;
+pub const WIDE: u32 = 16;
+
+#[derive(Clone, Copy)]
+struct V3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+#[inline(always)]
+fn v3(x: f64, y: f64, z: f64) -> V3 {
+    V3 { x, y, z }
+}
+
+#[inline(always)]
+fn dot(u: V3, v: V3) -> f64 {
+    u.x * v.x + u.y * v.y + u.z * v.z
+}
+
+#[inline(always)]
+fn vector(v: Vector) -> V3 {
+    v3(v.x as f64, v.y as f64, v.z as f64)
+}
+
+/// What stays the same for every Gaussian of one picture.
+#[derive(Clone, Copy)]
+pub struct View {
+    right: V3,
+    down: V3,
+    ahead: V3,
+    shift: V3,
+    eye: V3,
+    fx: f64,
+    fy: f64,
+    cx: f64,
+    cy: f64,
+    limit_x: f64,
+    limit_y: f64,
+    width: f64,
+    height: f64,
+    columns: u32,
+    rows: u32,
+    degree: u32,
+    /// Whether regions stop at q = 9, as the spec allows, or go on out to α = 1/255.
+    capped: bool,
+}
+
+pub fn view(camera: &Camera, degree: u32, capped: bool) -> View {
+    let right = vector(camera.right);
+    let down = vector(camera.down);
+    let ahead = vector(camera.ahead);
+    let shift = vector(camera.shift);
+    // -Rᵀ t
+    let eye = v3(
+        -(right.x * shift.x + down.x * shift.y + ahead.x * shift.z),
+        -(right.y * shift.x + down.y * shift.y + ahead.y * shift.z),
+        -(right.z * shift.x + down.z * shift.y + ahead.z * shift.z),
+    );
+    let (fx, fy) = (camera.fx as f64, camera.fy as f64);
+    View {
+        right,
+        down,
+        ahead,
+        shift,
+        eye,
+        fx,
+        fy,
+        cx: camera.cx as f64,
+        cy: camera.cy as f64,
+        limit_x: 13.0 * camera.width as f64 / (20.0 * fx),
+        limit_y: 13.0 * camera.height as f64 / (20.0 * fy),
+        width: camera.width as f64,
+        height: camera.height as f64,
+        columns: (camera.width + WIDE - 1) / WIDE,
+        rows: (camera.height + TILE - 1) / TILE,
+        degree,
+        capped,
+    }
+}
+
+/// Rᵀ v for the camera's rotation R.
+#[inline(always)]
+fn unseen(view: &View, v: V3) -> V3 {
+    v3(
+        view.right.x * v.x + view.down.x * v.y + view.ahead.x * v.z,
+        view.right.y * v.x + view.down.y * v.y + view.ahead.y * v.z,
+        view.right.z * v.x + view.down.z * v.y + view.ahead.z * v.z,
+    )
+}
+
+/// A 3 by 3 matrix, by rows.
+#[derive(Clone, Copy)]
+struct Matrix {
+    m: [f64; 9],
+}
+
+impl Matrix {
+    #[inline(always)]
+    fn times(&self, v: V3) -> V3 {
+        let m = &self.m;
+        v3(
+            m[0] * v.x + m[1] * v.y + m[2] * v.z,
+            m[3] * v.x + m[4] * v.y + m[5] * v.z,
+            m[6] * v.x + m[7] * v.y + m[8] * v.z,
+        )
+    }
+}
+
+/// Rot(q)ᵀ, as a matrix, with the rows of Rot(q) as the spec has them.
+#[inline(always)]
+fn rotation(q: Quaternion) -> Matrix {
+    let (w, x, y, z) = (q.w as f64, q.x as f64, q.y as f64, q.z as f64);
+    Matrix {
+        m: [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + w * z),
+            2.0 * (x * z - w * y),
+            2.0 * (x * y - w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + w * x),
+            2.0 * (x * z + w * y),
+            2.0 * (y * z - w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    }
+}
+
+/// ln x for x in [1, 256), within 2·10⁻⁷ (FACT reach in NOTES.md): with x = m 2^e and m in
+/// [1, 2), ln x = e ln 2 + 2 atanh((m − 1) / (m + 1)), by its series to the 11th power.
+#[inline(always)]
+fn ln(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let e = ((bits >> 52) as i64 - 1023) as f64;
+    let m = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
+    let t = (m - 1.0) / (m + 1.0);
+    let t2 = t * t;
+    let series = 2.0 + t2 * (2.0 / 3.0 + t2 * (2.0 / 5.0 + t2 * (2.0 / 7.0 + t2 * (2.0 / 9.0 + t2 * (2.0 / 11.0)))));
+    e * 0.6931471805599453 + t * series
+}
+
+/// The colour from the unit direction (x, y, z), with the harmonics up to the degree, plus a
+/// half and no less than 0.
+#[inline(always)]
+fn shade(degree: u32, x: f64, y: f64, z: f64, sh: &[Rgb; 16]) -> V3 {
+    let c0 = sh[0];
+    let k0 = 0.28209479177387814;
+    let mut r = k0 * c0.red as f64;
+    let mut g = k0 * c0.green as f64;
+    let mut b = k0 * c0.blue as f64;
+    if degree >= 1 {
+        let c1 = 0.4886025119029199;
+        let h1 = -(c1 * y);
+        let h2 = c1 * z;
+        let h3 = -(c1 * x);
+        r = (sh[3].red as f64).mul_add(h3, (sh[2].red as f64).mul_add(h2, (sh[1].red as f64).mul_add(h1, r)));
+        g = (sh[3].green as f64).mul_add(h3, (sh[2].green as f64).mul_add(h2, (sh[1].green as f64).mul_add(h1, g)));
+        b = (sh[3].blue as f64).mul_add(h3, (sh[2].blue as f64).mul_add(h2, (sh[1].blue as f64).mul_add(h1, b)));
+        if degree >= 2 {
+            let (xx, yy, zz) = (x * x, y * y, z * z);
+            let h4 = 1.0925484305920792 * x * y;
+            let h5 = -(1.0925484305920792 * y * z);
+            let h6 = 0.31539156525252005 * (2.0 * zz - xx - yy);
+            let h7 = -(1.0925484305920792 * x * z);
+            let h8 = 0.5462742152960396 * (xx - yy);
+            r = (sh[8].red as f64).mul_add(h8, (sh[7].red as f64).mul_add(h7, (sh[6].red as f64).mul_add(h6, (sh[5].red as f64).mul_add(h5, (sh[4].red as f64).mul_add(h4, r)))));
+            g = (sh[8].green as f64).mul_add(h8, (sh[7].green as f64).mul_add(h7, (sh[6].green as f64).mul_add(h6, (sh[5].green as f64).mul_add(h5, (sh[4].green as f64).mul_add(h4, g)))));
+            b = (sh[8].blue as f64).mul_add(h8, (sh[7].blue as f64).mul_add(h7, (sh[6].blue as f64).mul_add(h6, (sh[5].blue as f64).mul_add(h5, (sh[4].blue as f64).mul_add(h4, b)))));
+            if degree >= 3 {
+                let h9 = -(0.5900435899266435 * y * (3.0 * xx - yy));
+                let h10 = 2.890611442640554 * x * y * z;
+                let h11 = -(0.4570457994644658 * y * (4.0 * zz - xx - yy));
+                let h12 = 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy);
+                let h13 = -(0.4570457994644658 * x * (4.0 * zz - xx - yy));
+                let h14 = 1.445305721320277 * z * (xx - yy);
+                let h15 = -(0.5900435899266435 * x * (xx - 3.0 * yy));
+                r = (sh[15].red as f64).mul_add(h15, (sh[14].red as f64).mul_add(h14, (sh[13].red as f64).mul_add(h13, (sh[12].red as f64).mul_add(h12, (sh[11].red as f64).mul_add(h11, (sh[10].red as f64).mul_add(h10, (sh[9].red as f64).mul_add(h9, r)))))));
+                g = (sh[15].green as f64).mul_add(h15, (sh[14].green as f64).mul_add(h14, (sh[13].green as f64).mul_add(h13, (sh[12].green as f64).mul_add(h12, (sh[11].green as f64).mul_add(h11, (sh[10].green as f64).mul_add(h10, (sh[9].green as f64).mul_add(h9, g)))))));
+                b = (sh[15].blue as f64).mul_add(h15, (sh[14].blue as f64).mul_add(h14, (sh[13].blue as f64).mul_add(h13, (sh[12].blue as f64).mul_add(h12, (sh[11].blue as f64).mul_add(h11, (sh[10].blue as f64).mul_add(h10, (sh[9].blue as f64).mul_add(h9, b)))))));
+            }
+        }
+    }
+    v3((r + 0.5).max(0.0), (g + 0.5).max(0.0), (b + 0.5).max(0.0))
+}
+
+/// The tile of a pixel coordinate, clamped to [0, count − 1]. `at` is finite.
+#[inline(always)]
+fn tile_of(at: f64, size: u32, count: u32) -> u16 {
+    let t = (at * (1.0 / size as f64)).floor();
+    if !(t > 0.0) {
+        0
+    } else if t >= (count - 1) as f64 {
+        (count - 1) as u16
+    } else {
+        t as u16
+    }
+}
+
+/// The splat of a Gaussian, or None where it can't be drawn at any pixel: behind the near plane,
+/// fainter than 1/255 everywhere, or wholly off the picture.
+#[inline(always)]
+pub fn project(
+    view: &View,
+    g: &Gaussian,
+    id: u32,
+    splat: &mut Splat,
+    place: &mut Place,
+    key: &mut u64,
+    ranges: &mut Vec<u32>,
+    worker: u32,
+) -> bool {
+    let p = vector(g.pos);
+    let mz = dot(view.ahead, p) + view.shift.z;
+    // The near plane, at 0.2, as the spec has it.
+    if !(mz > 0.2) {
+        return false;
+    }
+    let opacity = g.opacity as f64;
+    // α ≤ o everywhere, so a splat with o ≤ 1/255 may be left out of every pixel.
+    if !(opacity * 255.0 > 1.0) {
+        return false;
+    }
+    let mx = dot(view.right, p) + view.shift.x;
+    let my = dot(view.down, p) + view.shift.y;
+    let k = 1.0 / mz;
+    let (u, v) = (mx * k, my * k);
+    let x = view.fx * u + view.cx - 0.5;
+    let y = view.fy * v + view.cy - 0.5;
+
+    // The rows of the Jacobian, turned back into the world: J1 = fx k (right − u ahead), and
+    // likewise J2 with down, v and fy; u and v are clamped as the spec has them.
+    let (cu, cv) = (u.min(view.limit_x).max(-view.limit_x), v.min(view.limit_y).max(-view.limit_y));
+    let (kx, ky) = (view.fx * k, view.fy * k);
+    let u1 = v3(kx * (view.right.x - cu * view.ahead.x), kx * (view.right.y - cu * view.ahead.y), kx * (view.right.z - cu * view.ahead.z));
+    let u2 = v3(ky * (view.down.x - cv * view.ahead.x), ky * (view.down.y - cv * view.ahead.y), ky * (view.down.z - cv * view.ahead.z));
+    let turn = rotation(g.rot);
+    let t1 = turn.times(u1);
+    let t2 = turn.times(u2);
+    let scale = vector(g.scale);
+    let a1 = v3(t1.x * scale.x, t1.y * scale.y, t1.z * scale.z);
+    let a2 = v3(t2.x * scale.x, t2.y * scale.y, t2.z * scale.z);
+    let (p1, p2) = (dot(a1, a1), dot(a2, a2));
+    let (a, b, c) = (p1 + 0.3, dot(a1, a2), p2 + 0.3);
+    // a c − b² = |a1 × a2|² + 0.3 (|a1|² + |a2|²) + 0.09, by Lagrange's identity.
+    let cx = a1.y * a2.z - a1.z * a2.y;
+    let cy = a1.z * a2.x - a1.x * a2.z;
+    let cz = a1.x * a2.y - a1.y * a2.x;
+    let det = cx * cx + cy * cy + cz * cz + 0.3 * (p1 + p2) + 0.09;
+
+    // Where α ≥ 1/255, capped at 3σ; 2 ln(255 o) ≥ 9 where 255 o ≥ e^4.5.
+    let reach = if opacity * 255.0 >= 90.01713130052181 { 9.0 } else { 2.0 * ln(255.0 * opacity) };
+    let hx = (a * reach).sqrt();
+    let hy = (c * reach).sqrt();
+    // The pixel centres within the region's bounding box, with a margin of 0.001 pixel (FACT
+    // bins); none, and the splat can be left out.
+    let left = (x - hx - 0.001).ceil().max(0.0);
+    let right = (x + hx + 0.001).floor().min(view.width - 1.0);
+    let top = (y - hy - 0.001).ceil().max(0.0);
+    let bottom = (y + hy + 0.001).floor().min(view.height - 1.0);
+    if !(left <= right && top <= bottom) {
+        return false;
+    }
+
+    let toward = v3(p.x - view.eye.x, p.y - view.eye.y, p.z - view.eye.z);
+    let norm = 1.0 / dot(toward, toward).sqrt();
+    let color = shade(view.degree, toward.x * norm, toward.y * norm, toward.z * norm, &g.sh);
+
+    *splat = Splat {
+        x,
+        y,
+        s: b / c,
+        w: (det / c) as f32,
+        iw: (c / det) as f32,
+        ic: (1.0 / c) as f32,
+        reach: reach as f32,
+        opacity: opacity as f32,
+        red: color.x as f32,
+        green: color.y as f32,
+        blue: color.z as f32,
+        hy: hy as f32,
+    };
+    let (x0, y0) = (tile_of(left, WIDE, view.columns), tile_of(top, TILE, view.rows));
+    let (x1, y1) = (tile_of(right, WIDE, view.columns), tile_of(bottom, TILE, view.rows));
+    let mut at = 0;
+    if x0 != x1 && y0 != y1 {
+        at = (worker << 28) | ranges.len() as u32;
+        let (w, ic, reach, hy) = (splat.w as f64, splat.ic as f64, splat.reach as f64, splat.hy as f64);
+        let widest = ((b * (reach / a).sqrt()) as f32) as f64;
+        let mut ty = y0 as u32;
+        while ty <= y1 as u32 {
+            let first_row = (ty * TILE) as f64;
+            let last_row = ((ty * TILE + TILE - 1) as f64).min(view.height - 1.0);
+            ranges.push(columns(x, y, splat.s, w, ic, reach, hy, widest, first_row, last_row, x0, x1));
+            ty += 1;
+        }
+    }
+    *place = Place { id, at, x0, y0, x1, y1 };
+    *key = (((mz as f32).to_bits() as u64) << 32) | id as u64;
+    true
+}
+
+/// Four f64 lanes from one f32 field of four Gaussians.
+macro_rules! four {
+    ($g:ident, $($field:tt)+) => {
+        f64x4::from_array([
+            $g[0].$($field)+ as f64,
+            $g[1].$($field)+ as f64,
+            $g[2].$($field)+ as f64,
+            $g[3].$($field)+ as f64,
+        ])
+    };
+}
+
+/// Projects `gaussians`, the scene's from slot `first` on, four at a time: the visible ones'
+/// splats, places and keys go to the starts of `splats`, `places` and `keys`, in order. The same
+/// arithmetic as `project`, lane by lane, but for rounding. Returns how many are visible, and the
+/// least and greatest bits of their depths, and whether some colour is too bright for an f32.
+pub fn project_all(
+    view: &View,
+    gaussians: &[Gaussian],
+    first: usize,
+    splats: &mut [Splat],
+    places: &mut [Place],
+    keys: &mut [u64],
+    ranges: &mut Vec<u32>,
+    counts: &mut [u32],
+    worker: u32,
+) -> (usize, u32, u32, bool) {
+    let n = gaussians.len();
+    let (mut count, mut low, mut high) = (0, u32::MAX, 0u32);
+    let mut bright = 0.0f64;
+    let lane_index = f64x4::from_array([0.0, 1.0, 2.0, 3.0]);
+    let splat = |v: f64| f64x4::splat(v);
+    let mut i = 0;
+    while i < n {
+        let g = [&gaussians[i], &gaussians[(i + 1).min(n - 1)], &gaussians[(i + 2).min(n - 1)], &gaussians[(i + 3).min(n - 1)]];
+        let real = lane_index.simd_lt(splat((n - i) as f64));
+        let (px, py, pz) = (four!(g, pos.x), four!(g, pos.y), four!(g, pos.z));
+        let mz = splat(view.ahead.x) * px + splat(view.ahead.y) * py + splat(view.ahead.z) * pz + splat(view.shift.z);
+        let opacity = four!(g, opacity);
+        // The near plane, and α ≤ o ≤ 1/255 (as in `project`).
+        let mut keep = real & mz.simd_gt(splat(0.2)) & (opacity * splat(255.0)).simd_gt(splat(1.0));
+        if !keep.any() {
+            i += 4;
+            continue;
+        }
+        let mx = splat(view.right.x) * px + splat(view.right.y) * py + splat(view.right.z) * pz + splat(view.shift.x);
+        let my = splat(view.down.x) * px + splat(view.down.y) * py + splat(view.down.z) * pz + splat(view.shift.y);
+        let k = splat(1.0) / mz;
+        let (u, v) = (mx * k, my * k);
+        let x = splat(view.fx) * u + splat(view.cx - 0.5);
+        let y = splat(view.fy) * v + splat(view.cy - 0.5);
+        let cu = u.simd_min(splat(view.limit_x)).simd_max(splat(-view.limit_x));
+        let cv = v.simd_min(splat(view.limit_y)).simd_max(splat(-view.limit_y));
+        let (kx, ky) = (splat(view.fx) * k, splat(view.fy) * k);
+        let u1x = kx * (splat(view.right.x) - cu * splat(view.ahead.x));
+        let u1y = kx * (splat(view.right.y) - cu * splat(view.ahead.y));
+        let u1z = kx * (splat(view.right.z) - cu * splat(view.ahead.z));
+        let u2x = ky * (splat(view.down.x) - cv * splat(view.ahead.x));
+        let u2y = ky * (splat(view.down.y) - cv * splat(view.ahead.y));
+        let u2z = ky * (splat(view.down.z) - cv * splat(view.ahead.z));
+        let (qw, qx, qy, qz) = (four!(g, rot.w), four!(g, rot.x), four!(g, rot.y), four!(g, rot.z));
+        let two = splat(2.0);
+        let one = splat(1.0);
+        let m0 = one - two * (qy * qy + qz * qz);
+        let m1 = two * (qx * qy + qw * qz);
+        let m2 = two * (qx * qz - qw * qy);
+        let m3 = two * (qx * qy - qw * qz);
+        let m4 = one - two * (qx * qx + qz * qz);
+        let m5 = two * (qy * qz + qw * qx);
+        let m6 = two * (qx * qz + qw * qy);
+        let m7 = two * (qy * qz - qw * qx);
+        let m8 = one - two * (qx * qx + qy * qy);
+        let (sx, sy, sz) = (four!(g, scale.x), four!(g, scale.y), four!(g, scale.z));
+        let a1x = (m0 * u1x + m1 * u1y + m2 * u1z) * sx;
+        let a1y = (m3 * u1x + m4 * u1y + m5 * u1z) * sy;
+        let a1z = (m6 * u1x + m7 * u1y + m8 * u1z) * sz;
+        let a2x = (m0 * u2x + m1 * u2y + m2 * u2z) * sx;
+        let a2y = (m3 * u2x + m4 * u2y + m5 * u2z) * sy;
+        let a2z = (m6 * u2x + m7 * u2y + m8 * u2z) * sz;
+        let p1 = a1x * a1x + a1y * a1y + a1z * a1z;
+        let p2 = a2x * a2x + a2y * a2y + a2z * a2z;
+        let b = a1x * a2x + a1y * a2y + a1z * a2z;
+        let a = p1 + splat(0.3);
+        let c = p2 + splat(0.3);
+        // a c − b² = |a1 × a2|² + 0.3 (|a1|² + |a2|²) + 0.09, by Lagrange's identity.
+        let cx = a1y * a2z - a1z * a2y;
+        let cy = a1z * a2x - a1x * a2z;
+        let cz = a1x * a2y - a1y * a2x;
+        let det = cx * cx + cy * cy + cz * cz + splat(0.3) * (p1 + p2) + splat(0.09);
+        // Where α ≥ 1/255: q < 2 ln(255 o). Capped at q = 9 (3σ) if the view says so, and
+        // 2 ln(255 o) ≥ 9 where 255 o ≥ e^4.5.
+        let faint = if view.capped { (opacity * splat(255.0)).simd_lt(splat(90.01713130052181)) & keep } else { keep };
+        let mut reach = splat(9.0);
+        if faint.any() {
+            let o = opacity.to_array();
+            let mut r = [9.0; 4];
+            let mut l = 0;
+            while l < 4 {
+                if (!view.capped || o[l] * 255.0 < 90.01713130052181) && o[l] * 255.0 > 1.0 {
+                    r[l] = 2.0 * ln(255.0 * o[l]);
+                }
+                l += 1;
+            }
+            reach = f64x4::from_array(r);
+        }
+        let hx = (a * reach).sqrt();
+        let hy = (c * reach).sqrt();
+        // The pixel centres within the region's bounding box, with a margin of 0.001 pixel.
+        let left = (x - hx - splat(0.001)).ceil().simd_max(splat(0.0));
+        let right = (x + hx + splat(0.001)).floor().simd_min(splat(view.width - 1.0));
+        let top = (y - hy - splat(0.001)).ceil().simd_max(splat(0.0));
+        let bottom = (y + hy + splat(0.001)).floor().simd_min(splat(view.height - 1.0));
+        keep = keep & left.simd_le(right) & top.simd_le(bottom);
+        let mut bits = keep.to_bitmask();
+        if bits == 0 {
+            i += 4;
+            continue;
+        }
+        let ic = one / c;
+        let (s, w, iw) = (b * ic, det * ic, c / det);
+        let widest = b * (reach / a).sqrt();
+        let (x, y, s, w, iw, ic) = (x.to_array(), y.to_array(), s.to_array(), w.to_array(), iw.to_array(), ic.to_array());
+        let (reach, hy, widest, mz) = (reach.to_array(), hy.to_array(), widest.to_array(), mz.to_array());
+        let (left, right, top, bottom) = (left.to_array(), right.to_array(), top.to_array(), bottom.to_array());
+        while bits != 0 {
+            let l = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let gl = g[l];
+            let slot = (first + count) as u32;
+            let toward = v3(gl.pos.x as f64 - view.eye.x, gl.pos.y as f64 - view.eye.y, gl.pos.z as f64 - view.eye.z);
+            let norm = 1.0 / dot(toward, toward).sqrt();
+            let color = shade(view.degree, toward.x * norm, toward.y * norm, toward.z * norm, &gl.sh);
+            bright = bright.max(color.x).max(color.y).max(color.z);
+            let record = Splat {
+                x: x[l],
+                y: y[l],
+                s: s[l],
+                w: w[l] as f32,
+                iw: iw[l] as f32,
+                ic: ic[l] as f32,
+                reach: reach[l] as f32,
+                opacity: gl.opacity,
+                red: color.x as f32,
+                green: color.y as f32,
+                blue: color.z as f32,
+                hy: hy[l] as f32,
+            };
+            let (x0, y0) = (tile_of(left[l], WIDE, view.columns), tile_of(top[l], TILE, view.rows));
+            let (x1, y1) = (tile_of(right[l], WIDE, view.columns), tile_of(bottom[l], TILE, view.rows));
+            let mut at = 0;
+            let across = view.columns as usize;
+            if x0 != x1 && y0 != y1 {
+                at = (worker << 28) | ranges.len() as u32;
+                let (wf, icf, reachf, hyf) = (record.w as f64, record.ic as f64, record.reach as f64, record.hy as f64);
+                let widest = (widest[l] as f32) as f64;
+                let mut ty = y0 as u32;
+                while ty <= y1 as u32 {
+                    let first_row = (ty * TILE) as f64;
+                    let last_row = ((ty * TILE + TILE - 1) as f64).min(view.height - 1.0);
+                    let range = columns(x[l], y[l], s[l], wf, icf, reachf, hyf, widest, first_row, last_row, x0, x1);
+                    ranges.push(range);
+                    let row = ty as usize * across;
+                    let mut tx = (range & 0xffff) as usize;
+                    while tx <= (range >> 16) as usize {
+                        counts[row + tx] += 1;
+                        tx += 1;
+                    }
+                    ty += 1;
+                }
+            } else {
+                // The region meets every tile of a box one tile wide or high (FACT bins).
+                let mut ty = y0 as usize;
+                while ty <= y1 as usize {
+                    let mut tx = x0 as usize;
+                    while tx <= x1 as usize {
+                        counts[ty * across + tx] += 1;
+                        tx += 1;
+                    }
+                    ty += 1;
+                }
+            }
+            splats[count] = record;
+            places[count] = Place { id: slot, at, x0, y0, x1, y1 };
+            let bits32 = (mz[l] as f32).to_bits();
+            keys[count] = ((bits32 as u64) << 32) | slot as u64;
+            low = low.min(bits32);
+            high = high.max(bits32);
+            count += 1;
+        }
+        i += 4;
+    }
+    // Above 16384 an f32 colour may be off by more than 1/1000.
+    (count, low, high, bright > 16384.0)
+}
