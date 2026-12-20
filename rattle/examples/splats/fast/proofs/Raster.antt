@@ -1,0 +1,86 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Frame::raster`'s drawing closure is told, through `threads::each`, which rows of tiles its own
+-- part holds (`rows`), and what the frame holds (`frame`, `starts`, `ids`, `finite`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Raster ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from std.Option use some
+from native.List use get_elem?, length, length-append, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set
+from Rattle.fast.crate.proofs.Project use in_snoc
+from Rattle.fast.crate.proofs.Draw use in_part
+
+-- A tile's k-th id is the frame list's (start + k)-th.
+pub impl-Frame-raster-closure-1-Fn-call-draw_all-requires-clause-ids {𝓁} : needs.impl-Frame-raster-closure-1-Fn-call-draw_all-requires-clause-ids-goal {𝓁}
+impl-Frame-raster-closure-1-Fn-call-draw_all-requires-clause-ids known = λ k id at.
+    known.requires.lower.ids (known.element-value-starts.value + k) id
+      (in_part known.args.self.now.list.now known.index-list.result.now known.element-value-starts.value
+        known.element-value-starts-2.value k id known.index-list.ensures.value at)
+
+pub impl-Frame-raster-closure-1-Fn-call-draw_all-requires-clause-finite {𝓁} : needs.impl-Frame-raster-closure-1-Fn-call-draw_all-requires-clause-finite-goal {𝓁}
+impl-Frame-raster-closure-1-Fn-call-draw_all-requires-clause-finite known = λ k id s at at_s.
+    known.requires.lower.finite (known.element-value-starts.value + k) id s
+      (in_part known.args.self.now.list.now known.index-list.result.now known.element-value-starts.value
+        known.element-value-starts-2.value k id known.index-list.ensures.value at) at_s
+
+-- Drawing into a row keeps its index and its pixels' length.
+pub impl-Frame-raster-closure-1-Fn-call-loop-k-preserved {𝓁} : needs.impl-Frame-raster-closure-1-Fn-call-loop-k-preserved-goal {𝓁}
+impl-Frame-raster-closure-1-Fn-call-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let K = known.loop-k.k in
+    let old = known.deref_mut-row.result.old in
+    let before : old ≡ known.loop-k.part-rows = known.deref_mut-row.ensures.before in
+    let after : known.deref_mut-row.result.new ≡ known.borrow-deref_mut.new = known.deref_mut-row.ensures.after in
+    let now_is : known.borrow-deref_mut.new ≡ set old K known.borrow-row.new = sym after ∙ known.end-value in
+    let el : get_elem? known.loop-k.part-rows K ≡ some known.element-value.value =
+      ap (λ l. get_elem? l K) (sym before) ∙ known.element-value.is in
+    λ k row at.
+      let at2 : get_elem? (set old K known.borrow-row.new) k ≡ some row = ap (λ l. get_elem? l k) (sym now_is) ∙ at in
+      elim (at_set old K k known.borrow-row.new at2) [
+        inl same ↦
+          let was = inv K known.element-value.value el in
+          let is = same.1 ∙ known.end-row in
+          let len : length row.1.old ≡ length known.element-value.value.1.old =
+            ap (λ r. length r.1.old) is ∙ ap length known.end-pixels ∙ known.loop-tx.pixels-keeps_length in
+          ( was.0, ap (λ j. get_elem? known.args.parameter-1.1.old.rows j) same.0 ∙ was.1
+          , ap (λ r. r.0) is ∙ was.2, len ∙ was.3 )
+      | inr other ↦ inv k row (ap (λ l. get_elem? l k) (sym before) ∙ other.1) ]
+
+-- A new part has no rows.
+pub impl-Frame-raster-loop-workers-preserved {𝓁} : needs.impl-Frame-raster-loop-workers-preserved-goal {𝓁}
+impl-Frame-raster-loop-workers-preserved known =
+    let inv = known.loop-workers.invariant in
+    let grown : length known.borrow-push-4.new ≡ length known.loop-workers.parts + 1 =
+      ap length known.push-3.ensures.value ∙ length-append known.loop-workers.parts _ in
+    ( grind (grown, known.take-worker.ensures.lengths, inv.0)
+    , λ p a at.
+        elim (in_snoc known.loop-workers.parts _ p (ap (λ l. get_elem? l p) (sym known.push-3.ensures.value) ∙ at)) [
+          inl old ↦ inv.1 p a old
+        | inr new ↦ λ k row at_r. absurd (grind only (at_r, new, known.new-2.ensures.value)) ] )
+
+-- Row r of tiles goes to its owner's part, with its (min((r+1)·64, height) − r·64)·width pixels.
+pub impl-Frame-raster-loop-r-3-preserved {𝓁} : needs.impl-Frame-raster-loop-r-3-preserved-goal {𝓁}
+impl-Frame-raster-loop-r-3-preserved known =
+    let inv = known.loop-r-3.invariant in
+    let t = known.element-value.value in
+    let old = known.deref_mut-6.result.old in
+    let before : old ≡ known.loop-r-3.parts = known.deref_mut-6.ensures.before in
+    let after2 : known.deref_mut-6.result.new ≡ known.borrow-deref_mut-6.new = known.deref_mut-6.ensures.after in
+    let el : get_elem? known.loop-r-3.parts t ≡ some known.element-value-2.value =
+      ap (λ l. get_elem? l t) (sym before) ∙ known.element-value-2.is in
+    ( grind, grind, grind, grind
+    , λ p a at.
+        let at2 = ap (λ l. get_elem? l p) (sym known.end-value ∙ after2) ∙ at in
+        elim (at_set old t p _ at2) [
+          inl same ↦ λ k row at_r.
+            let rows_is = ap (λ x. x.rows) same.1 ∙ known.push-4.ensures.value in
+            elim (in_snoc known.element-value-2.value.rows _ k (ap (λ l. get_elem? l k) (sym rows_is) ∙ at_r)) [
+              inl was ↦ inv.4 t known.element-value-2.value el k row was
+            | inr new ↦ grind (new, known.take-pixels.ensures.lengths, known.min.ensures.value, known.loop-r-3-test.is) ]
+        | inr other ↦ inv.4 p a (ap (λ l. get_elem? l p) (sym before) ∙ other.1) ] )

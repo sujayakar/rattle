@@ -27,3 +27,10 @@ pub mod Draw
 pub mod Binnable
 pub mod Runs
 pub mod Bands
+pub mod Nan
+
+-- `Frame::project` deals out chunks that its closure can project.
+pub mod Project
+
+-- `Frame::raster` deals rows of tiles that its closure draws.
+pub mod Raster

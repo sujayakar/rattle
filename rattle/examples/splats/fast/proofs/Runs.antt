@@ -17,9 +17,10 @@ from std.Option use some
 from Rattle.fast.types use Worker
 from Rattle.fast.contracts use bins-Scatter-Value
 from Rattle.fast.specs.Stages use SameCounts
-from Rattle.fast.crate.invariants use news, olds
+from Rattle.fast.crate.invariants use Parted, news, olds
 from Rattle.fast.crate.proofs.Binnable use same_cons, same_refl, same_set, same_trans
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.fast.crate.proofs.Project use in_snoc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
 
 -- ---- Lists.
 
@@ -130,6 +131,22 @@ same_olds_set_eq : (l m : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter
     → SameCounts (olds l) (olds m)
 same_olds_set_eq l m i x y e h c = subst (λ z. SameCounts (olds l) (olds z)) (sym e) (same_olds_set l i x y h c)
 
+-- A run set to one with the same worker's part keeps the parts within bounds.
+parted_set_eq : (pass n k : ℕ) (l m : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter-Value)
+    → m ≡ set l i x → get_elem? l i ≡ some y
+    → x.worker.old.at ≡ y.worker.old.at → x.worker.old.count ≡ y.worker.old.count
+    → Parted pass n k (olds l) → Parted pass n k (olds m)
+parted_set_eq pass n k l m i x y e h ea ec p j w hw =
+    let hw2 : get_elem? (set (olds l) i x.worker.old) j ≡ some w =
+      ap (λ q. get_elem? q j) (sym (olds_set l i x)) ∙ ap (λ z. get_elem? (olds z) j) (sym e) ∙ hw in
+    elim (at_set (olds l) i j x.worker.old hw2) [
+      inl same ↦
+        let ew : w ≡ x.worker.old = same.1 in
+        let q = p i y.worker.old (olds_at l i y h) in
+        ( λ z. omega (q.0 z, ap (λ v. v.at) ew, ap (λ v. v.count) ew, ea, ec)
+        , λ z. omega (q.1 z, ap (λ v. v.at) ew, ap (λ v. v.count) ew, ea, ec) )
+    | inr other ↦ p j w other.1 ]
+
 -- ---- The goals.
 
 -- One worker: the histogram pass keeps the counts (its closure's `counts`), and the prefix sums
@@ -171,7 +188,15 @@ bins-sort-loop-ws-init known =
         known.len-parts.ensures.value)
     , sym w_new ∙ sym (ap (λ r. news r ++ known.index-ws.result.new) nil)
     , subst (λ r. SameCounts known.args.workers.old (olds r ++ known.index-ws.result.old)) (sym nil)
-        (subst (SameCounts known.args.workers.old) (sym w_old) (same_trans _ _ _ inv.6 hist)) )
+        (subst (SameCounts known.args.workers.old) (sym w_old) (same_trans _ _ _ inv.6 hist))
+    , subst (λ r. Parted known.loop-pass.pass (length known.args.counts.now) known.args.visible
+          (olds r ++ known.index-ws.result.old)) (sym nil)
+        (subst (Parted known.loop-pass.pass (length known.args.counts.now) known.args.visible) (sym w_old)
+          (λ j b hb.
+            let lt : j < length known.loop-pass.workers = omega (at_bound known.borrow-each.new j hb, each.same_length) in
+            let a = has_some known.loop-pass.workers j lt in
+            (each.done j a.0 b a.1 hb).lower.parted))
+    , λ p a at. absurd (grind only (ap (λ r. get_elem? r p) (sym nil) ∙ at)) )
 
 -- Each worker lent is the next run's.
 pub bins-sort-loop-ws-preserved {𝓁} : needs.bins-sort-loop-ws-preserved-goal {𝓁}
@@ -205,7 +230,12 @@ bins-sort-loop-ws-preserved known =
       ∙ ap (λ l. olds known.borrow-push-2.new ++ l) (sym t.back) in
     ( omega (lp, t.lengths.1, inv.0)
     , n_eq
-    , subst (SameCounts known.args.workers.old) o_eq inv.2 )
+    , subst (SameCounts known.args.workers.old) o_eq inv.2
+    , subst (Parted known.loop-pass.pass (length known.args.counts.now) known.args.visible) o_eq inv.3
+    , λ p a at.
+        elim (in_snoc runs _ p (ap (λ l. get_elem? l p) (sym push) ∙ at)) [
+          inl was ↦ inv.4 p a was
+        | inr new ↦ ap (λ x. length x.runs) new ∙ ap length known.with_capacity.ensures.value ] )
 
 -- Once all are lent, nothing is left of the workers.
 pub bins-sort-loop-d-2-init {𝓁} : needs.bins-sort-loop-d-2-init-goal {𝓁}
@@ -218,7 +248,10 @@ bins-sort-loop-d-2-init known =
     let wn : ws.new ≡ [] = nil_of_length ws.new (known.ranges-loop-ws.ws-last_length ∙ z) in
     ( omega (inv.0, z)
     , inv.1 ∙ ap (λ l. news runs ++ l) wn ∙ app_nil (news runs)
-    , subst (SameCounts known.args.workers.old) (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.2 )
+    , subst (SameCounts known.args.workers.old) (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.2
+    , subst (Parted known.loop-pass.pass (length known.args.counts.now) known.args.visible)
+        (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.3
+    , inv.4 )
 
 -- Cutting the runs out of `to` changes only the histograms and the runs' lists.
 pub bins-sort-loop-i-2-preserved {𝓁} : needs.bins-sort-loop-i-2-preserved-goal {𝓁}
@@ -250,7 +283,42 @@ bins-sort-loop-i-2-preserved known =
     , omega (ap length d2a, known.deref_mut-2.range-last_length, ap length d2b, ap length d1a,
         known.deref_mut.range-last_length, ap length d1b, inv.1)
     , inv.2 ∙ ap news (sym d1b) ∙ sym n1 ∙ ap news (sym mid) ∙ sym n2 ∙ ap news d2a
-    , same_trans _ _ _ inv.3 s12 )
+    , same_trans _ _ _ inv.3 s12
+    , let P = Parted known.loop-pass.pass (length known.args.counts.now) known.args.visible in
+      let p0 : P (olds d1.old) = subst (λ l. P (olds l)) (sym d1b) inv.4 in
+      let p1 : P (olds d1.new) =
+        parted_set_eq _ _ _ d1.old d1.new i _ known.element-value-2.value known.end-value known.element-value-2.is
+          refl refl p0 in
+      let p2 : P (olds d2.old) = subst (λ l. P (olds l)) (sym mid) p1 in
+      let p3 : P (olds d2.new) =
+        parted_set_eq _ _ _ d2.old d2.new i _ known.element-value-3.value known.end-value-2 known.element-value-3.is
+          refl refl p2 in
+      subst (λ l. P (olds l)) d2a p3
+    , λ p a at.
+        let at2 : get_elem? d2.new p ≡ some a = ap (λ l. get_elem? l p) d2a ∙ at in
+        let at_e2 : get_elem? r0 i ≡ some known.element-value-2.value = ap (λ l. get_elem? l i) (sym d1b) ∙ known.element-value-2.is in
+        let at_e3 : get_elem? d1.new i ≡ some known.element-value-3.value = ap (λ l. get_elem? l i) (sym mid) ∙ known.element-value-3.is in
+        let e3_set : get_elem? (set d1.old i _) i ≡ some known.element-value-3.value = ap (λ l. get_elem? l i) (sym known.end-value) ∙ at_e3 in
+        let e3_runs : known.element-value-3.value.runs ≡ known.element-value-2.value.runs =
+          elim (at_set d1.old i i _ e3_set) [
+            inl same ↦ ap (λ x. x.runs) same.1
+          | inr other ↦ absurd (other.0 refl) ] in
+        let l3 : length known.element-value-3.value.runs ≡ known.loop-d-2.d =
+          ap length e3_runs ∙ (inv.5 i known.element-value-2.value at_e2).1 (omega tt) in
+        elim (at_set d2.old i p _ (ap (λ l. get_elem? l p) (sym known.end-value-2) ∙ at2)) [
+          inl same ↦
+            let len : length a.runs ≡ length known.element-value-3.value.runs + 1 =
+              ap (λ x. length x.runs) same.1 ∙ ap length known.push-2.ensures.value
+              ∙ length-append known.element-value-3.value.runs _ in
+            ( λ lt. omega (len, l3), λ ge. absurd (omega (ge, same.0, known.i.is)) )
+        | inr other ↦
+            let in1 : get_elem? d1.new p ≡ some a = ap (λ l. get_elem? l p) (sym mid) ∙ other.1 in
+            elim (at_set d1.old i p _ (ap (λ l. get_elem? l p) (sym known.end-value) ∙ in1)) [
+              inl same ↦ absurd (other.0 same.0)
+            | inr o2 ↦
+                let was = inv.5 p a (ap (λ l. get_elem? l p) (sym d1b) ∙ o2.1) in
+                ( λ lt. was.0 (omega (lt, other.0, known.i.is))
+                , λ ge. was.1 (omega (ge, known.i.is)) ) ] ] )
 
 -- The scatter keeps each run's worker and its counts (its closure's `counts`), and dropping the
 -- runs gives the workers back.
@@ -279,3 +347,21 @@ bins-sort-loop-pass-preserved-2 known =
     , omega (known.if-pass-eq0.keys-keeps_length, known.loop-pass.keys-keeps_length)
     , omega (known.if-pass-eq0.spare-keeps_length, known.loop-pass.spare-keeps_length)
     , subst (SameCounts known.args.workers.old) (sym is_new) same )
+
+-- Each run's worker has its part of the pass, as the histogram pass left it (`parted`).
+pub bins-sort-each-2-requires {𝓁} : needs.bins-sort-each-2-requires-goal {𝓁}
+bins-sort-each-2-requires known i a h w e =
+    let at_runs : get_elem? known.loop-d-2.runs i ≡ some a =
+      ap (λ l. get_elem? l i) (sym known.deref_mut-3.ensures.before) ∙ h in
+    let p = known.loop-d-2.invariant.3 i a.worker.old (olds_at _ i a at_runs) in
+    let n : length a.runs ≡ known.loop-d-2.d = known.loop-d-2.invariant.4 i a at_runs in
+    let digits : known.mask.result < length w.old.runs =
+      omega (ap (λ y. length y.runs) e, n, known.loop-d-2-test.is) in
+    grind (p, e, digits)
+
+-- After a digit's round, every run has one more.
+pub bins-sort-loop-d-2-preserved {𝓁} : needs.bins-sort-loop-d-2-preserved-goal {𝓁}
+bins-sort-loop-d-2-preserved known =
+    let inv = known.loop-i-2.invariant in
+    ( inv.1, inv.2, inv.3, inv.4
+    , λ p a at. omega ((inv.5 p a at).0 (omega (at_bound _ p at, inv.1, known.loop-i-2-test.is)), known.d.is) )

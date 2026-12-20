@@ -12,9 +12,9 @@ ghost { from native.List use get_elem?, take, drop };
 ghost { from std.List use ◌++◌ };
 
 /// Calls `work(i, &mut parts[i])` for every i, each on a thread of its own (this one does the
-/// last), and returns once all have returned.
+/// last), and returns once all have returned. The work need only be able to start on its own part.
 pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
-    requires { (i : ℕ) → i < length parts.old → (w : _) → F-Fn.pre work.now (i, w) }
+    requires { (i : ℕ) (a : W) → get_elem? parts.old i ≡ Some a → (w : _) → w.old ≡ a → F-Fn.pre work.now (i, w) }
     ensures same_length { length parts.new ≡ length parts.old }
     ensures done {
         (i : ℕ) (a b : W) → get_elem? parts.old i ≡ Some a → get_elem? parts.new i ≡ Some b
@@ -26,7 +26,7 @@ pub fn each<W: Send, F: Fn(usize, &mut W) + Sync>(parts: &mut [W], work: &F)
 
 /// `each`, for the parts from `first` on of a larger set.
 fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W], work: &F)
-    requires { (i : ℕ) → first ≤ i → i < first + length parts.old → (w : _) → F-Fn.pre work.now (i, w) }
+    requires { (i : ℕ) (a : W) → get_elem? parts.old i ≡ Some a → (w : _) → w.old ≡ a → F-Fn.pre work.now (first + i, w) }
     requires { first + length parts.old < 2 ^ 64 }
     ensures same_length { length parts.new ≡ length parts.old }
     ensures done {
@@ -46,7 +46,7 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
     let (low, high) = parts.split_at_mut(middle);
     thread::join(
         move ||
-            requires { (i : ℕ) → first ≤ i → i < first + length low.old → (w : _) → F-Fn.pre work.now (i, w) }
+            requires { (i : ℕ) (a : W) → get_elem? low.old i ≡ Some a → (w : _) → w.old ≡ a → F-Fn.pre work.now (first + i, w) }
             requires { first + length low.old < 2 ^ 64 }
             ensures { length low.new ≡ length low.old }
             ensures {
@@ -56,8 +56,8 @@ fn each_from<W: Send, F: Fn(usize, &mut W) + Sync>(first: usize, parts: &mut [W]
         { each_from(first, low, work) },
         move ||
             requires {
-                (i : ℕ) → first + middle ≤ i → i < first + middle + length high.old → (w : _)
-                → F-Fn.pre work.now (i, w)
+                (i : ℕ) (a : W) → get_elem? high.old i ≡ Some a → (w : _) → w.old ≡ a
+                → F-Fn.pre work.now (first + middle + i, w)
             }
             requires { first + middle + length high.old < 2 ^ 64 }
             ensures { length high.new ≡ length high.old }

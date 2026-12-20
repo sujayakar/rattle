@@ -7,8 +7,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Threads ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use drop, get_elem?, length, length-take_of_le, take, take-append-drop
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_take
+from native.List use drop, get_elem?, length, length-drop, length-take_of_le, take, take-append-drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from RattleGenerated.Prelude use ◌++◌
@@ -48,3 +48,41 @@ threads-each_from-returns-clause-done generics known i a b ha hb =
             ∙ ap (λ l. get_elem? l i) (sym split.writes_back ∙ sym known.end-parts) ∙ hb in
         let shift : known.args.first + i ≡ known.args.first + known.middle.result + j = omega ge in
         rw shift (high.unnamed-2 j a b ha3 hb3) ]
+
+-- One part: the work starts on part 0, which `parts` held.
+pub threads-each_from-work-requires {𝓁} : needs.threads-each_from-work-requires-goal {𝓁}
+threads-each_from-work-requires generics known =
+    let zero_is : known.args.first + 0 ≡ known.args.first = omega in
+    subst (λ k. generics.F-Fn.pre known.args.work.now (k, record { old = known.element-parts.value; new = known.borrow-work.new }))
+      zero_is
+      (known.requires.unnamed-1 0 known.element-parts.value known.element-parts.is
+        (record { old = known.element-parts.value; new = known.borrow-work.new }) refl)
+
+-- Two halves: each half's parts are the whole's, at the same place or `middle` on.
+pub threads-each_from-join-requires {𝓁} : needs.threads-each_from-join-requires-goal {𝓁}
+threads-each_from-join-requires generics known =
+    let split = known.split_at_mut-low.ensures in
+    let lo = known.split_at_mut-low.result.0 in
+    let hi = known.split_at_mut-low.result.1 in
+    let size : length lo.old ≡ known.middle.result =
+        ap length split.front ∙ length-take_of_le known.middle.result known.args.parts.old omega in
+    let rest : length hi.old ≡ length known.args.parts.old - known.middle.result =
+        ap length split.rest ∙ length-drop known.middle.result known.args.parts.old in
+    let whole : lo.old ++ hi.old ≡ known.args.parts.old =
+        rw (split.front, split.rest) (take-append-drop known.middle.result known.args.parts.old) in
+    ( record { lower = record {
+        unnamed-1 = λ i a h w e.
+            let lt : i < known.middle.result = omega (at_bound lo.old i h, size) in
+            let h2 : get_elem? known.args.parts.old i ≡ some a =
+                sym (at_take known.args.parts.old known.middle.result i lt)
+                ∙ sym (ap (λ l. get_elem? l i) split.front) ∙ h in
+            known.requires.unnamed-1 i a h2 w e;
+        unnamed-2 = omega (size, known.requires.unnamed-2, known.len-n.ensures.value, known.middle.is) } }
+    , record { lower = record {
+        unnamed-1 = λ i a h w e.
+            let h2 : get_elem? known.args.parts.old (known.middle.result + i) ≡ some a =
+                sym (ap (λ l. get_elem? l (known.middle.result + i)) whole)
+                ∙ at_back lo.old hi.old (known.middle.result + i) i (omega size) ∙ h in
+            let shift : known.args.first + known.middle.result + i ≡ known.args.first + (known.middle.result + i) = omega in
+            rw shift (known.requires.unnamed-1 (known.middle.result + i) a h2 w e);
+        unnamed-2 = omega (rest, known.requires.unnamed-2, known.len-n.ensures.value, known.middle.is) } } )

@@ -24,7 +24,8 @@ ghost { from Rattle.model.specs.May use ◌∈◌ };
 ghost { from Rattle.model.specs.Picture use picture, standard, strict, ◌÷◌ };
 ghost { from Rattle.model.specs.Tame use Tame };
 ghost { from Rattle.fast.specs.Tiles use Gathered };
-ghost { from Rattle.fast.specs.Stages use Binnable, Drawable, Sortable };
+ghost { from Rattle.fast.specs.Stages use Binnable, Dealt, Drawable, Finite, Sortable, Wrote };
+ghost { from Prim.Native.Nat use min };
 ghost { from native.List use get_elem? };
 
 /// For every tame scene and camera this gives a picture that the spec's strict rules allow, with
@@ -119,6 +120,12 @@ fn gather(from: &[Place], sorted: &[u64], places: &mut [Place], parts: usize)
             (k key : ℕ) → k < visible.now → get_elem? sorted.now k ≡ Some key
             → key % 4294967296 < length from.now
         }
+        requires sized { length places.old.old ≡ visible.now * (i + 1) / parts.now - visible.now * i / parts.now }
+        ensures wrote {
+            places.new.new ≡ places.old.new
+            × ((k key : ℕ) (p : _) → get_elem? sorted.now (visible.now * i / parts.now + k) ≡ Some key
+                → get_elem? places.new.old k ≡ Some p → get_elem? from.now (key % 4294967296) ≡ Some p)
+        }
     {
         // Copies of what the closure borrows, so that the stores below can't change them.
         let (from, sorted) = (from, sorted);
@@ -174,12 +181,15 @@ impl Worker {
     }
 }
 
-/// One thread's part of the projection: its worker and its chunks.
+/// One thread's part of the projection: its worker and its chunks. The chunks' type is a parameter
+/// (always `Chunk`) only so that the proof sees, on dropping it, the `&mut`s in the chunks end:
+/// a derived drop shows a `Vec` field's elements' drops only for an element type that is a
+/// parameter (NOTES.md, Proof).
 #[derive(Drop)]
-struct Projecting<'a> {
+struct Projecting<'a, C> {
     worker: &'a mut Worker,
     ranges: &'a mut Vec<u32>,
-    chunks: Vec<Chunk<'a>>,
+    chunks: Vec<C>,
 }
 
 /// A chunk of the scene: its index, its slots, and where its count of visible splats goes.
@@ -346,7 +356,7 @@ impl Frame {
         self.found_counts.resize(chunks, 0);
         // Chunks are dealt out in turn, chunk j to thread j % threads, so that each thread gets
         // some of every part of the scene (whole runs were uneven: culled Gaussians cost less).
-        let mut parts: Vec<Projecting> = Vec::with_capacity(threads);
+        let mut parts: Vec<Projecting<Chunk>> = Vec::with_capacity(threads);
         {
             let (mut workers, mut ranges) = (&mut self.workers[..], &mut self.ranges[..]);
             let mut i = 0;
@@ -373,7 +383,11 @@ impl Frame {
                 j += 1;
             }
         }
-        threads::each(&mut parts, &|i: usize, part: &mut Projecting| {
+        threads::each(&mut parts, &|i: usize, part: &mut Projecting<Chunk>|
+            requires { i < 16 }
+            requires dealt { Dealt part.old.chunks gaussians.now }
+            ensures wrote { Wrote part.old.chunks part.new.chunks }
+        {
             let worker = &mut *part.worker;
             let ranges = &mut *part.ranges;
             ranges.clear();
@@ -605,7 +619,26 @@ impl Frame {
                 r += 1;
             }
         }
-        threads::each(&mut parts, &|_i: usize, part: &mut Drawing| {
+        threads::each(&mut parts, &|_i: usize, part: &mut Drawing|
+            requires frame {
+                columns_count.now ≡ (width.now + 16 - 1) / 16 × width.now ≤ 32768 × height.now ≤ 32768
+                × length starts.now ≡ columns_count.now * ((height.now + 64 - 1) / 64) + 1
+                × columns_count.now * ((height.now + 64 - 1) / 64) < 2 ^ 31
+            }
+            requires starts {
+                ((t u a b : ℕ) → t ≤ u → get_elem? starts.now t ≡ Some a → get_elem? starts.now u ≡ Some b → a ≤ b)
+                × ((t a : ℕ) → get_elem? starts.now t ≡ Some a → a ≤ length list.now)
+            }
+            requires ids { (k id : ℕ) → get_elem? list.now k ≡ Some id → id < length found.now }
+            requires finite {
+                (k id : ℕ) (s : _) → get_elem? list.now k ≡ Some id → get_elem? found.now id ≡ Some s → Finite s
+            }
+            requires rows {
+                (k : ℕ) (row : _) → get_elem? part.old.rows k ≡ Some row
+                → row.0 * 64 < height.now
+                  × length row.1.old ≡ (min ((row.0 + 1) * 64) height.now - row.0 * 64) * width.now
+            }
+        {
             let worker = &mut *part.worker;
             worker.tile.stats = [0; 4];
             let mut k = 0;

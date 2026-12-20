@@ -6,9 +6,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Frame ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌, bit_and
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from std.Logic use inl, inr, ∥∥₁_elim
+from std.Logic use inl, inr, ∥∥₁_elim, ◌⊎◌
 from std.Bool use cond
 from native.Bridge use le_prop
 from native.Bits use bit_and-two-pow-sub-one
@@ -17,13 +17,16 @@ from Rattle.core.specs.Lemmas.Lists use moves_to
 from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
 from Rattle.core.specs.Traits.Clone use Appends, Equal, all_equal, or_itself
 use std.List.Permᴰ
-from std.Option use some
+from std.Option use some, some-injective
+from native.Nat use mul-div_cancel
+from RattleOwnership.References use MutValue
+from Rattle.fast.crate.invariants use Placed
 from std.Bool use true
 from native.List use get_elem?, length, set, take, drop
 from Rattle.fast.types use Worker
 from Rattle.fast.specs.Stages use listed, meets, shown, top
 from Rattle.fast.types use project-Place
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_same, at_take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set, at_set_same, at_take, has_some
 
 pub impl-Frame-sort-sort-in_spare-requires-clause-spans {𝓁} : needs.impl-Frame-sort-sort-in_spare-requires-clause-spans-goal {𝓁}
 impl-Frame-sort-sort-in_spare-requires-clause-spans known k key at =
@@ -292,3 +295,150 @@ listed_length ranges tx ty (Permᴰ.swap {a} {b} {a'} {b'} {l} one_ two_) =
       listed_step ranges tx ty a' (b' ∷ l), listed_step ranges tx ty b' l, ap f one_, ap f two_)
 listed_length ranges tx ty (Permᴰ.trans first second) =
     listed_length ranges tx ty first ∙ listed_length ranges tx ty second
+
+-- ---- `gather` hands piece i to thread i: there are `parts` pieces (`loop-i`), so i < parts.
+
+pub gather-each-requires {𝓁} : needs.gather-each-requires-goal {𝓁}
+gather-each-requires known i a h w e =
+    let inv = known.loop-i.invariant in
+    let pieces : known.deref_mut.result.old ≡ known.loop-i.pieces = known.deref_mut.ensures.before in
+    let lt : i < known.args.parts =
+      omega (at_bound known.deref_mut.result.old i h, ap length pieces, inv.0, inv.1, known.loop-i-test.is) in
+    record { lower = record {
+      unnamed-1 = (lt, omega (known.requires.unnamed-1, known.len-visible.ensures.value));
+      slots = λ k key k_lt at. known.requires.slots k key (omega (k_lt, known.len-visible.ensures.value)) at;
+      sized = subst (λ y. length y.old ≡ known.len-visible.result * (i + 1) / known.args.parts
+            - known.len-visible.result * i / known.args.parts) (sym e)
+          (inv.3 i a (ap (λ l. get_elem? l i) (sym pieces) ∙ h)) } }
+
+-- The closure's loop puts at k the place of key start + k's slot.
+pub gather-closure-1-Fn-call-loop-k-preserved {𝓁} : needs.gather-closure-1-Fn-call-loop-k-preserved-goal {𝓁}
+gather-closure-1-Fn-call-loop-k-preserved known = λ j key p lt hs hp.
+    let K = known.loop-k.k in
+    let v = known.element-sorted.value in
+    elim (at_set known.loop-k.places K j known.element-from.value hp) [
+      inl same ↦
+        let ek : key ≡ v = grind only (hs, known.element-sorted.is, same.0) in
+        let m : key % 4294967296 ≡ bit_and v 4294967295 = omega (ek, bit_and-two-pow-sub-one 32 v) in
+        ap (get_elem? known.args.self.now.from.now) m ∙ known.element-from.is ∙ ap some (sym same.1)
+    | inr other ↦ known.loop-k.invariant j key p (omega (lt, other.0, known.k.is)) hs other.1 ]
+
+-- So the piece, once written, holds those places: all of it, as it is `part`'s run (`sized`).
+pub gather-closure-1-Fn-call-returns {𝓁} : needs.gather-closure-1-Fn-call-returns-goal {𝓁}
+gather-closure-1-Fn-call-returns known = record { lower = record { wrote =
+    ( ap (λ r. r.new) known.end-places-2
+    , λ k key p hs hp.
+        let hp1 : get_elem? known.borrow-places.new k ≡ some p =
+          ap (λ r. get_elem? r.old k) (sym known.end-places-2) ∙ hp in
+        let hp2 : get_elem? known.loop-k.places k ≡ some p = ap (λ l. get_elem? l k) (sym known.end-places) ∙ hp1 in
+        let lt : k < known.loop-k.k =
+          omega (at_bound known.loop-k.places k hp2, known.loop-k.places-keeps_length, known.requires.lower.sized,
+            known.part-start.ensures.value, known.min-count.ensures.value, known.len.ensures.value,
+            known.loop-k-test.is) in
+        let st : known.args.self.now.visible.now * known.args.parameter-1.0 / known.args.self.now.parts.now
+            ≡ known.part-start.result.0 = sym known.part-start.ensures.value.0 in
+        let hs2 = ap (λ s. get_elem? known.args.self.now.sorted.now (s + k)) (sym st) ∙ hs in
+        known.loop-k.invariant k key p lt hs2 hp2 ) } }
+
+-- What is at p of a list with one more at its end.
+snoc_at : {A : Type 0} (l : List A) (v a : A) (p : ℕ) → get_elem? (l ++ [ v ]) p ≡ some a
+    → ((p < length l) × (get_elem? l p ≡ some a)) ⊎ ((p ≡ length l) × (a ≡ v))
+snoc_at l v a p found =
+    let cases : (p < length l) ⊎ (length l ≤ p) = omega in
+    elim cases [
+      inl lt ↦ inl (lt, sym (at_front l [ v ] p lt) ∙ found)
+    | inr ge ↦
+        let h2 : get_elem? [ v ] (p - length l) ≡ some a = sym (at_back l [ v ] p (p - length l) (omega ge)) ∙ found in
+        let small : p - length l < 1 = at_bound [ v ] (p - length l) h2 in
+        let zero_is : p - length l ≡ 0 = omega small in
+        let h3 : get_elem? [ v ] 0 ≡ some a = subst (λ m. get_elem? [ v ] m ≡ some a) zero_is h2 in
+        inr (omega (ge, small), sym (some-injective v a h3)) ]
+
+-- Run i is the next `part` of what is left, so the output's places from its start on are in it
+-- or in what is left after it.
+pub gather-loop-i-preserved {𝓁} : needs.gather-loop-i-preserved-goal {𝓁}
+gather-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let I = known.loop-i.i in
+    let V = known.len-visible.result in
+    let P = known.args.parts in
+    let t = known.take.ensures in
+    let pc = known.part-count.ensures.value in
+    let c = known.part-count.result.1 in
+    let push = known.push.ensures.value in
+    let pieces = known.loop-i.pieces in
+    let np : MutValue (List project-Place) = record { old = known.take.result.old; new = known.borrow.new } in
+    let fi : V * known.i.result / P ≡ V * (I + 1) / P = ap (λ m. V * m / P) known.i.is in
+    let len_push : length known.borrow-push.new ≡ I + 1 =
+      ap length push ∙ length-append pieces [ np ] ∙ ap (λ n. n + 1) inv.1 in
+    let at_np : get_elem? known.borrow-push.new I ≡ some np =
+      ap (λ l. get_elem? l I) push ∙ at_back pieces [ np ] I 0 (omega (inv.1)) in
+    let keep : (p : ℕ) → p < length pieces → get_elem? known.borrow-push.new p ≡ get_elem? pieces p =
+      λ p lt. ap (λ l. get_elem? l p) push ∙ at_front pieces [ np ] p lt in
+    let res_len : length known.take.result.new ≡ c = known.take.range-last_length ∙ t.lengths.0 in
+    let wb : known.loop-i.rest.new ≡ known.take.result.new ++ known.borrow-take.new.new = t.writes_back in
+    ( omega (known.i.is, known.loop-i-test.is)
+    , omega (len_push, known.i.is)
+    , omega (t.lengths.1, pc.0, pc.1, inv.2, fi)
+    , λ p a at.
+        elim (snoc_at pieces np a p (ap (λ l. get_elem? l p) (sym push) ∙ at)) [
+          inl was ↦ inv.3 p a was.1
+        | inr new ↦
+            let pi : p ≡ I = omega (new.0, inv.1) in
+            let l1 : length a.old ≡ c = ap (λ y. length y.old) new.1 ∙ t.lengths.0 in
+            let f0 : V * p / P ≡ V * I / P = ap (λ m. V * m / P) pi in
+            let f1 : V * (p + 1) / P ≡ V * (I + 1) / P = ap (λ m. V * (m + 1) / P) pi in
+            omega (l1, f0, f1, pc.0, pc.1) ]
+    , λ k x hk.
+        let was = inv.4 k x hk in
+        let fI = V * I / P in
+        let cases : (k < fI) ⊎ (fI ≤ k) = omega in
+        ( λ lt.
+            elim cases [
+              inl lo ↦
+                let o = was.0 lo in
+                (o.0, o.1, keep o.0 (at_bound pieces o.0 o.2) ∙ o.2, o.3, o.4)
+            | inr hi ↦
+                let r = was.1 hi in
+                let inside : k - fI < length known.take.result.new = omega (res_len, pc.0, pc.1, lt, fi, hi) in
+                let at_res : get_elem? known.take.result.new (k - fI) ≡ some x =
+                  sym (at_front known.take.result.new known.borrow-take.new.new (k - fI) inside)
+                  ∙ ap (λ l. get_elem? l (k - fI)) (sym wb) ∙ r in
+                let at_new : get_elem? known.borrow.new (k - fI) ≡ some x =
+                  ap (λ l. get_elem? l (k - fI)) (sym known.end-value) ∙ at_res in
+                (I, np, at_np, hi, at_new) ]
+        , λ ge.
+            let hi : fI ≤ k = omega (ge, fi, pc.0, pc.1) in
+            let r = was.1 hi in
+            let split : k - fI ≡ length known.take.result.new + (k - V * known.i.result / P) =
+              omega (res_len, pc.0, pc.1, fi, ge) in
+            sym (at_back known.take.result.new known.borrow-take.new.new (k - fI) _ split)
+              ∙ ap (λ l. get_elem? l (k - fI)) (sym wb) ∙ r ) )
+
+-- Place k of the output, in run p at k less run p's start, is where the closure put it.
+pub gather-returns-clause-gathered {𝓁} : needs.gather-returns-clause-gathered-goal {𝓁}
+gather-returns-clause-gathered known = λ k key hk p hp.
+    let inv = known.loop-i.invariant in
+    let V = known.len-visible.result in
+    let P = known.args.parts in
+    let before : known.deref_mut.result.old ≡ known.loop-i.pieces = known.deref_mut.ensures.before in
+    let after : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+    let h0 : get_elem? known.borrow-index.new k ≡ some p = ap (λ l. get_elem? l k) (sym known.end-places) ∙ hp in
+    let pos : 0 < P = known.requires.unnamed-1.0 in
+    let all : V * known.loop-i.i / P ≡ V =
+      ap (λ m. V * m / P) (omega (inv.0, known.loop-i-test.is)) ∙ mul-div_cancel V pos in
+    let lt : k < V * known.loop-i.i / P =
+      omega (all, at_bound known.borrow-index.new k h0, known.borrow-index.length, known.len-visible.ensures.value) in
+    let o = (inv.4 k p h0).0 lt in
+    let ha : get_elem? known.deref_mut.result.old o.0 ≡ some o.1 = ap (λ l. get_elem? l o.0) before ∙ o.2 in
+    let b = has_some known.deref_mut.result.new o.0
+      (omega (at_bound _ o.0 ha, known.each.ensures.same_length)) in
+    let post = (known.each.ensures.done o.0 o.1 b.0 ha b.1).lower.wrote in
+    let hb : get_elem? known.borrow-deref_mut.new o.0 ≡ some b.0 = ap (λ l. get_elem? l o.0) (sym after) ∙ b.1 in
+    let ended : b.0.new ≡ b.0.old = (known.drop-pieces o.0 b.0 hb).lower in
+    let start = V * o.0 / P in
+    let at_b : get_elem? b.0.old (k - start) ≡ some p =
+      ap (λ l. get_elem? l (k - start)) (sym ended ∙ post.0) ∙ o.4 in
+    let hs : get_elem? known.args.sorted.now (start + (k - start)) ≡ some key =
+      ap (get_elem? known.args.sorted.now) (omega (o.3)) ∙ hk in
+    post.1 (k - start) key p hs at_b

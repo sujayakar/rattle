@@ -17,12 +17,14 @@ from native.List use length
 from std.List use List
 from std.Path use ◌≡◌
 from std.Logic use ◌⊎◌
-from Prim.Native.Nat use ◌%◌
-from Rattle.fast.specs.Stages use Finite, SameCounts
-from Rattle.fast.contracts use bins-Scatter-Value
+from Prim.Native.Nat use ◌%◌, ◌-◌
+from Rattle.fast.specs.Stages use Dealt, Finite, Owed, SameCounts
+from Rattle.fast.contracts use bins-Binning-Value, bins-Scatter-Value
 from std.List use [], ◌∷◌, ◌++◌
 
-from Rattle.fast.types use project-Splat
+from Rattle.fast.types use Chunk, Drawing, Projecting, project-Place, project-Splat
+from Rattle.model.types use Color
+from RattleOwnership.References use MutValue
 
 -- The workers that `sort`'s runs lend, as they will be when the runs end, and as they are now.
 abbrev pub news : List bins-Scatter-Value → List Worker
@@ -58,6 +60,15 @@ Started workers i row = ((i ≡ 0) → row ≡ 0)
     × ((w : Worker) → 0 < i → get_elem? workers 0 ≡ some w → w.at ≡ 0)
     × ((j : ℕ) (w : Worker) → j + 1 ≡ i → get_elem? workers j ≡ some w → (w.count ≡ row) × (w.at ≤ w.count))
 
+-- Each worker's part of `sort`'s pass ends within the chunks (in the first pass) or the keys.
+abbrev pub Parted : ℕ → ℕ → ℕ → List Worker → Type 0
+Parted pass n m ws = (j : ℕ) (w : Worker) → get_elem? ws j ≡ some w
+    → (pass ≡ 0 → w.at + w.count ≤ n) × (0 < pass → w.at + w.count ≤ m)
+
+-- Each worker's counts are at least n long (one a tile).
+abbrev pub Long : ℕ → List Worker → Type 0
+Long n ws = (j : ℕ) (w : Worker) → get_elem? ws j ≡ some w → n ≤ length w.counts
+
 -- The starts begin at 0 and end at the total.
 abbrev pub Ends : List ℕ → ℕ → ℕ → Type 0
 Ends starts tiles total = (get_elem? starts 0 ≡ some 0) × (get_elem? starts tiles ≡ some total)
@@ -90,7 +101,7 @@ raster-impl-Tile-draw_all = record {
   loop-j = λ now. AllFinite now.chunk × (length now.chunk ≡ 128) × (now.j ≤ now.filled)
       × (now.filled ≤ 128) × (now.i + now.filled ≤ length now.list.now)
       × ((now.filled % 32 ≡ 0) ⊎ (now.i + now.filled ≡ length now.list.now));
-  loop-first = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
+  loop-first = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now) × (8 * now.j ≤ now.last + 8);
   loop-v-2 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
   loop-v-3 = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
   loop-v-then-close = λ now. Keeps now.chunk now.next now.filled now.i (length now.list.now);
@@ -121,11 +132,18 @@ bins-sort = record {
   loop-j = λ now. ⊤;
   loop-ws = λ now. (length now.runs + length now.ws.old ≡ now.parts)
       × (now.workers.old ≡ news now.runs ++ now.ws.new)
-      × SameCounts now.args.workers.old (olds now.runs ++ now.ws.old);
+      × SameCounts now.args.workers.old (olds now.runs ++ now.ws.old)
+      × Parted now.pass (length now.args.counts.now) now.args.visible (olds now.runs ++ now.ws.old)
+      × ((p : ℕ) (a : bins-Scatter-Value) → get_elem? now.runs p ≡ some a → length a.runs ≡ 0);
   loop-d-2 = λ now. (length now.runs ≡ now.parts)
-      × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs);
+      × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs)
+      × Parted now.pass (length now.args.counts.now) now.args.visible (olds now.runs)
+      × ((p : ℕ) (a : bins-Scatter-Value) → get_elem? now.runs p ≡ some a → length a.runs ≡ now.d);
   loop-i-2 = λ now. (now.i ≤ now.parts) × (length now.runs ≡ now.parts)
-      × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs);
+      × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs)
+      × Parted now.pass (length now.args.counts.now) now.args.visible (olds now.runs)
+      × ((p : ℕ) (a : bins-Scatter-Value) → get_elem? now.runs p ≡ some a
+          → (p < now.i → length a.runs ≡ now.d + 1) × (now.i ≤ p → length a.runs ≡ now.d));
 }
 
 -- `Frame::sort` folds the workers' bounds into locals, which then bound every worker that found
@@ -139,6 +157,15 @@ impl-Frame-sort = record {
 
 -- `Frame::raster` deals out rows of tiles: `order` holds row numbers, `owner` worker numbers,
 -- and each load stays below 2^33 a row dealt.
+-- A row of tiles that `Frame::raster` hands a thread: its index, and its pixels.
+abbrev pub DrawRow : Type 0
+DrawRow = ℕ × MutValue (List Color)
+
+-- Each row a part holds is a row of tiles, with its whole rows of the picture's pixels.
+abbrev pub RowsFit : List DrawRow → (rows height width : ℕ) → Type 0
+RowsFit list rows height width = (k : ℕ) (row : DrawRow) → get_elem? list k ≡ some row
+    → (row.0 < rows) × (length row.1.old ≡ (min ((row.0 + 1) * 64) height - row.0 * 64) * width)
+
 abbrev pub impl-Frame-raster {𝓁} : given.impl-Frame-raster-given {𝓁, _}
 impl-Frame-raster = record {
   loop-r = λ now. (now.r ≤ now.rows_count) × (length now.order ≡ now.r)
@@ -159,19 +186,47 @@ impl-Frame-raster = record {
       × ((j x : ℕ) → get_elem? now.owner j ≡ some x → x < now.threads)
       × ((j x : ℕ) → get_elem? now.load j ≡ some x → x ≤ now.k * 8589934592);
   loop-i = λ now. (now.least < now.i) × (now.i ≤ now.threads) × (length now.load ≡ now.threads);
-  loop-workers = λ now. length now.parts + length now.workers.old ≡ now.threads;
+  loop-workers = λ now. (length now.parts + length now.workers.old ≡ now.threads)
+      × ((p : ℕ) (a : Drawing) → get_elem? now.parts p ≡ some a → RowsFit a.rows now.rows_count now.height now.width);
   loop-r-3 = λ now. (now.r ≤ now.rows_count) × (length now.owner ≡ now.rows_count)
       × ((j x : ℕ) → get_elem? now.owner j ≡ some x → x < length now.parts)
-      × (now.r < now.rows_count → length now.rest.old + (now.r * 64) * now.width ≡ now.height * now.width);
+      × (now.r < now.rows_count → length now.rest.old + (now.r * 64) * now.width ≡ now.height * now.width)
+      × ((p : ℕ) (a : Drawing) → get_elem? now.parts p ≡ some a → RowsFit a.rows now.rows_count now.height now.width);
   loop-i-2 = λ now. ⊤;
   loop-j = λ now. ⊤;
 }
 
--- `gather` cuts the places into `part`'s runs: what is left starts at run i's start.
+-- Place k of `gather`'s output is in piece p, which starts at `part`'s start of run p.
+abbrev pub Placed : List (MutValue (List project-Place)) → (visible parts k : ℕ) → project-Place → Type 0
+Placed pieces visible parts k x = (p : ℕ) × (a : MutValue (List project-Place)) × (get_elem? pieces p ≡ some a)
+    × (visible * p / parts ≤ k) × (get_elem? a.new (k - visible * p / parts) ≡ some x)
+
+-- `gather` cuts the places into `part`'s runs: what is left starts at run i's start, each run is
+-- as long as `part` says, and the places that the runs will hold are the output's.
 abbrev pub gather {𝓁} : given.gather-given {𝓁, _}
 gather = record {
   loop-i = λ now. (now.i ≤ now.parts) × (length now.pieces ≡ now.i)
-      × (length now.rest.old + now.visible * now.i / now.parts ≡ now.visible);
+      × (length now.rest.old + now.visible * now.i / now.parts ≡ now.visible)
+      × ((p : ℕ) (a : MutValue (List project-Place)) → get_elem? now.pieces p ≡ some a
+          → length a.old ≡ now.visible * (p + 1) / now.parts - now.visible * p / now.parts)
+      × ((k : ℕ) (x : project-Place) → get_elem? now.places.old k ≡ some x
+          → (k < now.visible * now.i / now.parts → Placed now.pieces now.visible now.parts k x)
+            × (now.visible * now.i / now.parts ≤ k
+              → get_elem? now.rest.new (k - now.visible * now.i / now.parts) ≡ some x));
+}
+
+-- `bins::sort`'s scatter closure keeps a run for each digit.
+abbrev pub bins-sort-closure-2-Fn-call {𝓁} : given.bins-sort-closure-2-Fn-call-given {𝓁, _}
+bins-sort-closure-2-Fn-call = record {
+  loop-j = λ now. now.args.self.now.mask.now < length now.part.old.runs;
+}
+
+-- `gather`'s closure puts at k of its piece the place of the slot of key start + k.
+abbrev pub gather-closure-1-Fn-call {𝓁} : given.gather-closure-1-Fn-call-given {𝓁, _}
+gather-closure-1-Fn-call = record {
+  loop-k = λ now. (j key : ℕ) (p : project-Place) → j < now.k
+      → get_elem? now.sorted.now (now.start + j) ≡ some key → get_elem? now.places.old j ≡ some p
+      → get_elem? now.from.now (key % 4294967296) ≡ some p;
 }
 
 -- `Frame::project` keeps one list of ranges a worker, and deals out whole chunks: what is left
@@ -182,13 +237,18 @@ impl-Frame-project = record {
   loop-self-2 = λ now. (length now.self.old.ranges ≡ length now.self.old.workers)
       × (now.threads ≤ length now.self.old.workers);
   loop-i = λ now. (now.i ≤ now.threads) × (length now.parts ≡ now.i)
-      × (length now.workers.old + now.i ≡ now.threads) × (length now.ranges.old + now.i ≡ now.threads);
+      × (length now.workers.old + now.i ≡ now.threads) × (length now.ranges.old + now.i ≡ now.threads)
+      × ((p : ℕ) (a : Projecting Chunk) → get_elem? now.parts p ≡ some a → Dealt a.chunks now.gaussians.now);
   loop-j = λ now. (now.j ≤ now.chunks) × (length now.parts ≡ now.threads)
       × (length now.splats.old + min now.n (now.j * 2048) ≡ now.n)
       × (length now.places.old + min now.n (now.j * 2048) ≡ now.n)
       × (length now.keys.old + min now.n (now.j * 2048) ≡ now.n)
-      × (length now.counts.old + now.j ≡ now.chunks);
-  loop-j-2 = λ now. ⊤;
+      × (length now.counts.old + now.j ≡ now.chunks)
+      × ((p : ℕ) (a : Projecting Chunk) → get_elem? now.parts p ≡ some a → Dealt a.chunks now.gaussians.now)
+      × ((j x : ℕ) → get_elem? now.counts-initial.new j ≡ some x
+          → (j < now.j → Owed now.parts x) × (now.j ≤ j → get_elem? now.counts.new (j - now.j) ≡ some x));
+  loop-j-2 = λ now. (now.j ≤ now.chunks) × (now.visible ≤ now.j * 2048)
+      × ((j x : ℕ) → get_elem? now.self.old.found_counts j ≡ some x → x ≤ 2048);
 }
 
 -- `bin` keeps one start a tile and one past the last.
@@ -203,16 +263,55 @@ bins-bin = record {
   loop-i-2 = λ now. (now.i ≤ now.parts) × (now.row ≤ now.rows_count)
       × Banded now.rows_count now.workers.old now.i × Rising now.starts.old (now.tiles + 1)
       × Chained now.workers.old now.i × Started now.workers.old now.i now.row
-      × Ends now.starts.old now.tiles now.total;
+      × Ends now.starts.old now.tiles now.total
+      × Long (now.columns_count * now.rows_count) now.workers.old;
   loop-row = λ now. (now.row ≤ now.rows_count) × Banded now.rows_count now.workers.old now.i
       × ((w : Worker) → get_elem? now.workers.old now.i ≡ some w → w.at ≤ now.rows_count)
       × Rising now.starts.old (now.tiles + 1)
       × Chained now.workers.old now.i × Started now.workers.old now.i now.row-initial
       × ((w : Worker) → get_elem? now.workers.old now.i ≡ some w → w.at ≡ now.row-initial)
-      × (now.row-initial ≤ now.row) × Ends now.starts.old now.tiles now.total;
+      × (now.row-initial ≤ now.row) × Ends now.starts.old now.tiles now.total
+      × Long (now.columns_count * now.rows_count) now.workers.old;
   loop-ws = λ now. Banded now.rows_count now.ws.old (length now.ws.old) × Rising now.starts.old (now.tiles + 1)
       × Chained now.ws.old (length now.ws.old) × Ends now.starts.old now.tiles now.total
       × ((j : ℕ) (w : Worker) → j + 1 ≡ length now.ws.old → get_elem? now.ws.old j ≡ some w → w.at ≤ w.count)
       × ((w : Worker) (s : ℕ) → get_elem? now.ws.old 0 ≡ some w → get_elem? now.starts.old (w.at * now.columns_count) ≡ some s
-          → length now.rest.old + s ≡ now.total);
+          → length now.rest.old + s ≡ now.total)
+      × ((p : ℕ) (a : bins-Binning-Value) → get_elem? now.bands p ≡ some a
+          → (a.worker.old.at ≤ now.rows_count) × (a.worker.old.count ≤ now.rows_count)
+            × (now.columns_count * now.rows_count ≤ length a.worker.old.counts)
+            × (get_elem? now.starts.old (a.worker.old.at * now.columns_count) ≡ some a.first))
+      × Long (now.columns_count * now.rows_count) now.ws.old;
+}
+
+-- `bins::bin`'s binning closure keeps its worker's counts as long as they were, so long enough for
+-- its band, and walks its tiles and rows from the first.
+abbrev pub bins-bin-closure-1-Fn-call {𝓁} : given.bins-bin-closure-1-Fn-call-given {𝓁, _}
+bins-bin-closure-1-Fn-call = record {
+  loop-t = λ now. (now.t-initial ≤ now.t) × (now.r1 * now.columns_count ≤ length now.worker.old.counts);
+  loop-k = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
+  loop-ty = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
+  loop-tx = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
+  loop-ty-2 = λ now. (now.ty-initial ≤ now.ty) × (now.r1 * now.columns_count ≤ length now.worker.old.counts);
+  loop-tx-2 = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
+}
+
+-- `Frame::project`'s closure keeps its chunks' indices and lengths as it projects them.
+abbrev pub impl-Frame-project-closure-1-Fn-call {𝓁} : given.impl-Frame-project-closure-1-Fn-call-given {𝓁, _}
+impl-Frame-project-closure-1-Fn-call = record {
+  loop-k = λ now. Dealt now.part.old.chunks now.args.self.now.gaussians.now
+      × (length now.part.old.chunks ≡ length now.args.parameter-1.1.old.chunks)
+      × ((k : ℕ) (c : Chunk) → get_elem? now.args.parameter-1.1.old.chunks k ≡ some c
+          → (k < now.k → (c' : Chunk) × (get_elem? now.part.old.chunks k ≡ some c')
+                × (c'.count.new ≡ c.count.new) × (c'.count.old ≤ 2048))
+            × (now.k ≤ k → get_elem? now.part.old.chunks k ≡ some c));
+}
+
+-- `Frame::raster`'s closure keeps its rows' indices and lengths as it draws into them.
+abbrev pub impl-Frame-raster-closure-1-Fn-call {𝓁} : given.impl-Frame-raster-closure-1-Fn-call-given {𝓁, _}
+impl-Frame-raster-closure-1-Fn-call = record {
+  loop-k = λ now. (k : ℕ) (row : DrawRow) → get_elem? now.part.old.rows k ≡ some row
+      → (row0 : DrawRow) × (get_elem? now.args.parameter-1.1.old.rows k ≡ some row0)
+        × (row.0 ≡ row0.0) × (length row.1.old ≡ length row0.1.old);
+  loop-tx = λ now. ⊤;
 }

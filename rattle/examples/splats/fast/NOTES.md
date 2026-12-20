@@ -1018,6 +1018,248 @@ starting build (`cmp`), so no gate, `cex.py` or A/B rerun was needed.
 | `render`, `render_capped`, `gather`, `Frame::bin`, `project_all`, `develop` | 1 each | |
 | `Frame::sort` | 0 | −1 (`binnable`) |
 
+### Round five, sixth part: no NaN in `draw_all`, and `each` narrowed to a part
+
+**Float lemmas** (`facts/specs/Nans.antt`, new, registered in `facts/specs/Lib.antt`). They are
+stated for any format where that is free:
+
+- `finite_no_nan`.
+- `add_finite_left/right`, `sub_finite_left/right`: a finite operand and one that isn't a NaN
+  give no NaN.
+- `mul_finite`: finite factors give no NaN.
+- `greatest_no_nan` and `least_no_nan`: `f64::max`/`min` (`Plain.greatest`/`least`) of anything
+  and a non-NaN.
+- `of_nat_finite`: a whole number up to 2⁵³ (a u32 among them) converts to a finite f64.
+  `of_nat_within` gives it within its own size.
+- f32 → f64 needs no lemma: the cast is exact, its result is the operand, and its `Defined` is
+  `NotNan`.
+- `centre_finite`, `dy_finite`, `square_finite`, `base_finite`, `span_finite`: `draw_all`'s
+  sums and products of sized operands stay finite. Each is one call of the ray tracer's rounding
+  checker (`Rattle.lemmas.specs.Estimate`, sizes up to 2¹²¹), from `Within` bounds.
+- **Not done: f64 → u32.** A cast needs its operand whole and in range. The library has
+  `floor_whole` and `nearest_whole` (|x| ≤ 2⁵²) but no lemma for `ceil` (`to_whole
+  toward_positive`). That is what `cast-first` and `cast-first-2` (`top`, `bottom`) wait on.
+
+**`Finite` now carries `Sized`.** A splat's x and y are within 2⁴⁰, and ic and reach within 2¹⁶
+(`specs/Stages.antt`). `Sized` is a plain (not unfolded) definition with a projection lemma
+`sizes`, because unfolding `Within` inside `Finite` stopped `grind` on two of `draw_all`'s loop
+goals. For a tame scene the bounds hold with room: the centre is within about 2³⁶, 1/c < 4 and
+|reach| < 2⁸. **This is an obligation on `project_all`'s `Projected`**, which is open.
+
+**`draw_all` and `far_reached`** (`proofs/Nan.antt`). `round32` ensures that it keeps a
+non-NaN. `far_reached` requires its splat `Finite` and fx0, fy0 within 2³³. Every NaN goal of
+both is answered: the chunk's splat is `Finite` through the chunk invariant, its sizes through
+`Sized`, and the lemmas above do the arithmetic. `far_reached` has no goal left. `draw_all` has
+12: the 2 `pixels`, the 2 casts above, 6 overflows of the row arithmetic (`last ≤ 63` through
+the casts), and `mul-far`/`add-far`, which need `top` and `bottom` finite and sized (the same
+`ceil` lemma, or a bound on hy).
+
+**`each` narrowed** (`src/threads.rt`). The work need only be able to start on its own part:
+
+    requires { (i : ℕ) (a : W) → get_elem? parts.old i ≡ Some a → (w : _) → w.old ≡ a
+        → F-Fn.pre work.now (i, w) }
+
+Before, it was for every i < length parts and every w. `each_from` and the join's closures say
+the same with `first + i`. Their goals are proved in `proofs/Threads.antt`: part 0 for one part,
+and for two halves `split_at_mut`'s halves are the whole's parts at i and `middle + i`. The
+four answers that were already there (`Frame::raster`'s `ids`/`finite`, `bins::bin`'s range
+index and row start) take the two new binders. `gather`'s, `bins::sort`'s and
+`Frame::project`'s new `each-requires` goals take i below the part count from `at_bound`.
+
+**A closure says what it wrote to its own part: `Frame::project`** (`proofs/Project.antt`).
+
+- The closure requires `i < 16` and `Dealt part.old.chunks gaussians.now`: each chunk is at most
+  2048 slots and inside the scene from index·2048. Its 4 index and overflow goals and the
+  `count as u32` cast go through `auto`.
+- It ensures `Wrote part.old.chunks part.new.chunks`. Chunk k of the part it ends with has the
+  same count prophecy (`count.new`) as chunk k of the part it was given, and its count (`old`)
+  is at most 2048, by `Projected`'s `count ≤ n`. Its row loop keeps `Dealt` and, chunk by
+  chunk, "projected" for k below the loop's k and "untouched" for the rest.
+- The dealing loops keep `Dealt` for every part (`loop-i`, `loop-j`). `loop-j` also keeps where
+  each count comes from: element j of the counts' prophecy (`found_counts[..]`'s `new`) is, for
+  j below the loop's j, the `count.new` of some dealt chunk (`Owed`). For the rest it is the
+  remaining slice's element j − j₀, by `take`'s `writes_back`.
+- After `each` and `drop(parts)`, every count is at most 2048. Its chunk's `Wrote` gives a
+  chunk of the final part with the same prophecy and an `old` of at most 2048, and the drop
+  ends that `&mut` (`new ≡ old`). So `visible += count` cannot overflow: `loop-j-2` keeps
+  visible ≤ j·2048. That closes `overflow_add-visible`.
+
+**What the prover was missing, and the change to `Projecting`.** A derived `Drop` shows a
+field's drop only for a `&mut` field or a field whose type reaches a type parameter
+(`compiler/proving/statements/src/data/drops.rt`, `show` and `shows_a_bound`). So dropping
+`Projecting { worker, ranges, chunks: Vec<Chunk> }` showed the worker's and the ranges' `&mut`s
+ending, but not the chunks'. A 20-line crate shows this (`fast-proof-scratch/scratch_drop/`). It
+has the same `Vec<Inner>`, with `Inner { count: &mut u32 }`, dropped three ways:
+
+- directly: the drop shows each element's `count.new ≡ count.old`;
+- as the field of a `#[derive(Drop)] struct Outer<'a> { inner: Vec<Inner<'a>> }`: the drop
+  shows `Unit`;
+- as the field of `#[derive(Drop)] struct Generic<C> { inner: Vec<C> }`: the same as directly.
+
+The fix in the compiler would be for `shows_a_bound` to follow a named type whose own derived
+drop shows fields. Here `Projecting` instead takes its chunk type as a parameter,
+`Projecting<'a, C>`, always `Chunk`. This is a change of type only, but the binary changes, so
+it was checked as a code change. Byte comparisons: `fast-proof-scratch/demo.s7mainpre` (main at
+80c62eac0 with this part's contracts, `Projecting` not generic) against `demo.s7final` (the same
+with `Projecting<'a, C>`) differ from byte 25 (the ELF entry point), same size; both are copies
+of `bazel-bin/examples/splats/demo/demo`. Checks on `demo.s7final`: gate 52/52 at 1 and 2 threads
+(CPUs 0–1, exit 0); `cex.py check … fast` and `… plain` 0 misses each.
+
+A/B at 1 thread (`abn.py`, cameras 0 and 1, lower median per stage, ms), three runs; the first
+two compared builds of the tree before the merge of 80c62eac0 (`s7pre`, `s7gen`):
+
+| run | scene | round three | before | `Projecting<'a, C>` |
+|---|---|---|---|---|
+| 1 (7 rounds) | bicycle | 210.2 | 214.0 | 212.5 |
+| 1 | synth_big | 300.4 | 297.0 | 307.4 |
+| 2 (9 rounds) | bicycle | 212.6 | 217.4 | 217.7 |
+| 2 | synth_big | 294.2 | 302.1 | 309.3 |
+| 3 (9 rounds, on 80c62eac0) | bicycle | 211.8 | 221.1 | 218.8 |
+| 3 | synth_big | 312.5 | 304.1 | 318.1 |
+
+bicycle is the same (−1.1 to +0.2 %). synth_big is slower in all three runs, by 2.4 to 4.6 %, and
+that is above the 2 % that needs a reason. The slowdown is spread over stages whose code the
+change does not touch (sort and raster as much as project), so it looks like code placement
+rather than work. Round three's build itself moves by 6 % on synth_big between runs. It is
+still a cost that was measured and not explained. Undoing it means `Projecting` not generic
+again and losing `overflow_add-visible` (the `Owed` chain stays sound but has no drop fact to
+end on).
+
+**`Frame::raster`'s drawing closure, the same way** (`proofs/Raster.antt`). It now has a
+contract: it requires what `Drawable` says of the frame, restated over what it captured
+(`frame`: the column count, the picture's size, the starts' length; `starts`: rising and inside
+the list; `ids`; `finite`), and `rows`: each row of tiles its part holds is above the picture's
+bottom (ty·64 < height) and has (min((ty+1)·64, height) − ty·64)·width pixels. Its row loop
+keeps each row's index and length against the part it was given. The dealing loops
+(`loop-workers`, `loop-r-3`) keep `RowsFit` for every part. With those, `auto` proves the
+closure's 11 arithmetic and index goals and the `each` requires at the call. `ids` and `finite`
+moved from `Draw.antt` (lifted `each` goals) into the closure, with the same `in_part`. The
+change in `src` is a closure contract only.
+
+What `Frame::project` still lacks is `ready` (`Sortable`). The counts are now reachable. But
+`Sortable` asks much more of the parts: `Spans` (the workers' low and high bound the visible
+keys), the places `BoxedOne` and `Counted`, and the keys' slots. `project_all` would have to
+ensure all of that of its chunk (it ensures only `Projected`), and each closure would have to
+carry it out through `Wrote` the same way as the counts.
+
+**`bins::bin`'s binning closure** (`proofs/Bands.antt`). The same treatment as `Frame::raster`'s.
+Its contract, over what it captured:
+
+- `fits`: the band's first and last rows are below 2³², its last row times the columns is at
+  most the length of its worker's counts, both rows times the columns are below 2³², and the
+  last below the starts' length.
+- `starts`: every start of a tile in the band is at least the band's `first`.
+- `boxed`: the places are `Boxed` for some row count.
+
+Each of its six loops keeps its worker's counts at least r1·columns long; the tile loop keeps
+t ≥ its first tile, and the second row loop ty ≥ its first row. `auto` then proves the casts,
+the starts' index, `starts[t] − first` and the first three counts' indices. `Bands.antt`
+answers the rest by hand: the ranges' index and slice start (moved from `Draw.antt`), the row
+index, and the fourth and fifth counts' indices (the column is at most the range's last, which
+`BoxedOne` puts at most x1 < columns).
+
+At the call, `loop-ws` now also keeps, for each band, its worker's counts at least
+columns·rows long (from `Counted`, through `loop-i-2` and `loop-row` as `Long`), and `first`
+the start of its first tile. The change in `src` is a closure contract only.
+
+What is left in the closure is the counting argument. `out[slot]` and `slot + 1` need each
+tile's count to stay below the next tile's start: the band's places that meet the tile are no
+more than `Counted` counted.
+
+**`bins::sort`'s scatter closure** (`proofs/Sort.antt`, `proofs/Runs.antt`). The histogram
+closure now also ensures `parted`: the worker's `at + count` is at most the chunk count (first
+pass) or `visible` (later passes). `auto` proves it from `part`'s `within`. The lending loops
+(`loop-ws`, `loop-d-2`, `loop-i-2`) keep that for every run's worker (`Parted`, over `olds`).
+`loop-ws`'s start takes it from `each`'s `done`. The scatter closure requires it, with
+`length from` in place of `visible`, which it does not capture. Its 6 goals are closed: 4 by
+`auto`, and the two `j·2048` overflows as in the histogram closure. Its `each` requires is
+`grind` with the run's `Parted`.
+
+**`gather`'s `Gathered`** (`proofs/Frame.antt`). This is the same prophecy chain as the counts
+in `Frame::project`, and it is now closed.
+
+- The closure requires `sized`: its piece is `part`'s run, `visible·(i+1)/parts − visible·i/parts`
+  long. So `count.min(places.len())` is the whole piece.
+- It ensures `wrote`: its piece's prophecy is unchanged, and place k of the piece it ends with
+  is `from[sorted[start + k] % 2³²]`. Its loop keeps that for k below the loop's k.
+- The cutting loop keeps each piece's length, and where each output place will come from
+  (`Placed`): below the cut, from piece p at k − p's start; above it, from what is left.
+- After `each` and `drop(pieces)` (`new ≡ old` for each piece), output place k is where the
+  closure put it.
+
+All `src` changes in this part since `demo.s7final` are closure contracts.
+`bazel-bin/examples/splats/demo/demo`, built after them, is byte-identical (`cmp`) to
+`fast-proof-scratch/demo.s7final`, the binary gated above. The end-of-round gate and `cex.py`
+(fast and plain) were run again on that copy (`demo.s12`): the gate passed 52/52 scenes within 1
+level of the oracle (exit 0), and `cex.py check` found 0 misses for fast and 0 for plain. A
+build after the last contract change below (`scatter_runs`'s `digits`) was again `cmp`-identical
+to `demo.s7final`, and so was one after the rows' casts below (proofs, facts and one loop
+invariant; no source change): `bazel-bin/examples/splats/demo/demo` against
+`fast-proof-scratch/demo.s7final`.
+
+**`runs[digit]`** in `scatter_runs` and the scatter closure. `scatter_runs` requires `digits`
+(`mask < runs.len()`), and the scatter closure requires it of its run's `runs`. The lending loops
+keep each run's `runs` length (0 at the start, `d` after the zeroing loop, `d + 1` once filled),
+and the closure's `j` loop keeps `mask < runs.len()`. So the digit, `key >> shift & mask`, is in
+bounds.
+
+**The rows' casts** (`facts/specs/Nans.antt`, `proofs/Nan.antt`). `top as u32` and the rows
+loop are closed by order facts, not by sizes:
+
+- `le_trans` chains float comparisons (as `lt_of_lt_of_le` does in the library), and
+  `least_le` gives `floor(w).min(L) ≤ L`. So `top ≤ bottom ≤ last_row`.
+- `top_whole`: `ceil(z).max(0.0)`, at most a whole r below 2^53, is `round(n)` for a whole
+  n ≤ r. The NaN, −∞ and negative cases give `+0.0` through `max`; +∞ can't be at most r;
+  a positive z gives `round(⌈z⌉)`. A ceiling above 2^53 still rounds to at least 2^53
+  (`round_mono`), so `wholes_le` needs no size of z. `whole_cast` then gives `as`'s `whole`
+  test and the value.
+- `first_le`/`last_le`: `top as u32` and `bottom as u32` are at most `rows − 1` (a negative
+  float, a NaN or −∞ casts to 0). With `rows ≤ 64` and a new `loop-first` invariant
+  `8 j ≤ last + 8`, the rows loop's `8 j`, `first + 8 j` and the shift `<< (first + 8 j)` are
+  in range, and so is `lines[8 j..]`.
+- `rows_within`: top and bottom are within 2^33 (`between_within`: between two floats of a size,
+  through `le_true`), so `top − (y − fy0)` and `bottom − (y − fy0)` are finite and `far` is
+  no NaN (`far_finite`).
+- `below`'s `2^(last + 1) − 1` doesn't wrap under `last < 63` (`pow-lt`).
+
+`bottom as u32` (`cast-first-2`) is **not provable as things stand**. `as` from a float is exact
+only for a `whole` float, and `whole` excludes −0.0. `bottom = floor(y + hy − fy0).min(last_row)`
+is −0.0 when `y` and `hy` are both −0.0 and `y0 = 0`: (−0) + (−0) = −0, −0 − (+0) = −0,
+`floor(−0) = −0`, and `−0 < last_row` picks it. Then `top` is +0.0, and `top <= bottom` holds.
+`Finite` says nothing of `hy`'s sign, and `hy = sqrt(c·reach)` is −0.0 if `c·reach` is. The
+binary never makes such a splat: c ≥ 0.3, and `reach = 2 ln(255 o)` is +0.0 at 255 o = 1 (our
+`ln` gives +0 · ln 2 + (+0) · series there) and negative, giving a NaN `hy`, below it. So the gap
+is in what is stated, not in what runs. The way out is either a fact in `Finite` that `hy` isn't negative (`is_sign_negative hy ≡ false`, which
+`project` would have to show), or a source change: `.max(0.0)` after the `min`, which changes
+only −0.0 to +0.0. That would need the gate and the A/B, so it is left for a decision.
+
+`overflow_sub-r` (`row - first`) needs a bit-level invariant: the bits of `reached[v]` below
+`first` are clear. That has to hold through the `|=` of `hit << (first + 8 j)`, through
+`far_reached` (which would need its own `ensures`), and through the `&= below & live` and
+`m &= m − 1` steps. It is not done.
+
+Goals after this part (`dev.sh`, whole crate): **29** `goal` lines, against 103 at the start of
+this part.
+
+| function | goals | change |
+|---|---|---|
+| `draw_all` | 4 | −33 (23 NaN, `pixels`-free arithmetic through `Sized`; the rows' casts and loop); left: `cast-first-2` (−0.0), `overflow_sub-r` (bits), 2 `pixels` |
+| `bins::bin` | 5 | −13: 4 counting (`out[slot]`, `slot + 1`, twice) and `stage` are left |
+| `bins::sort` | 4 | (`take`, `sum`: counting; 2 `stage`) |
+| `scatter_runs`, `scatter` | 3, 3 | −1 (`runs[digit]`, from `digits`); left: the key's top half ≥ base, counting |
+| sort's histogram closure | 2 | (the key's top half ≥ base; counting) |
+| sort's scatter closure | 0 | −6 |
+| `Frame::raster` | 1 | −8 (`overflow_add-stats` is left: the workers' tile stats need a bound) |
+| `Frame::project` | 1 | −5 (`ready` is left) |
+| `gather` | 0 | −1 |
+| `far_reached` | 0 | −7 |
+| `render`, `render_capped`, `Frame::bin`, `project_all`, `develop` | 1 each | |
+
+`Frame::bin`'s `drawable` cannot come from what it has. `Binnable` says nothing of the camera,
+and `Bins` gives neither the starts' exact length nor that they rise, nor that the listed ids
+are finite splats. So it needs `bin` to ensure more, and `Frame::sort` to carry the camera's
+size through `Binnable`.
+
 ## The spec, from a fast renderer's side
 
 Nothing in the spec stood in the way of speed. Every optimisation kept here is inside it with

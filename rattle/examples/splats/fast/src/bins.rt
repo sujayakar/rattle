@@ -11,7 +11,7 @@ use crate::{CHUNK, Worker};
 use crate::project::{Place, TILE};
 use crate::threads::{self, take};
 
-ghost { from native.List use get_elem? };
+ghost { from native.List use get_elem?, length };
 ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, SameCounts, Sorts, Spans, shown };
 
 /// Sorts the visible splats by depth, stably, by the keys' upper halves (the bits of the f32 of
@@ -58,6 +58,10 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
             }
             requires room { visible.now ≤ length from.now }
             ensures counts { worker.new.counts ≡ worker.old.counts }
+            ensures parted {
+                (pass.now ≡ 0 → worker.new.at + worker.new.count ≤ length counts.now)
+                × (0 < pass.now → worker.new.at + worker.new.count ≤ visible.now)
+            }
         {
             // Copies of what the closure borrows, which the stores below can't be seen not to
             // change otherwise.
@@ -133,6 +137,11 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
             requires chunked {
                 pass.now ≡ 0 → (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length from.now
             }
+            requires parted {
+                (pass.now ≡ 0 → part.old.worker.old.at + part.old.worker.old.count ≤ length counts.now)
+                × (0 < pass.now → part.old.worker.old.at + part.old.worker.old.count ≤ length from.now)
+            }
+            requires digits { mask.now < length part.old.runs }
             ensures counts {
                 part.new.worker.new ≡ part.old.worker.new
                 × part.new.worker.old.counts ≡ part.old.worker.old.counts
@@ -179,6 +188,7 @@ fn scatter(from: &[u64], to: &mut [u64], next: &mut [u32; 4096], base: u32, shif
 /// Puts each key of `from` at `runs[digit][next[digit]]`, and moves that on.
 fn scatter_runs(from: &[u64], runs: &mut [&mut [u64]], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32)
     requires { shift < 32 × mask < 4096 }
+    requires digits { mask < length runs.old }
 {
     let mut k = 0;
     while k < from.len() {
@@ -294,7 +304,19 @@ pub fn bin(
         }
     }
     let starts = &starts[..];
-    threads::each(&mut bands, &|_i: usize, band: &mut Binning| {
+    threads::each(&mut bands, &|_i: usize, band: &mut Binning|
+        requires fits {
+            band.old.worker.old.at < 2 ^ 32 × band.old.worker.old.count < 2 ^ 32
+            × band.old.worker.old.count * columns_count.now ≤ length band.old.worker.old.counts
+            × band.old.worker.old.at * columns_count.now < 2 ^ 32 × band.old.worker.old.count * columns_count.now < 2 ^ 32
+            × band.old.worker.old.count * columns_count.now < length starts.now
+        }
+        requires starts {
+            (t x : ℕ) → band.old.worker.old.at * columns_count.now ≤ t → t < band.old.worker.old.count * columns_count.now
+            → get_elem? starts.now t ≡ Some x → band.old.first ≤ x
+        }
+        requires boxed { (rows : ℕ) × Boxed ranges.now places.now columns_count.now rows }
+    {
         let (starts, places, ranges, columns_count) = (starts, places, ranges, columns_count);
         let worker = &mut *band.worker;
         let (out, first) = (&mut *band.out, band.first);

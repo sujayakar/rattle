@@ -22,6 +22,8 @@ use core::simd::prelude::*;
 use model::{Color, Rgb};
 
 ghost { from Rattle.fast.specs.Stages use Finite };
+ghost { from Rattle.model.specs.Tame use Within };
+ghost { from RattleSep.Proofs.Ieee.Class use NotNan };
 ghost { from Rattle.fast.types use project-Splat as SplatOf };
 ghost { from native.List use get_elem? };
 ghost { from Rattle.fast.specs.Tiles use Developed, Light, TileInput, Unsigned };
@@ -391,7 +393,9 @@ impl Tile {
 /// slows the common route.
 #[cold]
 #[inline(never)]
-fn far_reached(splat: &Splat, fx0: f64, fy0: f64, first: u32, last: u32, spans: &[f32; 8 * GROUPS], reached: &mut [u64; ACROSS]) {
+fn far_reached(splat: &Splat, fx0: f64, fy0: f64, first: u32, last: u32, spans: &[f32; 8 * GROUPS], reached: &mut [u64; ACROSS])
+    requires { Finite splat.now × Within (2 ^ 33) fx0 × Within (2 ^ 33) fy0 }
+{
     let mut v = 0;
     while v < ACROSS {
         reached[v] = 0;
@@ -432,7 +436,9 @@ fn levels(v: f32x8) -> [f32; 8] {
 /// The f32 nearest x. The code means to round here (NOTES.md, the error budget); a plain `as`
 /// would ask that x be an f32 already. Compiles to the same conversion.
 #[inline(always)]
-fn round32(x: f64) -> f32 {
+fn round32(x: f64) -> f32
+    ensures { NotNan x → NotNan result }
+{
     FloatCast::cast(x)
 }
 

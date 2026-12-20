@@ -1,0 +1,225 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Frame::project` deals the scene's chunks out to its parts (`Dealt`): each part's closure is
+-- told, through `threads::each`, that its own chunks are inside the scene and at most a chunk
+-- long.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Project ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from native.List use drop, get_elem?, length, length-append, length-drop, length-set, length-take, set, take
+from Rattle.fast.specs.Stages use Dealt, Owed
+from Rattle.fast.types use Chunk, Projecting
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set, at_set_other, at_set_same, has_some, same_or_not
+
+mod _ {A : Type 0} where
+  single_at : (v : A) (j : ℕ) {a : A} → get_elem? [ v ] j ≡ some a → a ≡ v
+  single_at v zero found = grind only found
+  single_at v (suc _) found = absurd (grind only found)
+
+  -- An element of a list with one more at its end: one of the list's, or the new one.
+  pub in_snoc : (l : List A) (v : A) (p : ℕ) {a : A} → get_elem? (l ++ [ v ]) p ≡ some a
+      → (get_elem? l p ≡ some a) ⊎ (a ≡ v)
+  in_snoc l v p found =
+    let cases : (p < length l) ⊎ (length l ≤ p) = omega in
+    elim cases [
+      inl lt ↦ inl (sym (at_front l [ v ] p lt) ∙ found)
+    | inr ge ↦ inr (single_at v (p - length l) (sym (at_back l [ v ] p (p - length l) (omega ge)) ∙ found)) ]
+
+-- The closure's chunks keep their indices and lengths as it projects them, and chunk k, once
+-- projected, has its count (at most a chunk: `Projected`) as the value its `&mut` ends with.
+pub impl-Frame-project-closure-1-Fn-call-loop-k-preserved {𝓁} : needs.impl-Frame-project-closure-1-Fn-call-loop-k-preserved-goal {𝓁}
+impl-Frame-project-closure-1-Fn-call-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k0 = known.loop-k.k in
+    let old = known.deref_mut-chunk.result.old in
+    let before : old ≡ known.loop-k.part-chunks = known.deref_mut-chunk.ensures.before in
+    let after : known.deref_mut-chunk.result.new ≡ known.borrow-deref_mut.new = known.deref_mut-chunk.ensures.after in
+    let now_is : known.borrow-deref_mut.new ≡ set old k0 known.borrow-chunk.new = sym after ∙ known.end-value in
+    let el : get_elem? known.loop-k.part-chunks k0 ≡ some known.element-value.value =
+      ap (λ l. get_elem? l k0) (sym before) ∙ known.element-value.is in
+    let fits = inv.0 k0 known.element-value.value el in
+    let below : k0 < length old = omega (known.loop-k-test.is, known.len.ensures.value, ap length before) in
+    let len_old : length known.borrow-deref_mut.new ≡ length known.loop-k.part-chunks =
+      ap length now_is ∙ length-set old k0 known.borrow-chunk.new ∙ ap length before in
+    let at_new : get_elem? known.borrow-deref_mut.new k0 ≡ some known.borrow-chunk.new =
+      ap (λ l. get_elem? l k0) now_is ∙ at_set_same old k0 known.borrow-chunk.new below in
+    let others : (k : ℕ) → k ≢ k0 → get_elem? known.borrow-deref_mut.new k ≡ get_elem? known.loop-k.part-chunks k =
+      λ k differs. ap (λ l. get_elem? l k) now_is ∙ at_set_other old k0 k known.borrow-chunk.new differs
+        ∙ ap (λ l. get_elem? l k) before in
+    let gs = known.args.self.now.gaussians.now in
+    let upto = known.start.result + known.len-length.result in
+    let len_idx : length known.index.result.now ≤ known.len-length.result =
+      grind (known.index.ensures.value, length-drop known.start.result (take upto gs), length-take upto gs) in
+    let counted : known.project_all-count.result.0 ≤ 2048 =
+      omega (known.project_all-count.ensures.stage.0, len_idx, known.len-length.ensures.value, fits.1) in
+    ( λ k c at.
+        let at2 : get_elem? (set old k0 known.borrow-chunk.new) k ≡ some c = ap (λ l. get_elem? l k) (sym now_is) ∙ at in
+        elim (at_set old k0 k known.borrow-chunk.new at2) [
+          inl same ↦
+            let is = same.1 ∙ known.end-chunk in
+            let idx : c.index ≡ known.element-value.value.index = ap (λ x. x.index) is in
+            let len : length c.splats.old ≡ length known.element-value.value.splats.old =
+              ap (λ x. length x.splats.old) is ∙ known.borrow-project_all.length in
+            (omega (idx, len, fits.0), omega (len, fits.1))
+        | inr other ↦ inv.0 k c (ap (λ l. get_elem? l k) (sym before) ∙ other.1) ]
+    , len_old ∙ inv.1
+    , λ k c at_init.
+        let was = inv.2 k c at_init in
+        ( λ lt.
+            let cases : (k < k0) ⊎ (k ≡ k0) = omega lt in
+            elim cases [
+              inl earlier ↦
+                let w = was.0 earlier in
+                (w.0, others k (λ e. omega (e, earlier)) ∙ w.1, w.2, w.3)
+            | inr here ↦
+                let c_is : known.element-value.value ≡ c =
+                  grind only (el, was.1 (omega here), here) in
+                ( known.borrow-chunk.new
+                , subst (λ j. get_elem? known.borrow-deref_mut.new j ≡ some known.borrow-chunk.new) (sym here) at_new
+                , ap (λ x. x.count.new) known.end-chunk ∙ ap (λ x. x.count.new) c_is
+                , subst (λ x. x ≤ 2048) (sym (ap (λ x. x.count.old) known.end-chunk)) counted ) ]
+        , λ ge. others k (λ e. omega (e, ge)) ∙ was.1 (omega ge) ) )
+
+-- A new part starts with no chunks.
+pub impl-Frame-project-loop-i-preserved {𝓁} : needs.impl-Frame-project-loop-i-preserved-goal {𝓁}
+impl-Frame-project-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let grown : length known.borrow-push-5.new ≡ length known.loop-i.parts + 1 =
+      ap length known.push-3.ensures.value ∙ length-append known.loop-i.parts _ in
+    (grind (grown), grind (grown), grind (grown), grind (grown), λ p a at.
+      elim (in_snoc known.loop-i.parts _ p (ap (λ l. get_elem? l p) (sym known.push-3.ensures.value) ∙ at)) [
+        inl old ↦ inv.4 p a old
+      | inr new ↦ λ k c at_c. absurd (grind only (at_c, new, known.with_capacity.ensures.value)) ])
+
+-- Chunk j goes to part j % threads: it starts at j·chunk < n and takes at most a chunk, at most
+-- what is left.
+pub impl-Frame-project-loop-j-preserved {𝓁} : needs.impl-Frame-project-loop-j-preserved-goal {𝓁}
+impl-Frame-project-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let t = known.loop-j.j % known.threads.result in
+    let before : known.deref_mut-7.result.old ≡ known.loop-j.parts = known.deref_mut-7.ensures.before in
+    let after : known.deref_mut-7.result.new ≡ known.borrow-deref_mut-7.new = known.deref_mut-7.ensures.after in
+    let el : get_elem? known.loop-j.parts t ≡ some known.element-value.value =
+      ap (λ l. get_elem? l t) (sym before) ∙ known.element-value.is in
+    let mine = inv.6 t known.element-value.value el in
+    let np : Projecting Chunk = record {
+      worker = known.element-value.value.worker; ranges = known.element-value.value.ranges;
+      chunks = known.borrow-push-7.new } in
+    let nc : Chunk = record {
+      index = known.loop-j.j;
+      splats = record { old = known.take-3.result.old; new = known.borrow.new };
+      places = record { old = known.take-4.result.old; new = known.borrow-2.new };
+      keys = record { old = known.take-5.result.old; new = known.borrow-3.new };
+      count = record { old = known.element-value-2.value; new = known.borrow-push-6.new } } in
+    let now_is : known.borrow-deref_mut-7.new ≡ set known.deref_mut-7.result.old t np = sym after ∙ known.end-value in
+    let t_below : t < length known.deref_mut-7.result.old = at_bound _ t known.element-value.is in
+    let at_np : get_elem? known.borrow-deref_mut-7.new t ≡ some np =
+      ap (λ l. get_elem? l t) now_is ∙ at_set_same known.deref_mut-7.result.old t np t_below in
+    let others : (p : ℕ) → p ≢ t → get_elem? known.borrow-deref_mut-7.new p ≡ get_elem? known.loop-j.parts p =
+      λ p differs. ap (λ l. get_elem? l p) now_is ∙ at_set_other known.deref_mut-7.result.old t p np differs
+        ∙ ap (λ l. get_elem? l p) before in
+    (grind, grind, grind, grind, grind, grind, λ p a at.
+      let at2 = ap (λ l. get_elem? l p) (sym known.end-value ∙ after) ∙ at in
+      elim (at_set known.deref_mut-7.result.old t p _ at2) [
+        inl same ↦ λ k c at_c.
+          let chunks_is = ap (λ x. x.chunks) same.1 ∙ known.push-4.ensures.value in
+          elim (in_snoc known.element-value.value.chunks _ k (ap (λ l. get_elem? l k) (sym chunks_is) ∙ at_c)) [
+            inl old ↦ mine k c old
+          | inr new ↦ grind (new, known.take-3.ensures.lengths, known.min-length.ensures.value,
+              known.loop-j-test.is, known.chunks.is, inv.2) ]
+      | inr other ↦ inv.6 p a (ap (λ l. get_elem? l p) (sym before) ∙ other.1) ]
+    , λ j2 x at.
+        let was = inv.7 j2 x at in
+        let j0 = known.loop-j.j in
+        let r = known.take-6.result in
+        let wb : known.loop-j.counts.new ≡ r.new ++ known.borrow-take-6.new.new = known.take-6.ensures.writes_back in
+        let one : length r.new ≡ 1 =
+          ap length known.end-value-2 ∙ length-set r.old 0 known.borrow-push-6.new ∙ known.take-6.ensures.lengths.0 in
+        ( λ lt.
+            let cases : (j2 < j0) ⊎ (j2 ≡ j0) = omega (lt, known.j.is) in
+            elim cases [
+              inl earlier ↦
+                let o = was.0 earlier in
+                elim (same_or_not o.0 t) [
+                  inl same ↦
+                    let a_is : o.2 ≡ known.element-value.value = grind only (o.4, el, same) in
+                    let below : o.1 < length known.element-value.value.chunks =
+                      at_bound _ o.1 (subst (λ y. get_elem? y.chunks o.1 ≡ some o.3) a_is o.5) in
+                    ( t, o.1, np, o.3, at_np
+                    , ap (λ l. get_elem? l o.1) (known.push-4.ensures.value)
+                      ∙ at_front known.element-value.value.chunks [ nc ] o.1 below
+                      ∙ subst (λ y. get_elem? y.chunks o.1 ≡ some o.3) a_is o.5
+                    , o.6 )
+                | inr differs ↦ (o.0, o.1, o.2, o.3, others o.0 differs ∙ o.4, o.5, o.6) ]
+            | inr here ↦
+                let e0 : get_elem? known.loop-j.counts.new 0 ≡ some x =
+                  subst (λ m. get_elem? known.loop-j.counts.new m ≡ some x) (omega here) (was.1 (omega here)) in
+                let first : get_elem? known.loop-j.counts.new 0 ≡ some known.borrow-push-6.new =
+                  ap (λ l. get_elem? l 0) wb ∙ at_front r.new known.borrow-take-6.new.new 0 (omega one)
+                  ∙ ap (λ l. get_elem? l 0) known.end-value-2
+                  ∙ at_set_same r.old 0 known.borrow-push-6.new (omega known.take-6.ensures.lengths.0) in
+                let x_is : known.borrow-push-6.new ≡ x = grind only (first, e0) in
+                ( t, length known.element-value.value.chunks, np, nc, at_np
+                , ap (λ l. get_elem? l (length known.element-value.value.chunks)) (known.push-4.ensures.value)
+                  ∙ at_back known.element-value.value.chunks [ nc ] (length known.element-value.value.chunks) 0 (omega tt)
+                , x_is ) ]
+        , λ ge.
+            sym (at_back r.new known.borrow-take-6.new.new (j2 - j0) (j2 - known.j.result) (omega (one, ge, known.j.is)))
+            ∙ ap (λ l. get_elem? l (j2 - j0)) (sym wb) ∙ was.1 (omega (ge, known.j.is)) ) )
+
+-- Part i, one of at most 16, holds chunks dealt as `loop-j` keeps them.
+pub impl-Frame-project-each-requires {𝓁} : needs.impl-Frame-project-each-requires-goal {𝓁}
+impl-Frame-project-each-requires known i a h w e =
+    let inv = known.loop-j.invariant in
+    let before : known.deref_mut-8.result.old ≡ known.loop-j.parts = known.deref_mut-8.ensures.before in
+    let at : get_elem? known.loop-j.parts i ≡ some a = ap (λ l. get_elem? l i) (sym before) ∙ h in
+    let few : known.threads.result ≤ 16 = grind (known.min.ensures.value, known.threads.is) in
+    record { lower = record {
+      unnamed-1 = omega (at_bound known.loop-j.parts i at, inv.1, few);
+      dealt = subst (λ x. Dealt x.chunks known.index-gaussians.result.now) (sym e) (inv.6 i a at) } }
+
+-- The closure has projected every chunk once its loop ends.
+pub impl-Frame-project-closure-1-Fn-call-returns {𝓁} : needs.impl-Frame-project-closure-1-Fn-call-returns-goal {𝓁}
+impl-Frame-project-closure-1-Fn-call-returns known =
+    let inv = known.loop-k.invariant in
+    record { lower = record { wrote = λ k c at.
+      let w = (inv.2 k c at).0 (omega (at_bound _ k at, inv.1, known.loop-k-test.is, known.len.ensures.value)) in
+      (w.0, ap (λ p. get_elem? p.chunks k) known.end-part ∙ w.1, w.2, w.3) } }
+
+-- Each of the counts is at most a chunk: it is the value that some dealt chunk's `&mut u32` ends
+-- with (`loop-j`, by the slices' write-backs), which the closure wrote (`Wrote`) and dropping the
+-- parts ends.
+pub impl-Frame-project-loop-j-2-init {𝓁} : needs.impl-Frame-project-loop-j-2-init-goal {𝓁}
+impl-Frame-project-loop-j-2-init known =
+    let inv = known.loop-j.invariant in
+    let J = known.loop-j.j in
+    let before : known.deref_mut-8.result.old ≡ known.loop-j.parts = known.deref_mut-8.ensures.before in
+    let after : known.deref_mut-8.result.new ≡ known.borrow-deref_mut-8.new = known.deref_mut-8.ensures.after in
+    let counts_after : known.deref_mut-6.result.new ≡ known.borrow-deref_mut-6.new = known.deref_mut-6.ensures.after in
+    ( omega tt, omega tt, λ j x at.
+        let at0 : get_elem? known.index-counts.result.new j ≡ some x =
+          ap (λ s. get_elem? s.new j) known.index-counts.ensures.value ∙ ap (λ l. get_elem? l j) counts_after ∙ at in
+        let was = inv.7 j x at0 in
+        let cases : (j < J) ⊎ (J ≤ j) = omega in
+        elim cases [
+          inr ge ↦
+            let none_left : length known.loop-j.counts.old ≡ 0 = omega (inv.5, inv.0, known.loop-j-test.is) in
+            let there = ap (λ l. get_elem? l (j - J)) (sym known.end-counts) ∙ was.1 ge in
+            absurd (omega (at_bound _ (j - J) there, none_left))
+        | inl lt ↦
+            let o = was.0 lt in
+            let ha : get_elem? known.deref_mut-8.result.old o.0 ≡ some o.2 = ap (λ l. get_elem? l o.0) before ∙ o.4 in
+            let b = has_some known.deref_mut-8.result.new o.0
+              (omega (at_bound _ o.0 ha, known.each.ensures.same_length)) in
+            let post = known.each.ensures.done o.0 o.2 b.0 ha b.1 in
+            let w = post.lower.wrote o.1 o.3 o.5 in
+            let hb : get_elem? known.borrow-deref_mut-8.new o.0 ≡ some b.0 = ap (λ l. get_elem? l o.0) (sym after) ∙ b.1 in
+            let ended : w.0.count.new ≡ w.0.count.old = ((known.drop.ensures.value o.0 b.0 hb).1.1 o.1 w.0 w.1).lower in
+            omega (sym o.6 ∙ sym w.2 ∙ ended, w.3) ] )

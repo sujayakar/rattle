@@ -20,3 +20,6 @@ pub mod Box
 
 -- TwoSum is exact, stated over the operators' contracts.
 pub mod Sums
+
+-- Where float operations and casts give no NaN, and stay finite.
+pub mod Nans

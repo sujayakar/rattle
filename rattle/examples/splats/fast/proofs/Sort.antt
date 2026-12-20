@@ -135,3 +135,30 @@ bins-sort-overflow_mul-j-then-pass-eq0 known =
     let fits = known.requires.chunked known.loop-j.j c.0 c.1 in
     omega (fits, known.ranges.keys-length)
 
+
+-- Worker i of `sort`'s workers, which are as many as `parts` (they keep their length).
+pub bins-sort-each-requires {𝓁} : needs.bins-sort-each-requires-goal {𝓁}
+bins-sort-each-requires known i a h w e =
+    let lt : i < known.len-parts.result =
+      omega (at_bound known.loop-pass.workers i h, known.loop-pass.workers-keeps_length,
+        known.len-parts.ensures.value) in
+    grind (lt)
+
+-- A part's scatter of the first pass reads whole chunks, which are inside its source.
+pub bins-sort-closure-2-Fn-call-overflow_mul-j {𝓁} : needs.bins-sort-closure-2-Fn-call-overflow_mul-j-goal {𝓁}
+bins-sort-closure-2-Fn-call-overflow_mul-j known =
+    let first : known.args.self.now.pass.now ≡ 0 = known.if-pass-eq0.is in
+    let below : known.loop-j.j < length known.args.self.now.counts.now =
+      omega (known.loop-j-test.is, known.requires.lower.parted.0 first) in
+    let c = has_some known.args.self.now.counts.now known.loop-j.j below in
+    let fits = known.requires.lower.chunked first known.loop-j.j c.0 c.1 in
+    omega (fits, known.ranges.self-from-length)
+
+pub bins-sort-closure-2-Fn-call-overflow_mul-j-then-pass-eq0 {𝓁} : needs.bins-sort-closure-2-Fn-call-overflow_mul-j-then-pass-eq0-goal {𝓁}
+bins-sort-closure-2-Fn-call-overflow_mul-j-then-pass-eq0 known =
+    let first : known.args.self.now.pass.now ≡ 0 = known.if-pass-eq0.is in
+    let below : known.loop-j.j < length known.args.self.now.counts.now =
+      omega (known.loop-j-test.is, known.requires.lower.parted.0 first) in
+    let c = has_some known.args.self.now.counts.now known.loop-j.j below in
+    let fits = known.requires.lower.chunked first known.loop-j.j c.0 c.1 in
+    omega (fits, known.ranges.self-from-length)

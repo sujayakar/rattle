@@ -1,0 +1,644 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `draw_all`'s and `far_reached`'s NaN goals: each operation has a finite operand and one that
+-- isn't a NaN, or two finite factors (`facts/specs/Nans.antt`), and the splats are `Finite`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Nan ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from RattleIeee.Float use binary32, binary64
+from RattleFloats.Value use IsFinite
+from RattleSep.Proofs.Ieee.Class use NotNan
+from Rattle.fast.specs.Stages use Finite
+from Rattle.fast.crate.invariants use AllFinite, Keeps
+from Rattle.fast.types use project-Splat
+from native.List use get_elem?, length
+from std.List use List
+from Prim.Native.Nat use ◌-◌, ◌%◌, min
+from Rattle.facts.specs.Nans use
+    add_finite_left, add_finite_right, base_finite, centre_finite, dy_finite, finite_no_nan, mul_finite,
+    greatest_no_nan, least_no_nan, of_nat_finite, of_nat_within, span_finite, square_finite, sub_finite_left, sub_finite_right,
+    least_le, le_trans, top_whole, whole_cast, abs_finite, far_finite, rows_within, first_le, last_le
+from RattleIeee.Compare use le
+from RattleIeee.Round use round
+from RattleTriples.Tests use T
+from RattleIntegers.Proofs.Integer use integers
+from std.Bool use false
+from RattleSep.Proofs.Ieee.Numbers use pow-lt, pow_pos
+from native.Nat use mod-eq_of_lt
+use RattleIeee.Arithmetic as Ieee
+from RattleIeee.Bits use of_bits
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use pos
+from Rattle.model.specs.Tame use Within
+from Rattle.fast.specs.Stages use Sized, sizes
+
+-- A u32 no larger than another u32 is a whole number an f64 holds.
+sum_small : (a b c : ℕ) → a + b ≤ c → c < 2 ^ 32 → a + b ≤ 2 ^ 53
+sum_small a b c le lt = omega (le, lt)
+
+pub raster-impl-Tile-draw_all-not_nan_sub-top-2 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-top-2-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-top-2 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0f = of_nat_finite known.args.y0 (omega (known.ranges.y0)) in
+    let hyf : IsFinite known.hy.result = subst IsFinite (sym known.hy.is) fin.11 in
+    sub_finite_right binary64 _ _ (sub_finite_right binary64 _ _ (finite_no_nan _ fin.1) hyf) y0f
+
+pub raster-impl-Tile-draw_all-not_nan_add-bottom {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_add-bottom-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_add-bottom known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let hyf : IsFinite known.hy.result = subst IsFinite (sym known.hy.is) fin.11 in
+    add_finite_right binary64 _ _ (finite_no_nan _ fin.1) hyf
+
+pub raster-impl-Tile-draw_all-not_nan_sub-bottom {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-bottom-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-bottom known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0f = of_nat_finite known.args.y0 (omega (known.ranges.y0)) in
+    let hyf : IsFinite known.hy.result = subst IsFinite (sym known.hy.is) fin.11 in
+    sub_finite_right binary64 _ _ (add_finite_right binary64 _ _ (finite_no_nan _ fin.1) hyf) y0f
+
+pub raster-impl-Tile-draw_all-not_nan_sub-centre {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-centre-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-centre known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let x0f = of_nat_finite known.args.x0 (omega (known.ranges.x0)) in
+    sub_finite_right binary64 _ _ (finite_no_nan _ fin.0) x0f
+
+pub raster-impl-Tile-draw_all-not_nan_sub-dy {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-dy-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-dy known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0f = of_nat_finite known.args.y0 (omega (known.ranges.y0)) in
+    let rf = of_nat_finite _ (sum_small _ _ _ known.loop-first-test.is known.ranges-last.last) in
+    sub_finite_right binary64 _ _ (add_finite_right binary64 _ _ (finite_no_nan _ rf) y0f) fin.1
+
+pub raster-impl-Tile-draw_all-not_nan_sub-far {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-far-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-far known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let x0f = of_nat_finite known.args.x0 (omega (known.ranges.x0)) in
+    sub_finite_right binary64 _ _ (finite_no_nan _ fin.0) x0f
+
+pub raster-impl-Tile-draw_all-not_nan_sub-far-2 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-far-2-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-far-2 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0f = of_nat_finite known.args.y0 (omega (known.ranges.y0)) in
+    sub_finite_right binary64 _ _ (finite_no_nan _ fin.1) y0f
+
+pub raster-impl-Tile-draw_all-not_nan_sub-far-4 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-far-4-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-far-4 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0f = of_nat_finite known.args.y0 (omega (known.ranges.y0)) in
+    sub_finite_right binary64 _ _ (finite_no_nan _ fin.1) y0f
+
+pub raster-impl-Tile-draw_all-not_nan_mul-scale {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-scale-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-scale known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    mul_finite binary32 _ _ fin.4 tt
+
+pub raster-impl-Tile-draw_all-cast-wide {𝓁} : needs.raster-impl-Tile-draw_all-cast-wide-goal {𝓁}
+raster-impl-Tile-draw_all-cast-wide known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    finite_no_nan _ fin.3
+
+pub raster-impl-Tile-draw_all-cast-wide-else-close {𝓁} : needs.raster-impl-Tile-draw_all-cast-wide-else-close-goal {𝓁}
+raster-impl-Tile-draw_all-cast-wide-else-close known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    finite_no_nan _ fin.5
+
+pub raster-impl-Tile-draw_all-cast-wide-else-close-2 {𝓁} : needs.raster-impl-Tile-draw_all-cast-wide-else-close-2-goal {𝓁}
+raster-impl-Tile-draw_all-cast-wide-else-close-2 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    finite_no_nan _ fin.6
+
+pub raster-impl-Tile-draw_all-cast-base8 {𝓁} : needs.raster-impl-Tile-draw_all-cast-base8-goal {𝓁}
+raster-impl-Tile-draw_all-cast-base8 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    finite_no_nan _ fin.7
+
+pub raster-impl-Tile-draw_all-not_nan_sub-centre-else-close {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-centre-else-close-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-centre-else-close known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let x0f = of_nat_finite known.args.x0 (omega (known.ranges.x0)) in
+    sub_finite_right binary64 _ _ (finite_no_nan _ fin.0) x0f
+
+
+-- ---- `loop-i` past a splat that meets no row: the chunk's next splat, and one more of the list.
+
+keeps_next : (c : List project-Splat) (n f i len : ℕ) → Keeps c n f i len → ¬ (n ≡ f) → i < len
+    → Keeps c (n + 1) f (i + 1) len
+keeps_next c n f i len k ne lt =
+    (k.0, k.1, omega (k.2, ne), k.3, omega (k.4), elim k.5 [ | inl a ↦ inl a | inr b ↦ inr (omega (b)) ])
+
+away : (c : List project-Splat) (n f i len : ℕ) → Keeps c n f i len → ¬ (n % 32 ≡ 0) → i < len → ¬ (n ≡ f)
+away c n f i len k nz lt e = elim k.5 [
+    | inl a ↦ nz (subst (λ m. m % 32 ≡ 0) (sym e) a)
+    | inr b ↦ absurd (omega (b, e, lt)) ]
+
+refilled : (c : List project-Splat) (f i len j : ℕ)
+    → AllFinite c × (length c ≡ 128) × (j ≤ f) × (f ≤ 128) × (i + f ≤ len) × ((f % 32 ≡ 0) ⊎ (i + f ≡ len))
+    → f ≡ min (len - i) 128 → i < len → Keeps c 0 f i len
+refilled c f i len j k m lt =
+    (k.0, k.1, omega tt, k.3, omega (k.4), elim k.5 [ | inl a ↦ inl a | inr b ↦ inr (omega (b)) ])
+
+nonempty : (f i len : ℕ) → f ≡ min (len - i) 128 → i < len → ¬ (0 ≡ f)
+nonempty f i len m lt e = omega (m, lt, e)
+
+moved : (c c' : List project-Splat) (n n' f f' i len : ℕ) → c ≡ c' → n ≡ n' → f ≡ f'
+    → Keeps c' n' f' i len → Keeps c n f i len
+moved c c' n n' f f' i len ec en ef k =
+    subst (λ x. Keeps x n f i len) (sym ec)
+      (subst (λ x. Keeps c' x f i len) (sym en) (subst (λ x. Keeps c' n' x i len) (sym ef) k))
+
+stepped : (c : List project-Splat) (n f i len nr ir : ℕ) → Keeps c (n + 1) f (i + 1) len
+    → nr ≡ n + 1 → ir ≡ i + 1 → Keeps c nr f ir len
+stepped c n f i len nr ir k en ei =
+    subst (λ x. Keeps c x f ir len) (sym en) (subst (λ x. Keeps c (n + 1) f x len) (sym ei) k)
+
+pub raster-impl-Tile-draw_all-loop-i-preserved {𝓁} : needs.raster-impl-Tile-draw_all-loop-i-preserved-goal {𝓁}
+raster-impl-Tile-draw_all-loop-i-preserved known =
+    let len = length known.args.list.now in
+    let lt : known.loop-i.i < len = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+    let ki = known.loop-i.invariant in
+    let e = known.if-next-eq0 in
+    let here : Keeps e.chunk e.next e.filled known.loop-i.i len × ¬ (e.next ≡ e.filled) =
+      elim e.branch [
+        | inl way ↦ elim way.if-next-filled.branch [
+            | inl w ↦
+                let m : w.min-filled.result ≡ min (len - known.loop-i.i) 128 =
+                  w.min-filled.ensures.value ∙ ap (λ l. min (l - known.loop-i.i) 128) w.len-then-next-filled.ensures.value in
+                let kj = w.loop-j.invariant in
+                let k0 = refilled w.loop-j.chunk w.min-filled.result known.loop-i.i len w.loop-j.j
+                  (kj.0, kj.1, kj.2, kj.3, kj.4, kj.5) m lt in
+                ( moved _ _ _ _ _ _ known.loop-i.i len (way.chunk-is ∙ w.chunk-is) (way.next-is ∙ w.next-is)
+                    (way.filled-is ∙ w.filled-is) k0
+                , λ q. nonempty w.min-filled.result known.loop-i.i len m lt
+                    (sym (way.next-is ∙ w.next-is) ∙ q ∙ way.filled-is ∙ w.filled-is) )
+            | inr w ↦
+                ( moved _ _ _ _ _ _ known.loop-i.i len (way.chunk-is ∙ w.chunk-is) (way.next-is ∙ w.next-is)
+                    (way.filled-is ∙ w.filled-is) ki
+                , λ q. w.if-next-filled.is (sym (way.next-is ∙ w.next-is) ∙ q ∙ way.filled-is ∙ w.filled-is) ) ]
+        | inr way ↦
+            ( moved _ _ _ _ _ _ known.loop-i.i len way.chunk-is way.next-is way.filled-is ki
+            , λ q. away _ _ _ _ _ ki way.if-next-eq0.is lt (sym way.next-is ∙ q ∙ way.filled-is) ) ] in
+    stepped _ _ _ _ _ _ _ (keeps_next _ _ _ _ _ here.0 here.1 lt) known.next.is known.i.is
+
+-- ---- The sizes a splat carries (`Sized`), one at a time.
+
+sized_x : (s : project-Splat) → Finite s → Within (2 ^ 40) s.x
+sized_x s f = (sizes s f.12).0
+
+sized_y : (s : project-Splat) → Finite s → Within (2 ^ 40) s.y
+sized_y s f = (sizes s f.12).1
+
+sized_ic : (s : project-Splat) → Finite s → Within (2 ^ 16) s.ic
+sized_ic s f = (sizes s f.12).2
+
+sized_reach : (s : project-Splat) → Finite s → Within (2 ^ 16) s.reach
+sized_reach s f = (sizes s f.12).3
+
+-- A vector's first lane, 0 or 8, and its last, 7 or 15, in f32.
+start_finite : (v : ℕ) → v < 2 → IsFinite (of_int binary32 (pos (8 * v)))
+start_finite zero _ = tt
+start_finite (suc zero) _ = tt
+start_finite (suc (suc v)) lt = absurd (omega (lt))
+
+start7_finite : (v : ℕ) → v < 2 → IsFinite (Ieee.add binary32 (of_int binary32 (pos (8 * v))) (of_bits binary32 1088421888))
+start7_finite zero _ = tt
+start7_finite (suc zero) _ = tt
+start7_finite (suc (suc v)) lt = absurd (omega (lt))
+
+pub raster-impl-Tile-draw_all-far_reached-requires {𝓁} : needs.raster-impl-Tile-draw_all-far_reached-requires-goal {𝓁}
+raster-impl-Tile-draw_all-far_reached-requires known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    (fin, x0w, y0w)
+
+pub raster-far_reached-not_nan_sub-line-then-row-lt64 {𝓁} : needs.raster-far_reached-not_nan_sub-line-then-row-lt64-goal {𝓁}
+raster-far_reached-not_nan_sub-line-then-row-lt64 known =
+    let fin = known.requires.0 in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let rw = of_nat_within known.loop-row.row (2 ^ 33) (omega (known.ranges-loop-row.row)) (omega tt) in
+    let dyf = dy_finite _ _ _ rw known.requires.2 hy in
+    let linef = add_finite_left binary64 _ _ (centre_finite _ _ hx known.requires.1) (mul_finite binary64 _ _ fin.2 dyf) in
+    finite_no_nan _ dyf
+
+pub raster-far_reached-not_nan_mul-line {𝓁} : needs.raster-far_reached-not_nan_mul-line-goal {𝓁}
+raster-far_reached-not_nan_mul-line known =
+    let fin = known.requires.0 in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let rw = of_nat_within known.loop-row.row (2 ^ 33) (omega (known.ranges-loop-row.row)) (omega tt) in
+    let dyf = dy_finite _ _ _ rw known.requires.2 hy in
+    let linef = add_finite_left binary64 _ _ (centre_finite _ _ hx known.requires.1) (mul_finite binary64 _ _ fin.2 dyf) in
+    mul_finite binary64 _ _ fin.2 dyf
+
+pub raster-far_reached-not_nan_add-line-then-row-lt64 {𝓁} : needs.raster-far_reached-not_nan_add-line-then-row-lt64-goal {𝓁}
+raster-far_reached-not_nan_add-line-then-row-lt64 known =
+    let fin = known.requires.0 in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let rw = of_nat_within known.loop-row.row (2 ^ 33) (omega (known.ranges-loop-row.row)) (omega tt) in
+    let dyf = dy_finite _ _ _ rw known.requires.2 hy in
+    let linef = add_finite_left binary64 _ _ (centre_finite _ _ hx known.requires.1) (mul_finite binary64 _ _ fin.2 dyf) in
+    linef
+
+pub raster-far_reached-not_nan_sub-near {𝓁} : needs.raster-far_reached-not_nan_sub-near-goal {𝓁}
+raster-far_reached-not_nan_sub-near known =
+    let fin = known.requires.0 in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let rw = of_nat_within known.loop-row.row (2 ^ 33) (omega (known.ranges-loop-row.row)) (omega tt) in
+    let dyf = dy_finite _ _ _ rw known.requires.2 hy in
+    let linef = add_finite_left binary64 _ _ (centre_finite _ _ hx known.requires.1) (mul_finite binary64 _ _ fin.2 dyf) in
+    let sf : IsFinite known.start.result = subst IsFinite (sym known.start.is)
+      (start_finite known.loop-v-then-row-lt64.v known.loop-v-then-row-lt64-test.is) in
+    sub_finite_left binary32 _ _ sf (known.round32-line.ensures.value linef)
+
+pub raster-far_reached-not_nan_sub-near-then-row-lt64 {𝓁} : needs.raster-far_reached-not_nan_sub-near-then-row-lt64-goal {𝓁}
+raster-far_reached-not_nan_sub-near-then-row-lt64 known =
+    let fin = known.requires.0 in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let rw = of_nat_within known.loop-row.row (2 ^ 33) (omega (known.ranges-loop-row.row)) (omega tt) in
+    let dyf = dy_finite _ _ _ rw known.requires.2 hy in
+    let linef = add_finite_left binary64 _ _ (centre_finite _ _ hx known.requires.1) (mul_finite binary64 _ _ fin.2 dyf) in
+    let sf7 : IsFinite (Ieee.add binary32 known.start.result (of_bits binary32 1088421888)) =
+      subst (λ z. IsFinite (Ieee.add binary32 z (of_bits binary32 1088421888))) (sym known.start.is)
+        (start7_finite known.loop-v-then-row-lt64.v known.loop-v-then-row-lt64-test.is) in
+    sub_finite_right binary32 _ _ (known.round32-line.ensures.value linef) sf7
+
+pub raster-impl-Tile-draw_all-not_nan_sub-dy-else-close {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-dy-else-close-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-dy-else-close known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    finite_no_nan _ (dy_finite _ _ _ rw y0w hy)
+
+pub raster-impl-Tile-draw_all-not_nan_mul-base {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-base-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-base known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let dyf : IsFinite known.dy.result = subst IsFinite (sym known.dy.is) (dy_finite _ _ _ rw y0w hy) in
+    mul_finite binary64 _ _ dyf dyf
+
+pub raster-impl-Tile-draw_all-not_nan_mul-base-else-close {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-base-else-close-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-base-else-close known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let sqf : IsFinite (Ieee.mul binary64 known.dy.result known.dy.result) = subst (λ d. IsFinite (Ieee.mul binary64 d d)) (sym known.dy.is) (square_finite _ _ _ rw y0w hy) in
+    mul_finite binary64 _ _ sqf fin.5
+
+pub raster-impl-Tile-draw_all-not_nan_sub-span {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-span-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-span known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let basef : IsFinite known.base.result = subst IsFinite (sym (known.base.is ∙ ap (λ d. Ieee.mul binary64 (Ieee.mul binary64 d d) known.element-chunk.value.ic) known.dy.is)) (base_finite _ _ _ _ rw y0w hy hic) in
+    sub_finite_left binary64 _ _ fin.6 (finite_no_nan _ basef)
+
+pub raster-impl-Tile-draw_all-not_nan_mul-span {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-span-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-span known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let spanf : IsFinite (Ieee.sub binary64 known.element-chunk.value.reach known.base.result) = subst (λ b. IsFinite (Ieee.sub binary64 known.element-chunk.value.reach b)) (sym (known.base.is ∙ ap (λ d. Ieee.mul binary64 (Ieee.mul binary64 d d) known.element-chunk.value.ic) known.dy.is)) (span_finite _ _ _ _ _ rw y0w hy hic hreach) in
+    mul_finite binary64 _ _ fin.3 spanf
+
+pub raster-impl-Tile-draw_all-not_nan_mul-line8 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-line8-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-line8 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let dyf : IsFinite known.dy.result = subst IsFinite (sym known.dy.is) (dy_finite _ _ _ rw y0w hy) in
+    mul_finite binary64 _ _ fin.2 dyf
+
+pub raster-impl-Tile-draw_all-not_nan_add-line8 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_add-line8-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_add-line8 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let dyf : IsFinite known.dy.result = subst IsFinite (sym known.dy.is) (dy_finite _ _ _ rw y0w hy) in
+    let cf : IsFinite known.centre.result = subst IsFinite (sym known.centre.is) (centre_finite _ _ hx x0w) in
+    add_finite_left binary64 _ _ cf (mul_finite binary64 _ _ fin.2 dyf)
+
+pub raster-impl-Tile-draw_all-not_nan_mul-base8 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-base8-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-base8 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let basef : IsFinite known.base.result = subst IsFinite (sym (known.base.is ∙ ap (λ d. Ieee.mul binary64 (Ieee.mul binary64 d d) known.element-chunk.value.ic) known.dy.is)) (base_finite _ _ _ _ rw y0w hy hic) in
+    mul_finite binary64 _ _ basef tt
+
+pub raster-impl-Tile-draw_all-not_nan_add-base8 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_add-base8-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_add-base8 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let hx = sized_x _ fin in
+    let hy = sized_y _ fin in
+    let hic = sized_ic _ fin in
+    let hreach = sized_reach _ fin in
+    let rw = of_nat_within known.row.result (2 ^ 33) (omega (known.row.is, known.trailing_zeros-else-close.range)) (omega tt) in
+    let basef : IsFinite known.base.result = subst IsFinite (sym (known.base.is ∙ ap (λ d. Ieee.mul binary64 (Ieee.mul binary64 d d) known.element-chunk.value.ic) known.dy.is)) (base_finite _ _ _ _ rw y0w hy hic) in
+    add_finite_right binary64 _ _ (mul_finite binary64 _ _ basef tt) fin.7
+
+pub raster-impl-Tile-draw_all-not_nan_sub-far-3 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-far-3-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-far-3 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let top : NotNan known.max-top.result = subst NotNan (sym known.max-top.ensures.value) (greatest_no_nan known.ceil.result (of_bits binary64 0) tt) in
+    sub_finite_right binary64 _ _ top (centre_finite _ _ (sized_y _ fin) y0w)
+
+pub raster-impl-Tile-draw_all-not_nan_sub-far-5 {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_sub-far-5-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_sub-far-5 known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let few : known.args.rows - 1 ≤ 2 ^ 53 = omega (known.ranges.rows) in
+    let lr : IsFinite known.last_row.result = subst IsFinite (sym known.last_row.is) (of_nat_finite (known.args.rows - 1) few) in
+    let bottom : NotNan known.min-bottom.result = subst NotNan (sym known.min-bottom.ensures.value) (least_no_nan known.floor.result known.last_row.result (finite_no_nan _ lr)) in
+    sub_finite_right binary64 _ _ bottom (centre_finite _ _ (sized_y _ fin) y0w)
+
+-- `top as u32`: the top row is at most the bottom one, which is at most the last row, so the
+-- ceiling is a whole number of rows (`top_whole`).
+pub raster-impl-Tile-draw_all-cast-first {𝓁} : needs.raster-impl-Tile-draw_all-cast-first-goal {𝓁}
+raster-impl-Tile-draw_all-cast-first known =
+    let r = known.args.rows - 1 in
+    let few : r ≤ 2 ^ 53 = omega (known.ranges.rows) in
+    let lr : IsFinite known.last_row.result = subst IsFinite (sym known.last_row.is) (of_nat_finite r few) in
+    let to_bottom : T (le known.max-top.result known.min-bottom.result) = subst T (sym known.if-not-top-bottom.is) tt in
+    let to_last : T (le known.min-bottom.result known.last_row.result) =
+      subst (λ v. T (le v known.last_row.result)) (sym known.min-bottom.ensures.value)
+        (least_le known.floor.result known.last_row.result (finite_no_nan _ lr)) in
+    let to_r : T (le known.max-top.result (round binary64 false r 1)) =
+      subst (λ v. T (le known.max-top.result v)) known.last_row.is
+        (le_trans known.max-top.result known.min-bottom.result known.last_row.result to_bottom to_last) in
+    let z = Ieee.sub binary64 (Ieee.sub binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
+    let (n, le_r, is) = top_whole z known.ceil.result r (omega (known.ranges.rows)) known.ceil.ensures.value
+        (subst (λ v. T (le v (round binary64 false r 1))) known.max-top.ensures.value to_r) in
+    let small : n < 2 ^ 32 = omega (le_r, known.ranges.rows) in
+    let cast = whole_cast n (omega (small)) in
+    rw (known.max-top.ensures.value, is) (subst T (sym cast.0) tt, rw cast.1 (grind only (integers, small)))
+
+-- The far test: |s| times the larger distance of the top and bottom rows from the centre, plus
+-- the centre's distance: the rows are u32s (`rows_within`), so all of it is finite but the sum.
+pub raster-impl-Tile-draw_all-not_nan_mul-far {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_mul-far-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_mul-far known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let z = Ieee.sub binary64 (Ieee.sub binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
+    let (tw, bw) = rows_within z known.ceil.result known.floor.result known.max-top.result known.min-bottom.result
+        known.last_row.result (known.args.rows - 1) (omega (known.ranges.rows)) known.ceil.ensures.value
+        known.max-top.ensures.value known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let mf : IsFinite known.max.result = subst IsFinite (sym known.max.ensures.value)
+        (far_finite _ _ _ _ _ _ tw bw (sized_y _ fin) y0w known.abs-3.ensures.value known.abs-4.ensures.value) in
+    let sf : IsFinite known.abs-2.result = subst IsFinite (sym known.abs-2.ensures.value) (abs_finite _ fin.2) in
+    mul_finite binary64 _ _ sf mf
+
+pub raster-impl-Tile-draw_all-not_nan_add-far {𝓁} : needs.raster-impl-Tile-draw_all-not_nan_add-far-goal {𝓁}
+raster-impl-Tile-draw_all-not_nan_add-far known =
+    let all : AllFinite known.if-next-eq0.chunk = elim known.if-next-eq0.branch [
+        | inl way ↦ subst AllFinite (sym way.chunk-is) (elim way.if-next-filled.branch [
+            | inl w ↦ subst AllFinite (sym w.chunk-is) w.loop-j.invariant.0
+            | inr w ↦ subst AllFinite (sym w.chunk-is) known.loop-i.invariant.0 ])
+        | inr way ↦ subst AllFinite (sym way.chunk-is) known.loop-i.invariant.0 ] in
+    let fin : Finite known.element-chunk.value = all known.if-next-eq0.next known.element-chunk.value known.element-chunk.is in
+    let y0w = of_nat_within known.args.y0 (2 ^ 33) (omega (known.ranges.y0)) (omega tt) in
+    let z = Ieee.sub binary64 (Ieee.sub binary64 known.element-chunk.value.y known.hy.result) (of_int binary64 (pos known.args.y0)) in
+    let (tw, bw) = rows_within z known.ceil.result known.floor.result known.max-top.result known.min-bottom.result
+        known.last_row.result (known.args.rows - 1) (omega (known.ranges.rows)) known.ceil.ensures.value
+        known.max-top.ensures.value known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let mf : IsFinite known.max.result = subst IsFinite (sym known.max.ensures.value)
+        (far_finite _ _ _ _ _ _ tw bw (sized_y _ fin) y0w known.abs-3.ensures.value known.abs-4.ensures.value) in
+    let sf : IsFinite known.abs-2.result = subst IsFinite (sym known.abs-2.ensures.value) (abs_finite _ fin.2) in
+    let x0w = of_nat_within known.args.x0 (2 ^ 33) (omega (known.ranges.x0)) (omega tt) in
+    let af : IsFinite known.abs.result = subst IsFinite (sym known.abs.ensures.value)
+        (abs_finite _ (centre_finite _ _ (sized_x _ fin) x0w)) in
+    add_finite_left binary64 _ _ af (mul_finite binary64 _ _ sf mf)
+
+-- The mask of the rows up to the last, below the 63rd: 2^(last + 1) − 1 doesn't wrap.
+below_mask : (l : ℕ) → l < 63 → 1 ≤ (1 * 2 ^ (l + 1)) % (2 ^ 64)
+below_mask l small =
+    let up : 2 ^ (l + 1) < 2 ^ 64 = pow-lt {i = l + 1} {j = 64} (omega (small)) in
+    let pos : 0 < 2 ^ (l + 1) = pow_pos (l + 1) in
+    let same : (1 * 2 ^ (l + 1)) % (2 ^ 64) ≡ 1 * 2 ^ (l + 1) = mod-eq_of_lt (omega (up)) in
+    omega (same, pos)
+
+pub raster-impl-Tile-draw_all-overflow_sub-below {𝓁} : needs.raster-impl-Tile-draw_all-overflow_sub-below-goal {𝓁}
+raster-impl-Tile-draw_all-overflow_sub-below known = below_mask _ known.if-last-ge63.is
+
+-- The rows' loop: `first` and `last` are rows of the tile (`first_le`, `last_le`), at most 63,
+-- and 8 j at most `last + 8`.
+pub raster-impl-Tile-draw_all-overflow_mul-j {𝓁} : needs.raster-impl-Tile-draw_all-overflow_mul-j-goal {𝓁}
+raster-impl-Tile-draw_all-overflow_mul-j known =
+    let r = known.args.rows - 1 in
+    let fl = first_le known.max-top.result known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    omega (fl, ll, known.loop-first.invariant.1, known.requires.unnamed-1)
+
+pub raster-impl-Tile-draw_all-overflow_add-first {𝓁} : needs.raster-impl-Tile-draw_all-overflow_add-first-goal {𝓁}
+raster-impl-Tile-draw_all-overflow_add-first known =
+    let r = known.args.rows - 1 in
+    let fl = first_le known.max-top.result known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    omega (fl, ll, known.loop-first.invariant.1, known.requires.unnamed-1)
+
+pub raster-impl-Tile-draw_all-overflow_shl-reached {𝓁} : needs.raster-impl-Tile-draw_all-overflow_shl-reached-goal {𝓁}
+raster-impl-Tile-draw_all-overflow_shl-reached known =
+    let r = known.args.rows - 1 in
+    let fl = first_le known.max-top.result known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is known.if-not-top-bottom.is in
+    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    omega (fl, ll, known.loop-first.invariant.1, known.requires.unnamed-1, known.loop-first-test.is)
+
+pub raster-impl-Tile-draw_all-index-requires {𝓁} : needs.raster-impl-Tile-draw_all-index-requires-goal {𝓁}
+raster-impl-Tile-draw_all-index-requires known =
+    let r = known.args.rows - 1 in
+    let ll = last_le known.floor.result known.min-bottom.result known.last_row.result r
+        (omega (known.ranges.rows)) known.min-bottom.ensures.value known.last_row.is in
+    omega (ll, known.requires.unnamed-1, known.loop-first-test.is, known.at.is, known.ranges-loop-first.lines-length)

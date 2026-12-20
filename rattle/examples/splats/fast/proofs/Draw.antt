@@ -89,62 +89,10 @@ get_take (y ∷ l) (suc b) zero x h = h
 get_take (y ∷ l) (suc b) (suc j) x h = get_take l b j x h
 
 -- The k-th id of a tile's part is the (start + k)-th of the whole list.
-in_part : (list part : List ℕ) (a b k id : ℕ) → part ≡ drop a (take b list) → get_elem? part k ≡ some id
+pub in_part : (list part : List ℕ) (a b k id : ℕ) → part ≡ drop a (take b list) → get_elem? part k ≡ some id
     → get_elem? list (a + k) ≡ some id
 in_part list part a b k id e at =
     get_take list b (a + k) id (sym (get_drop (take b list) a k) ∙ ap (λ l. get_elem? l k) (sym e) ∙ at)
-
-pub impl-Frame-raster-each-requires-draw_all-requires-clause-ids {𝓁} : needs.impl-Frame-raster-each-requires-draw_all-requires-clause-ids-goal {𝓁}
-impl-Frame-raster-each-requires-draw_all-requires-clause-ids known i lt w = record { lower = λ before.
-    let drawable = known.requires.drawable known.if-crowded.is in
-    let list_is : known.index-2.result.now ≡ known.args.self.old.list =
-      ap (λ s. s.now) known.index-2.ensures.value ∙ known.deref-2.ensures.value in
-    let found_is : known.index.result.now ≡ known.args.self.old.found =
-      ap (λ s. s.now) known.index.ensures.value ∙ known.deref.ensures.value in
-    λ k id at.
-      let whole = in_part known.index-2.result.now before.index-list.result.now
-        before.element-value-starts.value before.element-value-starts-2.value k id
-        before.index-list.ensures at in
-      subst (λ l. id < length l) (sym found_is)
-        (drawable.7 (before.element-value-starts.value + k) id (ap (λ l. get_elem? l (before.element-value-starts.value + k)) (sym list_is) ∙ whole)) }
-
-pub impl-Frame-raster-each-requires-draw_all-requires-clause-finite {𝓁} : needs.impl-Frame-raster-each-requires-draw_all-requires-clause-finite-goal {𝓁}
-impl-Frame-raster-each-requires-draw_all-requires-clause-finite known i lt w = record { lower = λ before.
-    let drawable = known.requires.drawable known.if-crowded.is in
-    let list_is : known.index-2.result.now ≡ known.args.self.old.list =
-      ap (λ s. s.now) known.index-2.ensures.value ∙ known.deref-2.ensures.value in
-    let found_is : known.index.result.now ≡ known.args.self.old.found =
-      ap (λ s. s.now) known.index.ensures.value ∙ known.deref.ensures.value in
-    λ k id s at at_s.
-      let whole = in_part known.index-2.result.now before.index-list.result.now
-        before.element-value-starts.value before.element-value-starts-2.value k id
-        before.index-list.ensures at in
-      drawable.8 (before.element-value-starts.value + k) id s
-        (ap (λ l. get_elem? l (before.element-value-starts.value + k)) (sym list_is) ∙ whole)
-        (ap (λ l. get_elem? l id) (sym found_is) ∙ at_s) }
-
--- ---- `bins::bin`'s binning closure: a place with a two-way box has its row ranges (`Boxed`).
-
-pub bins-bin-each-requires-in_bounds-ranges {𝓁} : needs.bins-bin-each-requires-in_bounds-ranges-goal {𝓁}
-bins-bin-each-requires-in_bounds-ranges known i lt w = record { lower = λ before.
-    let p = before.element-places.value in
-    let b = known.requires.boxed _ p before.element-places.is in
-    let xs : p.x0 < p.x1 = omega (b.0, before.if-x0-x1.is) in
-    let ys : p.y0 < p.y1 = omega (b.2, before.if-y0-y1.is) in
-    let got = b.4 xs ys p.y0 (omega tt) b.2 in
-    at_bound known.args.ranges.now (p.at / 2 ^ 28) got.2 }
-
-pub bins-bin-each-requires-index-rows-requires {𝓁} : needs.bins-bin-each-requires-index-rows-requires-goal {𝓁}
-bins-bin-each-requires-index-rows-requires known i lt w = record { lower = λ before.
-    let p = before.element-places.value in
-    let b = known.requires.boxed _ p before.element-places.is in
-    let xs : p.x0 < p.x1 = omega (b.0, before.if-x0-x1.is) in
-    let ys : p.y0 < p.y1 = omega (b.2, before.if-y0-y1.is) in
-    let got = b.4 xs ys p.y0 (omega tt) b.2 in
-    let row_is : before.element-ranges.value ≡ got.0 = grind only (before.element-ranges.is, got.2) in
-    let inside : p.at % 2 ^ 28 + (p.y0 - p.y0) < length got.0 = at_bound got.0 _ got.3 in
-    let d : before.deref.result.now ≡ before.element-ranges.value = before.deref.ensures in
-    omega (bit_and-two-pow-sub-one 28 p.at, inside, ap length (d ∙ row_is)) }
 
 -- A row of tiles' pixels are inside what is left of the picture: the rows before it took r·64
 -- whole rows of pixels (`loop-r-3`), and r < rows, so r·64 < height.

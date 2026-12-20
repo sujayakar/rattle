@@ -1,0 +1,405 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Where a float operation can't give a NaN: a sum or difference with a finite operand and one
+-- that isn't a NaN, a product of finite factors, and the casts that keep a value as it is. Then
+-- the casts of a splat's rows to u32: the ceiling of the top and the floor of the bottom, held
+-- between 0 and a whole last row by float comparisons.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use pos
+from RattleFloats.Proofs.Whole use of_int_exact
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use Float, Format, binary64, fin, inf, nan
+from RattleSep.Proofs.Ieee.Class use NotNan
+from RattleSep.Proofs.Ieee.Nan use finite_mul_finite, is_nan-add, is_nan-sub
+from RattleFloats.Value use IsFinite
+use RattleIeee.Arithmetic as Ieee
+use Rattle.core.specs.Numbers.F64.Plain as Plain
+from std.Bool use Bool, cond, false, true
+use Rattle.lemmas.specs.Estimate as E
+from Rattle.lemmas.specs.Floats use le_true, real
+from Rattle.lemmas.specs.Near use Near-self
+from Rattle.lemmas.specs.Prelude use
+    abs, abs-≤, atom, follows, ≤±-abs, linear, rat, whole, whole_mono, whole_nonneg, ℝ, ℝ_field, ◌&◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.model.specs.Tame use Within
+from reals.Field.Size use ≤±_of_abs-≤
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Bool use false≢true, ◌||◌
+from RattleIeee.Arithmetic use to_whole, toward_positive
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use le, lt
+from RattleIeee.Convert use to_signed, whole as is_whole
+from RattleIeee.Float use canonicalize, down, is_nan, up, with_sign
+from RattleIeee.Round use round
+from RattleIntegers.Integer use positive_part, ℤ
+from RattleIntegers.Proofs.Integer use positive_part-negative
+from RattleSep.Proofs.Ieee.Nearest use div_mono
+from native.Nat use div-one
+from RattleSep.Proofs.Ieee.Chain use le_in, le_out
+from RattleSep.Proofs.Ieee.Exact use HasValue, round_whole
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Order use round_mono
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from RattleTriples.Tests use T
+from native.Nat use le_of_mul-le-mul_right, mul-div_cancel, mul-le-mul_right, mul-mod_left, mul-pos
+from Prim.Native.Nat use min, ◌*◌, ◌/◌, ◌%◌, ◌<◌
+
+-- A finite float isn't a NaN.
+pub finite_no_nan : (x : Float) → IsFinite x → NotNan x
+finite_no_nan (fin _ _ _) _ = tt
+finite_no_nan (nan _ _ _) never = absurd never
+finite_no_nan (inf _) never = absurd never
+
+-- A whole number up to 2^53, a u32 among them, is a finite f64.
+pub of_nat_finite : (n : ℕ) → n Nat.≤ 2 Nat.^ 53 → IsFinite (of_int binary64 (pos n))
+of_nat_finite n small = (of_int_exact (pos n) small).0.0
+
+mod _ (f : Format) where
+  unfolding RattleSep.Proofs.Ieee.Class.is_infinite RattleSep.Proofs.Ieee.Class.is_finite
+
+  -- Only two infinities of opposite signs add to a NaN, so one finite operand is enough.
+  pub add_finite_left : (x y : Float) → IsFinite x → NotNan y → NotNan (add f x y)
+  add_finite_left (fin a b c) (fin d e g) _ _ = rw (is_nan-add f (fin a b c) (fin d e g)) tt
+  add_finite_left (fin a b c) (inf s) _ _ = tt
+  add_finite_left (fin _ _ _) (nan _ _ _) _ never = absurd never
+  add_finite_left (inf _) _ never _ = absurd never
+  add_finite_left (nan _ _ _) _ never _ = absurd never
+
+  pub add_finite_right : (x y : Float) → NotNan x → IsFinite y → NotNan (add f x y)
+  add_finite_right (fin a b c) (fin d e g) _ _ = rw (is_nan-add f (fin a b c) (fin d e g)) tt
+  add_finite_right (inf s) (fin d e g) _ _ = tt
+  add_finite_right (nan _ _ _) (fin _ _ _) never _ = absurd never
+  add_finite_right _ (inf _) _ never = absurd never
+  add_finite_right _ (nan _ _ _) _ never = absurd never
+
+  pub sub_finite_left : (x y : Float) → IsFinite x → NotNan y → NotNan (sub f x y)
+  sub_finite_left (fin a b c) (fin d e g) _ _ = rw (is_nan-sub f (fin a b c) (fin d e g)) tt
+  sub_finite_left (fin a b c) (inf s) _ _ = tt
+  sub_finite_left (fin _ _ _) (nan _ _ _) _ never = absurd never
+  sub_finite_left (inf _) _ never _ = absurd never
+  sub_finite_left (nan _ _ _) _ never _ = absurd never
+
+  pub sub_finite_right : (x y : Float) → NotNan x → IsFinite y → NotNan (sub f x y)
+  sub_finite_right (fin a b c) (fin d e g) _ _ = rw (is_nan-sub f (fin a b c) (fin d e g)) tt
+  sub_finite_right (inf s) (fin d e g) _ _ = tt
+  sub_finite_right (nan _ _ _) (fin _ _ _) never _ = absurd never
+  sub_finite_right _ (inf _) _ never = absurd never
+  sub_finite_right _ (nan _ _ _) _ never = absurd never
+
+  -- Only zero times infinity is a NaN.
+  pub mul_finite : (x y : Float) → IsFinite x → IsFinite y → NotNan (mul f x y)
+  mul_finite (fin a b c) (fin d e g) _ _ = finite_mul_finite f (fin a b c) (fin d e g) tt tt
+  mul_finite (fin _ _ _) (inf _) _ never = absurd never
+  mul_finite (fin _ _ _) (nan _ _ _) _ never = absurd never
+  mul_finite (inf _) _ never _ = absurd never
+  mul_finite (nan _ _ _) _ never _ = absurd never
+
+-- ---- Sizes: sums, differences and products of floats of known sizes stay finite (the rounding
+-- checker of `Rattle.lemmas`, whose sizes go up to 2^121).
+
+abbrev pub own : {n : ℕ} (a : Float) → Within n a → E.Estimate a (real a)
+own {n} a h = E.given (Near-self (whole n) a h.0 (≤±_of_abs-≤ _ _ h.1))
+
+-- A whole number below 2^53 is an f64 of its own size.
+pub of_nat_within : (n m : ℕ) → n Nat.≤ m → m Nat.≤ 2 Nat.^ 53 → Within m (of_int binary64 (pos n))
+unfolding follows
+of_nat_within n m le small =
+    let exact = of_int_exact (pos n) (omega (le, small)) in
+    let v : real (of_int binary64 (pos n)) ≡ whole n = ap rat exact.1 in
+    (exact.0.0, subst (λ r. abs r ≤ whole m) (sym v)
+      (abs-≤ _ _ (linear (whole_nonneg ℝ n & whole_mono ℝ n m le) (reify atom))))
+
+-- The difference of a centre and a tile's corner.
+pub centre_finite : (a b : Float) → Within (2 Nat.^ 40) a → Within (2 Nat.^ 33) b
+    → IsFinite (Ieee.sub binary64 a b)
+unfolding follows
+centre_finite a b ha hb = ((E.sub binary64 (own a ha) (own b hb)).near (linear tt (reify atom))).0
+
+-- A row less a centre: (r + y0) − y.
+abbrev row_dy : (r y0 y : Float) → Within (2 Nat.^ 33) r → Within (2 Nat.^ 33) y0 → Within (2 Nat.^ 40) y
+    → E.Estimate (Ieee.sub binary64 (Ieee.add binary64 r y0) y) (real r + real y0 - real y)
+row_dy r y0 y hr hy0 hy = E.sub binary64 (E.add binary64 (own r hr) (own y0 hy0)) (own y hy)
+
+pub dy_finite : (r y0 y : Float) → Within (2 Nat.^ 33) r → Within (2 Nat.^ 33) y0 → Within (2 Nat.^ 40) y
+    → IsFinite (Ieee.sub binary64 (Ieee.add binary64 r y0) y)
+unfolding follows
+dy_finite r y0 y hr hy0 hy = ((row_dy r y0 y hr hy0 hy).near (linear tt (reify atom))).0
+
+-- dy² / c, and the reach less it.
+pub base_finite : (r y0 y ic : Float) → Within (2 Nat.^ 33) r → Within (2 Nat.^ 33) y0 → Within (2 Nat.^ 40) y
+    → Within (2 Nat.^ 16) ic
+    → IsFinite (Ieee.mul binary64 (Ieee.mul binary64 (Ieee.sub binary64 (Ieee.add binary64 r y0) y)
+        (Ieee.sub binary64 (Ieee.add binary64 r y0) y)) ic)
+unfolding follows
+base_finite r y0 y ic hr hy0 hy hic =
+    let d = row_dy r y0 y hr hy0 hy in
+    ((E.mul binary64 (E.mul binary64 d d) (own ic hic)).near (linear tt (reify atom))).0
+
+pub span_finite : (r y0 y ic reach : Float) → Within (2 Nat.^ 33) r → Within (2 Nat.^ 33) y0
+    → Within (2 Nat.^ 40) y → Within (2 Nat.^ 16) ic → Within (2 Nat.^ 16) reach
+    → IsFinite (Ieee.sub binary64 reach (Ieee.mul binary64 (Ieee.mul binary64
+        (Ieee.sub binary64 (Ieee.add binary64 r y0) y) (Ieee.sub binary64 (Ieee.add binary64 r y0) y)) ic))
+unfolding follows
+span_finite r y0 y ic reach hr hy0 hy hic hreach =
+    let d = row_dy r y0 y hr hy0 hy in
+    ((E.sub binary64 (own reach hreach) (E.mul binary64 (E.mul binary64 d d) (own ic hic))).near
+      (linear tt (reify atom))).0
+
+pub square_finite : (r y0 y : Float) → Within (2 Nat.^ 33) r → Within (2 Nat.^ 33) y0 → Within (2 Nat.^ 40) y
+    → IsFinite (Ieee.mul binary64 (Ieee.sub binary64 (Ieee.add binary64 r y0) y)
+        (Ieee.sub binary64 (Ieee.add binary64 r y0) y))
+unfolding follows
+square_finite r y0 y hr hy0 hy =
+    let d = row_dy r y0 y hr hy0 hy in ((E.mul binary64 d d).near (linear tt (reify atom))).0
+
+-- ---- `max` and `min` of f64s: with an operand that isn't a NaN, neither is the result.
+
+cond_both : (P : Float → Type 0) (b : Bool) (x y : Float) → P x → P y → P (cond b x y)
+cond_both P true x y px py = px
+cond_both P false x y px py = py
+
+pub greatest_no_nan : (x y : Float) → NotNan y → NotNan (Plain.greatest x y)
+greatest_no_nan (fin a b c) y ny = cond_both NotNan _ (fin a b c) y tt ny
+greatest_no_nan (inf s) y ny = cond_both NotNan _ (inf s) y tt ny
+greatest_no_nan (nan a b c) (fin d e g) _ = tt
+greatest_no_nan (nan a b c) (inf s) _ = tt
+greatest_no_nan (nan _ _ _) (nan _ _ _) never = absurd never
+
+pub least_no_nan : (x y : Float) → NotNan y → NotNan (Plain.least x y)
+least_no_nan (fin a b c) y ny = cond_both NotNan _ (fin a b c) y tt ny
+least_no_nan (inf s) y ny = cond_both NotNan _ (inf s) y tt ny
+least_no_nan (nan a b c) (fin d e g) _ = tt
+least_no_nan (nan a b c) (inf s) _ = tt
+least_no_nan (nan _ _ _) (nan _ _ _) never = absurd never
+
+-- ---- Casts to an integer: `ceil(z).max(0.0)`, when it is at most a whole r below 2^53, is a
+-- whole n ≤ r, so `as` takes it exactly.
+
+-- Comparisons chain: scale each by the denominator it lacks and cancel the middle one.
+pub le_trans : (x y z : Float) → T (le x y) → T (le y z) → T (le x z)
+le_trans (fin s m e) (fin t n d) (fin u k c) first second =
+    let scaled_first = mul-le-mul_right (down c) (le_out s m e t n d first) in
+    let scaled_second = mul-le-mul_right (down e) (le_out t n d u k c second) in
+    le_in s m e u k c (le_of_mul-le-mul_right (omega only (scaled_first, scaled_second)) (down_pos d))
+le_trans _ _ _ first second = grind_qf
+
+cond_cases : (b : Bool) (x y : Float) → ((cond b x y ≡ x) × T b) ⊎ (cond b x y ≡ y)
+cond_cases true x y = inl (refl, tt)
+cond_cases false x y = inr refl
+
+lt_le : (x y : Float) → NotNan y → T (lt x y || is_nan y) → T (le x y)
+lt_le _ _ number below = grind_qf
+
+le_self : (y : Float) → NotNan y → T (le y y)
+le_self _ number = grind_qf
+
+-- The least of x and y is at most y.
+pub least_le : (x y : Float) → NotNan y → T (le (Plain.least x y) y)
+least_le x y number = elim (cond_cases (lt x y || is_nan y) x y) [
+    | inl picked ↦ subst (λ v. T (le v y)) (sym picked.0) (lt_le x y number picked.1)
+    | inr other ↦ subst (λ v. T (le v y)) (sym other) (le_self y number)
+  ]
+
+-- Two floats of whole values compare as the values.
+value_le : (x y : Float) (n r : ℕ) → HasValue x false n 1 → HasValue y false r 1 → T (le x y) → n Nat.≤ r
+value_le (fin false m e) (fin false k d) n r x_is y_is passes =
+    let crossed = le_out false m e false k d passes in
+    le_of_mul-le-mul_right
+      (omega only (crossed, ap (◌* down d) x_is.1, ap (◌* down e) y_is.1))
+      (mul-pos (down_pos e) (down_pos d))
+value_le (nan _ _ _) _ _ _ never _ _ = absurd never
+value_le (inf _) _ _ _ never _ _ = absurd never
+value_le (fin true _ _) _ _ _ x_is _ _ = absurd (false≢true (sym x_is.0))
+value_le (fin false _ _) (nan _ _ _) _ _ _ never _ = absurd never
+value_le (fin false _ _) (inf _) _ _ _ never _ = absurd never
+value_le (fin false _ _) (fin true _ _) _ _ _ y_is _ = absurd (false≢true (sym y_is.0))
+
+-- n rounded, at most r rounded, for r below 2^53: n ≤ r (above 2^53, n rounds to at least 2^53).
+pub wholes_le : (n r : ℕ) → r < 2 Nat.^ 53
+    → T (le (round binary64 false n 1) (round binary64 false r 1)) → n Nat.≤ r
+wholes_le n r small passes =
+    let r_is = round_whole binary64 false r (omega (small)) in
+    let which : (n Nat.≤ 2 Nat.^ 53) ⊎ (2 Nat.^ 53 < n) = omega in
+    elim which [
+      | inl fits ↦ value_le (round binary64 false n 1) (round binary64 false r 1) n r (round_whole binary64 false n (omega (fits))) r_is passes
+      | inr big ↦
+          let low : T (le (round binary64 false (2 Nat.^ 53) 1) (round binary64 false n 1)) =
+            round_mono binary64 (2 Nat.^ 53) 1 n 1 (omega only) (omega only) (omega (big)) in
+          let at = value_le (round binary64 false (2 Nat.^ 53) 1) (round binary64 false r 1) (2 Nat.^ 53) r
+            (round_whole binary64 false (2 Nat.^ 53) (omega))
+            r_is (le_trans (round binary64 false (2 Nat.^ 53) 1) (round binary64 false n 1) (round binary64 false r 1) low passes) in
+          omega (at, small)
+    ]
+
+-- A whole number up to 2^53, as an f64, is whole, and its integer is the number.
+read : (x : Float) (n : ℕ) → n Nat.≤ 2 Nat.^ 53 → HasValue x false n 1
+    → (is_whole binary64 x ≡ true) × (to_signed 64 x ≡ pos n)
+read (nan _ _ _) _ _ never = absurd never
+read (inf _) _ _ never = absurd never
+read (fin true _ _) _ _ has = absurd (false≢true (sym has.0))
+read (fin false m e) n fits has =
+    let is : m * up e ≡ n * down e = omega only has.1 in
+    let part : m * up e / down e ≡ n = ap (λ it. it / down e) is ∙ mul-div_cancel n (down_pos e) in
+    let rest : m * up e % down e ≡ 0 = ap (λ it. it % down e) is ∙ mul-mod_left n (down e) in
+    grind_qf only (part, rest, fits)
+
+pub whole_cast : (n : ℕ) → n Nat.≤ 2 Nat.^ 53
+    → (is_whole binary64 (round binary64 false n 1) ≡ true) × (to_signed 64 (round binary64 false n 1) ≡ pos n)
+whole_cast n fits = read _ n fits (round_whole binary64 false n (omega (fits)))
+
+inf_le : (y : Float) (r : ℕ) → HasValue y false r 1 → T (le (inf false) y) → ⊥
+inf_le (nan _ _ _) _ never _ = never
+inf_le (inf _) _ never _ = never
+inf_le (fin _ _ _) _ _ passes = grind_qf
+
+signed : (m : ℕ) (e : ℤ) (x : Float) → fin false m e ≡ with_sign true x → ⊥
+signed _ _ _ same = grind_qf
+
+zero_is : of_bits binary64 0 ≡ round binary64 false 0 1
+zero_is = refl
+
+-- A ceiling above zero and at most r rounded is a whole n ≤ r.
+ceil_whole : (z c : Float) (r : ℕ) → r < 2 Nat.^ 53
+    → canonicalize c ≡ to_whole toward_positive binary64 z
+    → T (le c (round binary64 false r 1))
+    → T (lt (of_bits binary64 0) c || is_nan (of_bits binary64 0))
+    → (n : ℕ) × (n Nat.≤ r) × (c ≡ round binary64 false n 1)
+ceil_whole _ (nan _ _ _) _ _ _ _ above = let no : ⊥ = grind_qf in absurd no
+ceil_whole _ (inf true) _ _ _ _ above = let no : ⊥ = grind_qf in absurd no
+ceil_whole _ (inf false) r small _ passes _ =
+    absurd (inf_le _ r (round_whole binary64 false r (omega (small))) passes)
+ceil_whole _ (fin true _ _) _ _ _ _ above = let no : ⊥ = grind_qf in absurd no
+ceil_whole (nan _ _ _) (fin false _ _) _ _ canon _ _ = let no : ⊥ = grind_qf in absurd no
+ceil_whole (inf _) (fin false _ _) _ _ canon _ _ = let no : ⊥ = grind_qf in absurd no
+ceil_whole (fin true a b) (fin false m e) _ _ canon _ _ =
+    let q = a * up b / down b in
+    absurd (signed m e (round binary64 true q 1) (canon ∙ sym (with_sign-round true binary64 true q 1)))
+ceil_whole (fin false a b) (fin false m e) r small canon passes _ =
+    let n = (a * up b Nat.+ down b Nat.- 1) / down b in
+    (n, wholes_le n r small (subst (λ v. T (le v (round binary64 false r 1))) canon passes), canon)
+
+pub top_whole : (z c : Float) (r : ℕ) → r < 2 Nat.^ 53
+    → canonicalize c ≡ to_whole toward_positive binary64 z
+    → T (le (Plain.greatest c (of_bits binary64 0)) (round binary64 false r 1))
+    → (n : ℕ) × (n Nat.≤ r) × (Plain.greatest c (of_bits binary64 0) ≡ round binary64 false n 1)
+top_whole z c r small canon passes =
+    elim (cond_cases (lt (of_bits binary64 0) c || is_nan (of_bits binary64 0)) c (of_bits binary64 0)) [
+      | inl picked ↦
+          let (n, le_r, is) =
+            ceil_whole z c r small canon (subst (λ v. T (le v (round binary64 false r 1))) picked.0 passes) picked.1 in
+          (n, le_r, picked.0 ∙ is)
+      | inr other ↦ (0, omega only, other ∙ zero_is)
+    ]
+
+-- ---- The rows a splat spans, and how far its centre line is from them.
+
+to_true : (b : Bool) → T b → b ≡ true
+to_true true _ = refl
+to_true false never = absurd never
+
+between_finite : (a x b : Float) → IsFinite a → IsFinite b → T (le a x) → T (le x b) → IsFinite x
+between_finite _ (fin _ _ _) _ _ _ _ _ = tt
+between_finite (nan _ _ _) _ _ never _ _ _ = absurd never
+between_finite (inf _) _ _ never _ _ _ = absurd never
+between_finite (fin _ _ _) (nan _ _ _) _ _ _ ax _ = let no : ⊥ = grind_qf in absurd no
+between_finite (fin _ _ _) (inf true) _ _ _ ax _ = let no : ⊥ = grind_qf in absurd no
+between_finite (fin _ _ _) (inf false) (fin _ _ _) _ _ _ xb = let no : ⊥ = grind_qf in absurd no
+between_finite (fin _ _ _) (inf false) (nan _ _ _) _ never _ _ = absurd never
+between_finite (fin _ _ _) (inf false) (inf _) _ never _ _ = absurd never
+
+-- What lies between two floats of a size is of that size.
+pub between_within : (a x b : Float) (m : ℕ) → Within m a → Within m b → le a x ≡ true → le x b ≡ true
+    → Within m x
+unfolding follows
+between_within a x b m ha hb ax xb =
+    let fx = between_finite a x b ha.0 hb.0 (subst T (sym ax) tt) (subst T (sym xb) tt) in
+    let lo = le_true a x ha.0 fx ax in
+    let hi = le_true x b fx hb.0 xb in
+    (fx, abs-≤ _ _ (linear (≤±-abs (real a) & ha.1 & ≤±-abs (real b) & hb.1 & lo & hi) (reify atom)))
+
+-- `top = ceil(z).max(0.0)` and `bottom = floor(w).min(L)`, with top ≤ bottom and L a u32 row:
+-- both are of the size of a u32.
+pub rows_within : (z c f t b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → canonicalize c ≡ to_whole toward_positive binary64 z
+    → t ≡ Plain.greatest c (of_bits binary64 0)
+    → b ≡ Plain.least f L
+    → L ≡ of_int binary64 (pos r)
+    → le t b ≡ true
+    → Within (2 Nat.^ 33) t × Within (2 Nat.^ 33) b
+rows_within z c f t b L r small canon t_is b_is L_is tb =
+    let lf : IsFinite L = subst IsFinite (sym L_is) (of_nat_finite r (omega (small))) in
+    let bl : T (le b L) = subst (λ v. T (le v L)) (sym b_is) (least_le f L (finite_no_nan L lf)) in
+    let tL : T (le t (round binary64 false r 1)) =
+      subst (λ v. T (le t v)) L_is (le_trans t b L (subst T (sym tb) tt) bl) in
+    let (n, le_r, is) = top_whole z c r (omega (small)) canon
+        (subst (λ v. T (le v (round binary64 false r 1))) t_is tL) in
+    let tw : Within (2 Nat.^ 33) t =
+      subst (λ v. Within (2 Nat.^ 33) v) (sym (t_is ∙ is)) (of_nat_within n (2 Nat.^ 33) (omega (le_r, small)) (omega)) in
+    let lw : Within (2 Nat.^ 33) L =
+      subst (λ v. Within (2 Nat.^ 33) v) (sym L_is) (of_nat_within r (2 Nat.^ 33) (omega (small)) (omega)) in
+    (tw, between_within t b L (2 Nat.^ 33) tw lw tb (to_true _ bl))
+
+pub abs_finite : (x : Float) → IsFinite x → IsFinite (with_sign false x)
+abs_finite (fin _ _ _) _ = tt
+abs_finite (nan _ _ _) never = absurd never
+abs_finite (inf _) never = absurd never
+
+sub_far : (t y y0 : Float) → Within (2 Nat.^ 33) t → Within (2 Nat.^ 40) y → Within (2 Nat.^ 33) y0
+    → IsFinite (Ieee.sub binary64 t (Ieee.sub binary64 y y0))
+unfolding follows
+sub_far t y y0 ht hy hy0 =
+    ((E.sub binary64 (own t ht) (E.sub binary64 (own y hy) (own y0 hy0))).near (linear tt (reify atom))).0
+
+-- The larger distance of the top and bottom rows from the centre.
+pub far_finite : (t b y y0 p q : Float)
+    → Within (2 Nat.^ 33) t → Within (2 Nat.^ 33) b → Within (2 Nat.^ 40) y → Within (2 Nat.^ 33) y0
+    → p ≡ with_sign false (Ieee.sub binary64 t (Ieee.sub binary64 y y0))
+    → q ≡ with_sign false (Ieee.sub binary64 b (Ieee.sub binary64 y y0))
+    → IsFinite (Plain.greatest p q)
+far_finite t b y y0 p q ht hb hy hy0 pe qe =
+    cond_both IsFinite _ p q
+      (subst IsFinite (sym pe) (abs_finite _ (sub_far t y y0 ht hy hy0)))
+      (subst IsFinite (sym qe) (abs_finite _ (sub_far b y y0 hb hy hy0)))
+
+-- `as u32` of a float at most a whole r is at most r: a negative float, a NaN or −∞ gives 0.
+cast_below_value : (x y : Float) (r : ℕ) → HasValue y false r 1 → T (le x y) → positive_part (to_signed 64 x) Nat.≤ r
+cast_below_value (fin false m e) (fin false k d) r y_is passes =
+    let crossed = le_out false m e false k d passes in
+    let scaled : m * up e * down d Nat.≤ r * down e * down d =
+      omega only (crossed, ap (◌* down e) y_is.1) in
+    let cancelled : m * up e Nat.≤ r * down e = le_of_mul-le-mul_right scaled (down_pos d) in
+    let q = div_mono (m * up e) (down e) r 1 (down_pos e) (omega only) (omega only (cancelled)) in
+    omega (q, div-one r)
+cast_below_value (fin true m e) _ r _ _ =
+    subst (λ v. v Nat.≤ r) (sym (positive_part-negative (min (m * up e / down e) (2 Nat.^ 64)))) (omega)
+cast_below_value (nan _ _ _) _ r _ _ = omega
+cast_below_value (inf true) _ r _ _ = subst (λ v. v Nat.≤ r) (sym (positive_part-negative (2 Nat.^ 64))) (omega)
+cast_below_value (inf false) (fin _ _ _) _ _ passes = let no : ⊥ = grind_qf in absurd no
+cast_below_value (inf false) (nan _ _ _) _ never _ = absurd never
+cast_below_value (inf false) (inf _) _ never _ = absurd never
+cast_below_value (fin false _ _) (nan _ _ _) _ never _ = absurd never
+cast_below_value (fin false _ _) (inf _) _ never _ = absurd never
+cast_below_value (fin false _ _) (fin true _ _) _ y_is _ = absurd (false≢true (sym y_is.0))
+
+-- `bottom as u32`, for `bottom = floor(w).min(L)` with L a u32 row r, is at most r.
+pub last_le : (f b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → b ≡ Plain.least f L → L ≡ of_int binary64 (pos r)
+    → positive_part (to_signed 64 b) Nat.≤ r
+last_le f b L r small b_is L_is =
+    let lf : IsFinite L = subst IsFinite (sym L_is) (of_nat_finite r (omega (small))) in
+    let bl : T (le b L) = subst (λ v. T (le v L)) (sym b_is) (least_le f L (finite_no_nan L lf)) in
+    cast_below_value b L r (subst (λ v. HasValue v false r 1) (sym L_is) (round_whole binary64 false r (omega (small)))) bl
+
+-- `top as u32`, for a top at most `bottom = floor(w).min(L)` with L a u32 row r, is at most r.
+pub first_le : (t f b L : Float) (r : ℕ) → r < 2 Nat.^ 32
+    → b ≡ Plain.least f L → L ≡ of_int binary64 (pos r) → le t b ≡ true
+    → positive_part (to_signed 64 t) Nat.≤ r
+first_le t f b L r small b_is L_is tb =
+    let lf : IsFinite L = subst IsFinite (sym L_is) (of_nat_finite r (omega (small))) in
+    let bl : T (le b L) = subst (λ v. T (le v L)) (sym b_is) (least_le f L (finite_no_nan L lf)) in
+    cast_below_value t L r (subst (λ v. HasValue v false r 1) (sym L_is) (round_whole binary64 false r (omega (small))))
+      (le_trans t b L (subst T (sym tb) tt) bl)

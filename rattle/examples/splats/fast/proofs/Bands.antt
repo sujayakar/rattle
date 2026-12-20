@@ -7,16 +7,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Bands ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌, max
-from native.Nat use mul-le-mul_right
-from native.List use get_elem?, length, length-set, set, take, drop
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌, max, min, bit_and
+from native.Nat use add-mul, mul-le-mul_right
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use get_elem?, length, length-drop, length-set, set, take, drop
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr
 from std.Option use some, some-injective
-from Rattle.fast.types use Worker
-from Rattle.fast.crate.invariants use Banded, Below, Chained, Ends, Rising, Started
+from Rattle.fast.types use Worker, project-Place
+from Rattle.fast.crate.invariants use Banded, Below, Chained, Ends, Long, Rising, Started
 from Rattle.fast.crate.proofs.Draw use get_drop, get_take
+from Rattle.fast.crate.proofs.Project use in_snoc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same
 
 -- Setting worker i leaves the workers before it.
@@ -102,6 +104,14 @@ started_next : (ws : List Worker) (i n r : ℕ) (x : Worker) → Started ws i r
     → x.at ≡ r → r ≤ x.count → n ≡ i + 1 → Started (set ws i x) n x.count
 started_next ws i n r x st a le e = subst (λ k. Started (set ws i x) k x.count) (sym e) (started_step ws i r x st a le)
 
+-- Setting worker i to one with counts as long keeps them all long.
+long_set : (n : ℕ) (ws : List Worker) (i : ℕ) (x w : Worker) → Long n ws → get_elem? ws i ≡ some w
+    → n ≤ length x.counts → Long n (set ws i x)
+long_set n ws i x w l hw le j v h = elim (at_set ws i j x h) [
+    inl same ↦ let e : v ≡ x = same.1 in omega (le, ap (λ u. length u.counts) e)
+  | inr other ↦ l j v other.1
+  ]
+
 pub bins-bin-loop-row-init {𝓁} : needs.bins-bin-loop-row-init-goal {𝓁}
 bins-bin-loop-row-init known =
     let inv = known.loop-i-2.invariant in
@@ -114,7 +124,9 @@ bins-bin-loop-row-init known =
     , started_set known.loop-i-2.workers known.loop-i-2.i known.loop-i-2.row _ inv.5
     , λ w h. let e = set_here known.loop-i-2.workers known.loop-i-2.i _ w h in ap (λ v. v.at) e
     , omega tt
-    , inv.6 )
+    , inv.6
+    , long_set _ known.loop-i-2.workers known.loop-i-2.i _ _ inv.7 known.element-workers.is
+        (inv.7 _ _ known.element-workers.is) )
 
 pub bins-bin-loop-i-2-preserved {𝓁} : needs.bins-bin-loop-i-2-preserved-goal {𝓁}
 bins-bin-loop-i-2-preserved known =
@@ -131,7 +143,9 @@ bins-bin-loop-i-2-preserved known =
     , rinv.3
     , subst (Chained _) (sym e1) (chained_step _ known.loop-i-2.i known.loop-i-2.row _ rinv.4 rinv.5 at_is rinv.7)
     , started_next _ known.loop-i-2.i _ known.loop-i-2.row _ rinv.5 at_is rinv.7 e1
-    , rinv.8 )
+    , rinv.8
+    , long_set _ _ known.loop-i-2.i _ _ rinv.9 known.element-workers-2.is
+        (rinv.9 _ _ known.element-workers-2.is) )
 
 -- The workers left after the first: the chain, and the last ending no lower than it starts,
 -- carry over.
@@ -291,7 +305,8 @@ bins-bin-loop-i-2-init known =
     , subst (λ l. Ends l known.tiles.result known.total.result) (sym is)
         ( zero_set known.loop-t.starts known.tiles.result known.tiles.result known.loop-t.sum inv.1 z0 z1
         , subst (λ v. get_elem? (set known.loop-t.starts known.tiles.result known.loop-t.sum) known.tiles.result ≡ some v)
-            tot (at_set_same known.loop-t.starts known.tiles.result known.loop-t.sum below) ) )
+            tot (at_set_same known.loop-t.starts known.tiles.result known.loop-t.sum below) )
+    , known.requires.counted.0 )
 
 -- A band's first start is at most its last.
 pub bins-bin-overflow_sub-out {𝓁} : needs.bins-bin-overflow_sub-out-goal {𝓁}
@@ -382,4 +397,131 @@ bins-bin-loop-ws-preserved known =
         let hs4 : get_elem? known.borrow-deref_mut-2.new (known.max.result * cols) ≡ some s =
           subst (λ k. get_elem? known.borrow-deref_mut-2.new k ≡ some s) same hs in
         let eq : s ≡ known.element-value-4.value = some-injective s known.element-value-4.value (sym hs4 ∙ h4) in
-        omega (eq, took, rises, left) )
+        omega (eq, took, rises, left)
+    , λ p a at.
+        elim (in_snoc known.loop-ws.bands _ p (ap (λ l. get_elem? l p) (sym known.push.ensures.value) ∙ at)) [
+          inl was ↦ inv.6 p a was
+        | inr new ↦ ( omega (ap (λ x. x.worker.old.at) new, b.0), omega (ap (λ x. x.worker.old.count) new, b.1)
+            , omega (ap (λ x. length x.worker.old.counts) new, inv.7 0 w at0)
+            , subst (λ x. get_elem? known.borrow-deref_mut-2.new (x.worker.old.at * cols) ≡ some x.first) (sym new) h3 ) ]
+    , λ j v h. inv.7 (j + 1) v (shifted ws.old nws j v t.back h) )
+
+-- ---- The binning closure, told its band's rows (`fits`), starts (`starts`) and boxes (`boxed`).
+
+pub bins-bin-closure-1-Fn-call-overflow_mul-first_tile {𝓁} : needs.bins-bin-closure-1-Fn-call-overflow_mul-first_tile-goal {𝓁}
+bins-bin-closure-1-Fn-call-overflow_mul-first_tile known = known.requires.lower.fits.3
+
+pub bins-bin-closure-1-Fn-call-overflow_mul-last_tile {𝓁} : needs.bins-bin-closure-1-Fn-call-overflow_mul-last_tile-goal {𝓁}
+bins-bin-closure-1-Fn-call-overflow_mul-last_tile known = known.requires.lower.fits.4
+
+pub bins-bin-closure-1-Fn-call-in_bounds-starts {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-starts-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-starts known =
+    omega (known.loop-t-test.is, known.last_tile.is, known.requires.lower.fits.5)
+
+-- A place with a two-way box has its row ranges (`Boxed`), from its first row to its last.
+pub bins-bin-closure-1-Fn-call-in_bounds-ranges {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-ranges-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-ranges known =
+    let p = known.element-places.value in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let got = b.4 xs ys p.y0 (omega tt) b.2 in
+    at_bound known.args.self.now.ranges.now (p.at / 2 ^ 28) got.2
+
+pub bins-bin-closure-1-Fn-call-index-rows-requires {𝓁} : needs.bins-bin-closure-1-Fn-call-index-rows-requires-goal {𝓁}
+bins-bin-closure-1-Fn-call-index-rows-requires known =
+    let p = known.element-places.value in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let got = b.4 xs ys p.y0 (omega tt) b.2 in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let inside : p.at % 2 ^ 28 + (p.y0 - p.y0) < length got.0 = at_bound got.0 _ got.3 in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    omega (bit_and-two-pow-sub-one 28 p.at, inside, ap length (d ∙ row_is))
+
+pub bins-bin-closure-1-Fn-call-in_bounds-rows {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-rows-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-rows known =
+    let p = known.element-places.value in
+    let ty = known.loop-ty-2.ty in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let lo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty lo hi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let inside : p.at % 2 ^ 28 + (ty - p.y0) < length got.0 = at_bound got.0 _ got.3 in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    omega (bit_and-two-pow-sub-one 28 p.at, inside, ap length (d ∙ row_is), ap length r,
+      length-drop (bit_and p.at 268435455) known.deref.result.now)
+
+pub bins-bin-closure-1-Fn-call-in_bounds-value-4 {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-value-4-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-value-4 known =
+    let p = known.element-places.value in
+    let ty = known.loop-ty-2.ty in
+    let cols = known.args.self.now.columns_count.now in
+    let n = known.args.parameter-1.1.old.worker.old.count in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let lo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty lo hi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    let mask : bit_and p.at 268435455 ≡ p.at % 2 ^ 28 = bit_and-two-pow-sub-one 28 p.at in
+    let at_row : get_elem? got.0 (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some known.element-rows.value =
+      sym (ap (λ l. get_elem? l (p.at % 2 ^ 28 + (ty - p.y0))) (d ∙ row_is))
+      ∙ sym (ap (λ a. get_elem? known.deref.result.now (a + (ty - p.y0))) mask)
+      ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
+      ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
+    let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
+    let tx_lt : known.loop-tx-2.tx < cols = omega (known.loop-tx-2-test.is, same, got.4, b.1) in
+    let ty_lt : ty + 1 ≤ n = omega (known.loop-ty-2-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let m : (ty + 1) * cols ≤ n * cols = mul-le-mul_right cols ty_lt in
+    let e : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+    let slot : known.deref-slot-2.result.now ≡ known.loop-tx-2.worker-counts = known.deref-slot-2.ensures.value in
+    omega (m, e, tx_lt, known.row.is, known.loop-tx-2.invariant, ap length slot, known.requires.lower.fits.2)
+
+pub bins-bin-closure-1-Fn-call-in_bounds-value-5 {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-value-5-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-value-5 known =
+    omega (at_bound known.deref-slot-2.result.now _ known.element-value.is, ap length known.deref-slot-2.ensures.value,
+      ap length known.deref_mut-2.ensures.before)
+
+-- ---- What the lending loop knows of each band (`loop-ws`) is what the binning closure is told.
+
+pub bins-bin-each-requires {𝓁} : needs.bins-bin-each-requires-goal {𝓁}
+bins-bin-each-requires known i a h w e =
+    let inv = known.loop-ws.invariant in
+    let f = inv.6 i a (ap (λ l. get_elem? l i) (sym known.deref_mut-4.ensures.before) ∙ h) in
+    let cols = known.args.columns_count in
+    let rows = known.args.rows_count in
+    let s = known.requires.size in
+    let starts = known.borrow-deref_mut-2.new in
+    let picked : known.index-starts.result.now ≡ known.deref-4.result.now = ap (λ r. r.now) known.index-starts.ensures.value in
+    let whole : known.deref-4.result.now ≡ starts = known.deref-4.ensures.value in
+    let sl : known.index-starts.result.now ≡ starts = picked ∙ whole in
+    let at_le : a.worker.old.at * cols ≤ cols * rows = band_row rows cols _ f.0 s in
+    let count_le : a.worker.old.count * cols ≤ cols * rows = band_row rows cols _ f.1 s in
+    let ends : known.tiles.result < length starts = at_bound starts _ inv.3.1 in
+    let to_w = sym e in
+    record { lower = record {
+      fits =
+        ( subst (λ y. y.worker.old.at < 2 ^ 32) to_w (omega (f.0, known.ranges.rows_count))
+        , subst (λ y. y.worker.old.count < 2 ^ 32) to_w (omega (f.1, known.ranges.rows_count))
+        , subst (λ y. y.worker.old.count * cols ≤ length y.worker.old.counts) to_w (omega (count_le, f.2))
+        , subst (λ y. y.worker.old.at * cols < 2 ^ 32) to_w (omega (at_le, s))
+        , subst (λ y. y.worker.old.count * cols < 2 ^ 32) to_w (omega (count_le, s))
+        , subst (λ y. y.worker.old.count * cols < length known.index-starts.result.now) to_w
+            (omega (count_le, ends, known.tiles.is, ap length sl)) );
+      starts = subst (λ y. (t x : ℕ) → y.worker.old.at * cols ≤ t → t < y.worker.old.count * cols
+            → get_elem? known.index-starts.result.now t ≡ some x → y.first ≤ x) to_w
+          (λ t x lo hi ht.
+            inv.1 (a.worker.old.at * cols) t a.first x lo (omega (hi, count_le, known.tiles.is)) f.3
+              (ap (λ l. get_elem? l t) (sym sl) ∙ ht));
+      boxed = (rows, known.requires.boxed) } }

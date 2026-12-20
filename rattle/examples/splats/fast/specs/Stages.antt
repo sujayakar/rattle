@@ -8,9 +8,10 @@
 
 use Prim.Native.Nat as Nat
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.fast.types use Worker, project-Place, project-Splat
+from Rattle.fast.types use Chunk, Projecting, Worker, project-Place, project-Splat
 from Rattle.model.types use Camera
 from RattleFloats.Value use IsFinite
+from Rattle.model.specs.Tame use Within
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from native.Bool use leb, ltb
@@ -22,12 +23,42 @@ from std.Path use ◌≡◌
 abbrev pub chunk : ℕ
 chunk = 2048
 
--- Every number of a splat is finite: what the rasterizer's NaN goals need.
+-- How `Frame::project` deals out the chunks of a scene's Gaussians: each chunk at most `chunk`
+-- slots long, inside the scene from its index's start on.
+abbrev pub Dealt : {A : Type 0} → List Chunk → List A → Type 0
+Dealt chunks scene = (k : ℕ) (c : Chunk) → get_elem? chunks k ≡ some c
+    → (c.index * chunk + length c.splats.old ≤ length scene) × (length c.splats.old ≤ chunk)
+
+-- What `Frame::project`'s closure leaves in its chunks: the same chunks, each with its count of
+-- visible splats, at most a chunk, as the value its `&mut u32` will end with.
+abbrev pub Wrote : List Chunk → List Chunk → Type 0
+Wrote before after = (k : ℕ) (c : Chunk) → get_elem? before k ≡ some c
+    → (c' : Chunk) × (get_elem? after k ≡ some c') × (c'.count.new ≡ c.count.new) × (c'.count.old ≤ chunk)
+
+-- A count that some dealt chunk's `&mut u32` will end with: where `Frame::project`'s counts come
+-- from.
+abbrev pub Owed : List (Projecting Chunk) → ℕ → Type 0
+Owed parts x = (p : ℕ) × (k : ℕ) × (a : Projecting Chunk) × (c : Chunk)
+    × (get_elem? parts p ≡ some a) × (get_elem? a.chunks k ≡ some c) × (c.count.new ≡ x)
+
+-- The sizes, apart: a definition that is not unfolded where only finiteness is wanted.
+pub Sized : project-Splat → Type 0
+Sized s = Within (2 ^ 40) s.x × Within (2 ^ 40) s.y × Within (2 ^ 16) s.ic × Within (2 ^ 16) s.reach
+
+pub sizes : (s : project-Splat) → Sized s
+    → Within (2 ^ 40) s.x × Within (2 ^ 40) s.y × Within (2 ^ 16) s.ic × Within (2 ^ 16) s.reach
+unfolding Sized
+sizes s h = h
+
+-- Every number of a splat is finite, and the centre, 1/c and the reach are of a size that the
+-- rasterizer's f64 rows can't overflow with: what its NaN goals need. For a tame scene the
+-- centre is within about 2^36 pixels (the box test bounds it by the half-width, at most about
+-- 2^35), 1/c < 4 (c ≥ 0.3), and |reach| < 2^8 for a splat that is drawn.
 abbrev pub Finite : project-Splat → Type 0
 Finite s =
     IsFinite s.x × IsFinite s.y × IsFinite s.s × IsFinite s.w × IsFinite s.iw × IsFinite s.ic
     × IsFinite s.reach × IsFinite s.fade × IsFinite s.red × IsFinite s.green × IsFinite s.blue
-    × IsFinite s.hy
+    × IsFinite s.hy × Sized s
 
 -- A key is the f32 bits of the splat's depth above its slot; its slot is its place's id.
 abbrev pub slot : ℕ → ℕ
