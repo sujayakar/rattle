@@ -1,0 +1,83 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Positive f64s are in the order of their bits.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from RattleIeee.Round use size
+from RattleSep.Proofs.Ieee.Digits use size_mono, size_reaches
+from RattleSep.Proofs.Ieee.Kept use kept-lt
+from RattleSep.Proofs.Ieee.Nearest use div_mono
+from RattleSep.Proofs.Ieee.Numbers use pow-add, pow_pos
+from native.Nat use eq-or-lt_of_le, le-div_iff_mul-le, mul-le-mul_right
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use binary64, down, fin, up
+from RattleIntegers.Integer use ℤ
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Proofs.Real use rat_reflects
+from RattleFloats.Value use val
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleTriples.Tests use T
+from Rattle.lemmas.specs.Floats use real
+from Rattle.lemmas.specs.Prelude use false, ℝ, ℝ_field, ◌≤◌
+from reals.Field.Size use ≤_cases
+from reals.Field.FieldLaws use ≤_refl, ≤_stable
+
+-- The bits of a positive f64 from its multiple n of the least subnormal: the exponent's field
+-- and then the digits below the hidden one, as `to_bits` puts them.
+abbrev pub pattern : ℕ → ℕ
+pattern n = (size n - 53) * 4503599627370496 + n / 2 ^ (size n - 53)
+
+pub pattern_mono : (n n' : ℕ) → n Nat.≤ n' → pattern n Nat.≤ pattern n'
+pattern_mono n n' le =
+    let sizes = size_mono n n' le in
+    let below : n / 2 ^ (size n - 53) < 2 ^ 53 = kept-lt 53 n in
+    let order : size n - 53 Nat.≤ size n' - 53 = omega in
+    elim (eq-or-lt_of_le order) [
+      | inl same ↦
+          let digits : n / 2 ^ (size n - 53) Nat.≤ n' / 2 ^ (size n' - 53) =
+            div_mono n _ n' _ (pow_pos _) (pow_pos _) (rw same (mul-le-mul_right _ le)) in
+          omega
+      | inr more ↦
+          let big : 2 ^ 52 * 2 ^ (size n' - 53) Nat.≤ n' =
+            rw (← pow-add 2 52 (size n' - 53)) (size_reaches n' (52 + (size n' - 53)) omega) in
+          let digits : 2 ^ 52 Nat.≤ n' / 2 ^ (size n' - 53) = (le-div_iff_mul-le (pow_pos _)).1 big in
+          omega ]
+
+-- A positive finite float as a multiple of the least subnormal, 2 ^ -1074, rounded down.
+abbrev pub units : ℕ → ℤ → ℕ
+units m e = m * up e * 2 ^ 1074 / down e
+
+pub bits_units : (m : ℕ) (e : ℤ) → to_bits binary64 (fin false m e) ≡ pattern (units m e)
+bits_units m e = omega
+
+pub units_mono : (m m' : ℕ) (e e' : ℤ)
+    → real (fin false m e) ≤ real (fin false m' e') → units m e Nat.≤ units m' e'
+unfolding val
+units_mono m m' e e' le =
+    let cross : m * up e * down e' Nat.≤ m' * up e' * down e =
+      (//_le_iff _ _ _ _ (down_pos e) (down_pos e')).0 (rat_reflects _ _ le) in
+    div_mono _ _ _ _ (down_pos e) (down_pos e')
+      (grind_qf only (cross, mul-le-mul_right (2 ^ 1074) cross))
+
+-- So a smaller pattern is a smaller number, where both are positive.
+pub bits_order : (m m' : ℕ) (e e' : ℤ)
+    → T (fits binary64 (fin false m e))
+    → T (fits binary64 (fin false m' e'))
+    → to_bits binary64 (fin false m e) Nat.≤ to_bits binary64 (fin false m' e')
+    → real (fin false m e) ≤ real (fin false m' e')
+bits_order m m' e e' fa fb le =
+    ≤_cases (real (fin false m e)) (real (fin false m' e')) (≤_stable _ _) (λ yes. yes)
+      (λ back.
+        let p = pattern_mono _ _ (units_mono m' m e' e back) in
+        let pa = bits_units m e in
+        let pb = bits_units m' e' in
+        let bits : to_bits binary64 (fin false m e) ≡ to_bits binary64 (fin false m' e') = omega in
+        let same : fin false m e ≡ fin false m' e' =
+          sym (of_bits-to_bits binary64 _ fa) ∙ ap (of_bits binary64) bits ∙ of_bits-to_bits binary64 _ fb in
+        subst (λ x. real (fin false m e) ≤ real x) same (≤_refl _))

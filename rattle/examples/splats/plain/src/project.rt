@@ -8,8 +8,8 @@
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
-ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
-ghost { from Rattle.plain.specs.Refines use Culled, Kept, Shadows };
+ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian };
+ghost { from Rattle.plain.specs.Refines use Ahead, Culled, IsRow, Kept, Shadows };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -77,14 +77,30 @@ fn vector(v: Vector) -> V3 {
     V3 { x: v.x as f64, y: v.y as f64, z: v.z as f64 }
 }
 
+/// r · p, for a row r of the camera and a point p. The products of two f32s are exact.
+fn row<level l>(r: Vector, p: Vector) -> f64
+where
+    l >= 1,
+    logic l
+    requires { Small 2 r × Small 4096 p }
+    ensures { IsRow r p result }
+{
+    r.x as f64 * p.x as f64 + r.y as f64 * p.y as f64 + r.z as f64 * p.z as f64
+}
+
 /// R p + t
-fn seen(camera: &Camera, p: V3) -> V3 {
+fn seen<level l>(camera: &Camera, p: Vector) -> V3
+where
+    l >= 1,
+    logic l
+    requires { TameCamera camera.now × Small 4096 p }
+    ensures { Ahead camera.now p result.z }
+{
     V3 {
-        x: vector(camera.right).dot(p),
-        y: vector(camera.down).dot(p),
-        z: vector(camera.ahead).dot(p),
+        x: row(camera.right, p) + camera.shift.x as f64,
+        y: row(camera.down, p) + camera.shift.y as f64,
+        z: row(camera.ahead, p) + camera.shift.z as f64,
     }
-    .plus(vector(camera.shift))
 }
 
 /// Rᵀ v
@@ -189,7 +205,7 @@ where
           × (s : _) × spec.project camera.now degree g s × Shadows splat s
     }
 {
-    let m = seen(camera, vector(g.pos));
+    let m = seen(camera, g.pos);
     if m.z <= 0.2 {
         return None;
     }

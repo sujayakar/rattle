@@ -1,0 +1,84 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each loop keeps.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.model.specs.Tame use Dim, TameGaussian
+from Rattle.model.types use Gaussian, Rgb
+use Rattle.plain.crate.given
+from Rattle.plain.crate.proofs.Loops use Everyᴰ, Pending
+from Rattle.plain.specs.Refines use ceiling, indices, ε
+from Rattle.plain.crate.proofs.Splats use Fact, KeyAt
+from Rattle.plain.types use project-Splat
+from Rattle.model.specs.Picture use Before, pixel
+from Rattle.model.specs.May use each, ◌∈◌
+from Rattle.model.specs.Splat use depth
+from Rattle.model.specs.Space use whole, ℝ_field, ◌+◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use ℕ
+from native.List use get_elem?
+from std.List use Nodup, Pairwise
+from std.Logic use ◌∨₁◌
+from std.Option use some
+from std.Path use ◌≡◌
+from RattleIeee.Bits use to_bits
+from RattleIeee.Float use binary64
+use Prim.Native.Nat as Nat
+from native.List use length
+from std.List use Mem
+
+abbrev pub tame-tame_gaussian {𝓁} : given.tame-tame_gaussian-given {𝓁, _}
+tame-tame_gaussian = record {
+  loop-c = λ now. Pending Dim now.g.now.sh now.c-iterator;
+}
+
+abbrev pub tame-check {𝓁} : given.tame-check-given {𝓁, _}
+tame-check = record {
+  loop-g = λ now. Pending TameGaussian now.scene.now.gaussians now.g-iterator;
+}
+
+-- `found` holds the splats of the Gaussians before `i` that are not culled, in order, and
+-- `keys` has one key for each, which points at it.
+abbrev pub arrange {𝓁} : given.arrange-given {𝓁, _}
+arrange = record {
+  loop-i = λ now.
+    (now.i Nat.≤ length now.scene.now.gaussians)
+    × (length now.found Nat.≤ now.i)
+    × ((c : _) → Mem c now.keys → KeyAt now.found c.0 c.1)
+    × Everyᴰ (Fact now.scene.now now.camera.now) now.found
+    × Nodup now.keys
+    × Pairwise (λ (a b : project-Splat). a.index Nat.< b.index) now.found
+    × ((s : project-Splat) → Mem s now.found → s.index Nat.< now.i)
+    × ((j : ℕ) (g : Gaussian) → j Nat.< now.i → get_elem? now.scene.now.gaussians j ≡ some g
+        → whole 2 / 10 + ε < depth now.camera.now g → Mem j (indices now.found))
+    × ((k : ℕ) (s : project-Splat) → get_elem? now.found k ≡ some s
+        → Mem (to_bits binary64 s.depth, k) now.keys);
+  loop-i-measure = λ now. length now.scene.gaussians Nat.- now.i;
+  -- `splats` has been gathered from the keys gone by, and comes before every key to come.
+  loop-at = λ now.
+    ((c : _) → Mem c now.at-iterator → KeyAt now.found c.0 c.1)
+    × Everyᴰ (Fact now.scene.now now.camera.now) now.found
+    × Everyᴰ (Fact now.scene.now now.camera.now) now.splats
+    × Pairwise (λ c c'. c.0 Nat.≤ c'.0) now.at-iterator
+    × Nodup now.at-iterator
+    × Pairwise (Before ε now.scene.now now.camera.now) (indices now.splats)
+    × ((s : project-Splat) → Mem s now.splats → (c : _) → Mem c now.at-iterator
+        → (t : project-Splat) → get_elem? now.found c.1 ≡ some t
+        → Before ε now.scene.now now.camera.now s.index t.index)
+    × ((c : _) → Mem c now.keys → Mem c now.at-iterator
+        ∨₁ ((t : project-Splat) → get_elem? now.found c.1 ≡ some t → Mem t.index (indices now.splats)))
+    × Pairwise (λ (a b : project-Splat). a.index Nat.< b.index) now.found
+    × ((j : ℕ) (g : Gaussian) → get_elem? now.scene.now.gaussians j ≡ some g
+        → whole 2 / 10 + ε < depth now.camera.now g → Mem j (indices now.found))
+    × ((k : ℕ) (s : project-Splat) → get_elem? now.found k ≡ some s
+        → Mem (to_bits binary64 s.depth, k) now.keys);
+}
+
+-- The pixels so far are each one that the spec allows.
+abbrev pub render {𝓁} : given.render-given {𝓁, _}
+render = record {
+  loop-at = λ now.
+    (now.at Nat.≤ now.at-end)
+    × (now.pixels ∈ each now.at (pixel ε ceiling now.scene.now now.camera.now (indices now.splats)));
+}

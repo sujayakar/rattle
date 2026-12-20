@@ -1,0 +1,77 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `project`'s near plane: the depth as `seen` finds it is within 2⁻³⁰ of the spec's.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Project ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.F64.Operators use IsRounded
+from Rattle.lemmas.specs.Estimate use Estimate, cast, check, given
+from Rattle.lemmas.specs.Prelude use abs-≤, atom, binary64, follows, linear, of_≡, rat, refl, ℝ_field, ◌&◌, ◌≡◌
+from Rattle.lemmas.specs.Floats use le_true
+from RattleFloats.Value use val
+from RattleIeee.Bits use of_bits
+from reals.Rational.Rat use ◌//◌
+from Rattle.lemmas.specs.Scalars use plus, step, times
+from Rattle.model.specs.Tame use Within
+from RattleFloats.Rounds use real
+from RattleIeee.Float use Float
+use Rattle.plain.crate.needs
+from Rattle.lemmas.specs.Near use Near
+from Rattle.model.specs.Space use vector, whole, ◌·◌, ◌/◌
+from Rattle.model.specs.Tame use Small
+from Rattle.plain.crate.proofs.Tame use own
+from Rattle.plain.specs.Refines use IsRow
+from reals.Field.Size use ≤±_of_abs-≤
+from Rattle.model.types use Vector
+
+-- An f32 widened to an f64 stands for itself.
+abbrev pub wide : {n : ℕ} {a c : Float} → IsRounded binary64 a c → Within n a → Estimate c (real a)
+wide {c = c} is h = step c is (cast binary64 (own _ h))
+
+-- The literal 0.2 of the near plane, a little above 0.2.
+pub fifth_value : real (of_bits binary64 4596373779694328218) ≡ rat (3602879701896397 // 18014398509481984)
+unfolding val
+fifth_value = refl
+
+-- A row as `row` finds it, as an estimate.
+abbrev pub row_near : {r p : Vector} {a : Float} → IsRow r p a → Estimate a (vector r · vector p)
+unfolding follows
+row_near (finite, size, close) = given {size = whole 24578} {error = whole 1 / 4294967296}
+    (finite, (linear (≤±_of_abs-≤ _ _ size & ≤±_of_abs-≤ _ _ close) (reify atom), ≤±_of_abs-≤ _ _ close))
+
+mod _ where
+  unfolding follows
+
+  pub project-row-returns {𝓁} : needs.project-row-returns-goal {𝓁}
+  project-row-returns known =
+      let (hr, hp) = known.requires in
+      let it =
+        plus {f = binary64} known.add-2.ensures.value
+          (plus {f = binary64} known.add.ensures.value
+            (times {f = binary64} known.mul.ensures.value
+              (wide known.cast.ensures.value hr.0) (wide known.cast-2.ensures.value hp.0))
+            (times {f = binary64} known.mul-2.ensures.value
+              (wide known.cast-3.ensures.value hr.1) (wide known.cast-4.ensures.value hp.1)))
+          (times {f = binary64} known.mul-3.ensures.value
+            (wide known.cast-5.ensures.value hr.2) (wide known.cast-6.ensures.value hp.2)) in
+      let h : Near (whole 24576) (whole 1 / 4294967296) _ _ = check it (linear tt (reify atom)) in
+      (h.0, abs-≤ _ _ (linear h.1 (reify atom)), abs-≤ _ _ h.1.1)
+
+  pub project-seen-returns {𝓁} : needs.project-seen-returns-goal {𝓁}
+  project-seen-returns known =
+      let shift = known.requires.0.19 in
+      let it =
+        plus {f = binary64} known.add-3.ensures.value (row_near known.row-3.ensures.value)
+          (wide known.cast-3.ensures.value shift.2) in
+      let h : Near (whole 28675) (whole 1 / 1073741824) _ _ = check it (linear tt (reify atom)) in
+      (h.0, abs-≤ _ _ h.1.1)
+
+  pub project-project-returns-then-z-le-clause-culled {𝓁} :
+      needs.project-project-returns-then-z-le-clause-culled-goal {𝓁}
+  project-project-returns-then-z-le-clause-culled known _ =
+      let ahead = known.seen-m.ensures.value in
+      let below = le_true _ (of_bits binary64 4596373779694328218) ahead.0 tt known.if-z-le.is in
+      linear (≤±_of_abs-≤ _ _ ahead.1 & below & of_≡ fifth_value) (reify atom)

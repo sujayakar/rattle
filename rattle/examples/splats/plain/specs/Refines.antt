@@ -7,10 +7,10 @@
 use Prim.Native.Nat as Nat
 from Prim.Native.Nat use ℕ
 from Rattle.model.specs.Space use
-    abs, near, real, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.model.specs.Splat use Splat, depth, distance, project
+    abs, near, real, vector, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
+from Rattle.model.specs.Splat use Splat, depth, distance, project, seen
 from Rattle.model.specs.Tame use IsOne
-from Rattle.model.types use Camera, Gaussian, Scene
+from Rattle.model.types use Camera, Gaussian, Scene, Vector
 from Rattle.plain.types use project-Splat
 from RattleFloats.Value use IsFinite
 from RattleIeee.Float use Float
@@ -45,8 +45,28 @@ Means a n = real a ≡ whole n
 abbrev pub Bounded : (bound x : Float) → Type 0
 Bounded bound x = IsFinite x × (abs (real x) ≤ real bound)
 
+-- A dot product in `check` rounds by less than this,
+abbrev pub tiny : ℝ
+tiny = 𝟙 / 1099511627776
+
+abbrev pub IsDot : Vector → Vector → Float → Type 0
+IsDot u v a = IsFinite a × (abs (real a) ≤ whole 16) × near tiny (vector u · vector v) (real a)
+
+-- and `is_near` leaves this much for it.
+abbrev pub Nearly : (target value : Float) → Type 0
+Nearly target value = near (𝟙 / 1024 - tiny) (real target) (real value)
+
 abbrev pub IsUnit : (a b c d : Float) → Type 0
 IsUnit a b c d = IsOne (real a * real a + real b * real b + real c * real c + real d * real d)
+
+-- A row of the camera times a point, as `project` finds it: within 2⁻³²,
+abbrev pub IsRow : Vector → Vector → Float → Type 0
+IsRow r p a =
+    IsFinite a × (abs (real a) ≤ whole 24577) × near (𝟙 / 4294967296) (vector r · vector p) (real a)
+
+-- and how far ahead of the camera a point is: within 2⁻³⁰.
+abbrev pub Ahead : Camera → Vector → Float → Type 0
+Ahead camera p z = IsFinite z × near (𝟙 / 1073741824) (seen camera (vector p)).z (real z)
 
 abbrev pub Close : Float → ℝ → Type 0
 Close a x = IsFinite a × near δ x (real a)

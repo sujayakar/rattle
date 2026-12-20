@@ -1,0 +1,52 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A list with one pick from each set, grown one at a time. Copied from the ray tracer's
+-- `Rattle.lemmas.specs.Pixels`, for the spec's own `each`.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.model.specs.May use May, each, ◌∈◌
+from native.List use get_elem?, length, lengths
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use refl, subst, subst₂, ◌≡◌
+
+in_append : {A : Type 0} {a : A} (front back : List A) (i : ℕ)
+    → get_elem? (front ++ back) i ≡ some a
+    → (get_elem? front i ≡ some a)
+      ⊎ ((length front Nat.≤ i) × (get_elem? back (i Nat.- length front) ≡ some a))
+in_append [] back i found = inr grind
+in_append (_ ∷ _) back zero found = inl found
+in_append (_ ∷ front) back (suc i) found = grind (in_append front back i found)
+
+mod _ {A : Type 0} {set : ℕ → May A} where
+  unfolding each
+
+  pub each_starts : {n : ℕ} {all : List A} → n ≡ 0 → all ≡ [] → all ∈ each n set
+  each_starts count is = (grind, λ i a found. absurd grind)
+
+  pub each_joins : {j k n : ℕ} {front back all : List A}
+      → front ∈ each j set
+      → back ∈ each k (λ i. set (j Nat.+ i))
+      → n ≡ j Nat.+ k
+      → all ≡ front ++ back
+      → all ∈ each n set
+  each_joins {j} {front} {back} first second count is = (grind lengths,
+      λ i a found. elim (in_append front back i (rw is at found)) [
+        | inl early ↦ first.1 i a early
+        | inr late ↦
+            subst (λ i. ∥ a ∈ set i ∥₁) {x = j Nat.+ (i Nat.- length front)} omega
+              (second.1 _ a late.1)
+      ])
+
+  pub each_grows : {j n : ℕ} {front all : List A} {last : A}
+      → front ∈ each j set
+      → ∥ last ∈ set j ∥₁
+      → n ≡ j Nat.+ 1
+      → all ≡ front ++ [ last ]
+      → all ∈ each n set
+  each_grows {j} {front} {last} first pick =
+      each_joins {j = j} {k = 1} {front = front} {back = [ last ]} first
+        (refl, λ i a found. subst₂ (λ a i. ∥ a ∈ set i ∥₁) {x = last} grind grind pick)

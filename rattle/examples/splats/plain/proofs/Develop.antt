@@ -1,0 +1,114 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- From light to a byte: clamp, scale, add a half and round down, against the spec's `develop`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Develop ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.lemmas.specs.Estimate use Estimate, check, given, literal
+from Rattle.lemmas.specs.Floats use IsFinite, lt_false, lt_true, real
+from Rattle.lemmas.specs.Near use Near, Near-self
+from Rattle.lemmas.specs.Pixels use as_byte
+from Rattle.lemmas.specs.Prelude use
+    Bool, Float, In, abs-≤, atom, binary64, cond, false, fin, follows, is_nan, linear, lt, max,
+    max-eq_left, max-eq_right, max-le, min, negsuc, pos, min-eq_left, min-eq_right, of_≡, refl, sym, true, whole, ℝ,
+    ℝ_field, ≤_of_not-≤, ≤_refl, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∙◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌
+from Rattle.lemmas.specs.Reals use bit, by_margin, max_above, min_below
+from Rattle.lemmas.specs.Scalars use plus, times
+from Rattle.model.specs.Picture use develop
+from Rattle.model.specs.Space use clamp
+use Rattle.plain.crate.needs
+from Rattle.plain.crate.proofs.Tame use one64_value, zero64_value
+from Rattle.plain.specs.Refines use ε
+from RattleIeee.Bits use of_bits
+from reals.Field.Size use ≡_stable, ≤_cases, ≤±_of_abs-≤
+
+-- ---- Steps that don't round, copied from the ray tracer's `plain/proofs/Steps.antt`
+
+pub record Is (a : Float) (x : ℝ) : Type 1 where
+  pub 0 : IsFinite a
+  pub 1 : real a ≡ x
+
+Is-choice : (test : Bool) (a b : Float) {x : ℝ}
+    → IsFinite a
+    → IsFinite b
+    → (test ≡ true → x ≡ real a)
+    → (test ≡ false → x ≡ real b)
+    → Is (cond (test || is_nan b) a b) x
+Is-choice true a b finite _ first _ = (finite, sym (first refl))
+Is-choice false a (fin _ _ _) _ _ _ second = (tt, sym (second refl))
+Is-choice false a _ _ never _ _ = absurd never
+
+mod _ {a b c : Float} {x y : ℝ} where
+  pub Is-max : c ≡ greatest a b → Is a x → Is b y → Is c (max x y)
+  Is-max is h k =
+      rw (is, ← h.1, ← k.1)
+        (Is-choice (lt b a) a b h.0 k.0
+          (λ test. max-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true b a k.0 h.0 test)))
+          λ test. max-eq_right ℝ _ _ (lt_false b a k.0 h.0 test))
+
+  pub Is-min : c ≡ least a b → Is a x → Is b y → Is c (min x y)
+  Is-min is h k =
+      rw (is, ← h.1, ← k.1)
+        (Is-choice (lt a b) a b h.0 k.0
+          (λ test. min-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true a b h.0 k.0 test)))
+          λ test. min-eq_right ℝ _ _ (lt_false a b h.0 k.0 test))
+
+-- ---- The clamp
+
+-- The code clamps from below first, the spec from above first.
+pub clamp_swap : (x : ℝ) → min (max x 𝟘) 𝟙 ≡ clamp 𝟘 𝟙 x
+unfolding follows
+clamp_swap x =
+    ≤_cases x 𝟘 (≡_stable _ _)
+      (λ low.
+        let one : min 𝟙 x ≡ x = min-eq_right ℝ _ _ (linear low (reify atom)) in
+        rw (max-eq_right ℝ x 𝟘 low, min-eq_left ℝ 𝟘 𝟙 (linear tt (reify atom)), one,
+            max-eq_left ℝ 𝟘 x low) refl)
+      (λ high.
+        ≤_cases x 𝟙 (≡_stable _ _)
+          (λ inside.
+            rw (max-eq_left ℝ x 𝟘 high, min-eq_left ℝ x 𝟙 inside, min-eq_right ℝ 𝟙 x inside,
+                max-eq_right ℝ 𝟘 x high) refl)
+          (λ above.
+            rw (max-eq_left ℝ x 𝟘 high, min-eq_right ℝ x 𝟙 above, min-eq_left ℝ 𝟙 x above,
+                max-eq_right ℝ 𝟘 𝟙 (linear tt (reify atom))) refl))
+
+pub clamp_between : (x : ℝ) → (𝟘 ≤ clamp 𝟘 𝟙 x) × (clamp 𝟘 𝟙 x ≤ 𝟙)
+unfolding follows
+clamp_between x =
+    ((max_above 𝟘 (min 𝟙 x)).0,
+      (max-le 𝟘 (min 𝟙 x) 𝟙).1 (linear tt (reify atom), (min_below 𝟙 x).0))
+
+mod _ where
+  unfolding develop follows
+
+  pub blend-develop-returns {𝓁} : needs.blend-develop-returns-goal {𝓁}
+  blend-develop-returns known exact approx =
+      let v = real known.args.light in
+      let light : Is known.args.light v = (approx.0, refl) in
+      let zero : Is (of_bits binary64 0) 𝟘 = (tt, zero64_value) in
+      let one : Is (of_bits binary64 4607182418800017408) 𝟙 = (tt, one64_value) in
+      let low = Is-max known.max.ensures.value light zero in
+      let clamped = Is-min known.min.ensures.value low one in
+      let is_clamp : real known.min.result ≡ clamp 𝟘 𝟙 v = clamped.1 ∙ clamp_swap v in
+      let range = clamp_between v in
+      let own : Estimate known.min.result (real known.min.result) =
+        given (Near-self 𝟙 _ clamped.0 (linear (range & of_≡ is_clamp) (reify atom))) in
+      let it =
+        plus {f = binary64} known.add.ensures.value
+          (times {f = binary64} known.mul.ensures.value (literal binary64 {m = 255} {e = pos 0} (whole 255)) own)
+          (literal binary64 {m = 1} {e = negsuc 0} (𝟙 / 2)) in
+      let h : Near (whole 256) (bit 40) known.add.result (whole 255 * real known.min.result + 𝟙 / 2) =
+        check it (linear tt (reify atom)) in
+      let byte =
+        as_byte known.add.result h.0 (linear (h.1 & range & of_≡ is_clamp) (reify atom)) in
+      let close : whole (float_as_unsigned 8 known.add.result) - whole 255 * clamp 𝟘 𝟙 v ≤± 𝟙 - bit 16 =
+        linear (byte & h.1 & of_≡ is_clamp) (reify atom) in
+      (v, abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ approx.1) (reify atom)),
+        rw known.cast.ensures.value
+          (by_margin 16
+            (linear (abs-≤ _ _ close) (reify atom))))

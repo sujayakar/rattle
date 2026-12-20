@@ -1,0 +1,145 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A `for` loop over a slice that returns early unless each item passes a test: each item is
+-- still to come, or has passed.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from native.List use get_elem?
+from std.List use
+    List, Mem, Memᴰ, [], eq-or-mem_of_mem-cons, mem_of_ne_of_mem, not-mem-nil, ◌++◌,
+    ◌∷◌
+use std.List.Memᴰ
+from std.Option use some
+from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_prop, ◌∨₁◌, ◌⊎◌
+use Prim.Native.Nat as Nat
+from native.List use length
+from std.List use Pairwise, Pairwise-append, Pairwise-cons, Pairwise-singleton
+use std.List.Pairwise
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+mod _ {A : Type 0} (P : A → Type 0) (all : List A) where
+  abbrev pub Pending : List A → Type 0
+  Pending rest = (c : A) → Mem c all → Mem c rest ∨₁ P c
+
+  pub pending_start : Pending all
+  pending_start c m = ∣ inl m ∣₁
+
+  pub pending_step : {x : A} {old new : List A} → old ≡ x ∷ new → P x → Pending old → Pending new
+  pending_step {x} {old} {new} is px h c m =
+      ∥∥₁_elim (h c m) ∥∥₁_prop (elim [
+        | inl later ↦
+            ∥∥₁_elim (eq-or-mem_of_mem-cons (subst (Mem c) is later)) ∥∥₁_prop (elim [
+              | inl same ↦ ∣ inr (subst P (sym same) px) ∣₁
+              | inr rest ↦ ∣ inl rest ∣₁ ])
+        | inr done ↦ ∣ inr done ∣₁ ])
+
+  pub pending_end : ((c : A) → IsProp (P c)) → Pending [] → (c : A) → Mem c all → P c
+  pending_end prop h c m =
+      ∥∥₁_elim (h c m) (prop c) (elim [
+        | inl never ↦ absurd (not-mem-nil never)
+        | inr done ↦ done ])
+
+pub memᴰ_at : {A : Type 0} (list : List A) (i : ℕ) {a : A} → get_elem? list i ≡ some a → Memᴰ a list
+memᴰ_at [] i is = absurd cc
+memᴰ_at (x ∷ rest) zero is = Memᴰ.head (sym cc)
+memᴰ_at (x ∷ rest) (suc i) is = Memᴰ.tail (memᴰ_at rest i is)
+
+-- Where equality is decided, a mere membership can be found.
+pub found : {A : Type 0} → Discrete A → {a : A} (list : List A) → Mem a list → Memᴰ a list
+found dec {a} [] m = absurd (not-mem-nil m)
+found dec {a} (x ∷ rest) m = elim (dec a x) [
+  | yes same ↦ Memᴰ.head same
+  | no other ↦ Memᴰ.tail (found dec rest (mem_of_ne_of_mem other m)) ]
+
+-- A fact of each item, kept as data: `Mem` is a proposition, and a fact such as `Shadow` isn't.
+mod _ {A : Type 0} (P : A → Type 1) where
+  abbrev pub Everyᴰ : List A → Type 1
+  Everyᴰ list = (a : A) → Memᴰ a list → P a
+
+  pub everyᴰ_nil : Everyᴰ []
+  everyᴰ_nil a m = absurd (Memᴰ.not-nil m)
+
+  pub everyᴰ_snoc : {list : List A} {x : A} → Everyᴰ list → P x → Everyᴰ (list ++ [ x ])
+  everyᴰ_snoc {list} {x} h px a m = elim (Memᴰ.append_cases list m) [
+    | inl old ↦ h a old
+    | inr new ↦ subst P (sym (Memᴰ.eq_of_singleton new)) px ]
+
+  pub everyᴰ_at : {list : List A} {a : A} (i : ℕ) → Everyᴰ list → get_elem? list i ≡ some a → P a
+  everyᴰ_at {list} {a} i h is = h a (memᴰ_at list i is)
+
+  pub every_of_everyᴰ : Discrete A → {list : List A} → Everyᴰ list → (a : A) → Mem a list → P a
+  every_of_everyᴰ dec {list} h a m = h a (found dec list m)
+
+mod _ {A : Type 0} {Q : A → Type 0} (prop : (a : A) → IsProp (Q a)) where
+  pub every_snoc : {list : List A} {x : A}
+      → ((a : A) → Mem a list → Q a) → Q x → (a : A) → Mem a (list ++ [ x ]) → Q a
+  every_snoc {list} {x} h qx a m = ∥∥₁_elim m (prop a) λ d. elim (Memᴰ.append_cases list d) [
+    | inl old ↦ h a ∣ old ∣₁
+    | inr new ↦ subst Q (sym (Memᴰ.eq_of_singleton new)) qx ]
+
+pub mem_head : {A : Type 0} {x : A} {old new : List A} → old ≡ x ∷ new → Mem x old
+mem_head {A} {x} is = subst (Mem x) (sym is) ∣ Memᴰ.head refl ∣₁
+
+-- ---- Places in lists
+
+mod _ {A : Type 0} where
+  pub at_snoc : (list : List A) (x : A) (k : ℕ) {a : A}
+      → get_elem? (list ++ [ x ]) k ≡ some a → (get_elem? list k ≡ some a) ⊎ ((k ≡ length list) × (x ≡ a))
+  at_snoc [] x zero is = inr (refl, cc)
+  at_snoc [] x (suc k) is = absurd cc
+  at_snoc (y ∷ rest) x zero is = inl is
+  at_snoc (y ∷ rest) x (suc k) is = elim (at_snoc rest x k is) [
+    | inl old ↦ inl old
+    | inr new ↦ inr (ap suc new.0, new.1) ]
+
+  pub at_snoc_old : (list : List A) (x : A) (k : ℕ)
+      → k Nat.< length list → get_elem? (list ++ [ x ]) k ≡ get_elem? list k
+  at_snoc_old [] x k never = absurd (omega only never)
+  at_snoc_old (y ∷ rest) x zero _ = refl
+  at_snoc_old (y ∷ rest) x (suc k) below = at_snoc_old rest x k omega
+
+  pub at_snoc_new : (list : List A) (x : A) → get_elem? (list ++ [ x ]) (length list) ≡ some x
+  at_snoc_new [] x = refl
+  at_snoc_new (y ∷ rest) x = at_snoc_new rest x
+
+  pub at_below : (list : List A) (k : ℕ) {a : A} → get_elem? list k ≡ some a → k Nat.< length list
+  at_below [] k is = absurd cc
+  at_below (y ∷ rest) zero is = omega
+  at_below (y ∷ rest) (suc k) is = let h = at_below rest k is in omega
+
+  pub place_of : {a : A} (list : List A) → Memᴰ a list → (k : ℕ) × (get_elem? list k ≡ some a)
+  place_of [] m = absurd (Memᴰ.not-nil m)
+  place_of (y ∷ rest) m = elim (Memᴰ.cases_cons m) [
+    | inl same ↦ (zero, ap some (sym same))
+    | inr later ↦ let p = place_of rest later in (suc p.0, p.1) ]
+
+  pub mem_at : (list : List A) (k : ℕ) {a : A} → get_elem? list k ≡ some a → Mem a list
+  mem_at list k is = ∣ memᴰ_at list k is ∣₁
+
+mod _ {A : Type 0} {R : A → A → Type 0} (prop : (a b : A) → IsProp (R a b)) where
+  -- `IsSorted` speaks of places; `Pairwise` of the list.
+  pub pairwise_of_places : (list : List A)
+      → ((i j : ℕ) (x y : A) → i Nat.< j → get_elem? list i ≡ some x → get_elem? list j ≡ some y → R x y)
+      → Pairwise R list
+  pairwise_of_places [] h = Pairwise.nil
+  pairwise_of_places (x ∷ rest) h =
+      Pairwise.cons
+        (λ y m. ∥∥₁_elim m (prop x y) λ d. let p = place_of rest d in h zero (suc p.0) x y omega refl p.1)
+        (pairwise_of_places rest λ i j a b less. h (suc i) (suc j) a b omega)
+
+  pub places_of_pairwise : (list : List A) → Pairwise R list
+      → (i j : ℕ) (x y : A) → i Nat.< j → get_elem? list i ≡ some x → get_elem? list j ≡ some y → R x y
+  places_of_pairwise [] p i j x y less is _ = absurd cc
+  places_of_pairwise (a ∷ rest) p zero zero x y less _ _ = absurd (omega only less)
+  places_of_pairwise (a ∷ rest) p zero (suc j) x y less is js =
+      subst (λ z. R z y) cc ((Pairwise-cons.0 p).0 y (mem_at rest j js))
+  places_of_pairwise (a ∷ rest) p (suc i) zero x y less _ _ = absurd (omega only less)
+  places_of_pairwise (a ∷ rest) p (suc i) (suc j) x y less is js =
+      places_of_pairwise rest (Pairwise-cons.0 p).1 i j x y omega is js
+
+  pub pairwise_snoc : {list : List A} {x : A}
+      → Pairwise R list → ((a : A) → Mem a list → R a x) → Pairwise R (list ++ [ x ])
+  pairwise_snoc {list} {x} p h =
+      (Pairwise-append prop).1
+        (p, Pairwise.cons (λ a m. absurd (not-mem-nil m)) Pairwise.nil, λ a m b mb. ∥∥₁_elim mb (prop a b) λ d. subst (R a) (sym (Memᴰ.eq_of_singleton d)) (h a m))

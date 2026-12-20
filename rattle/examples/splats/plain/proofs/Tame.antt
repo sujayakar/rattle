@@ -1,0 +1,430 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `check`: comparisons of floats are exact, and the bounds are finite literals.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tame ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Rattle.lemmas.specs.Estimate use Estimate, add, check, given, literal, mul, sub
+from Rattle.lemmas.specs.Floats use IsFinite, le_true, limits, mul_rounds, rat-neg, real
+from RattleFloats.Proofs.Exact use fl_scaled
+from RattleFloats.Proofs.Real use rat-mul, rat_reflects
+from RattleFloats.Proofs.Whole use of_int_exact
+from RattleFloats.Value use fl, largest
+from RattleFloats.Proofs.FloatOps use mul_val
+use reals.Rational.Rat as Q
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use pos
+from RattleSep.Proofs.Ieee.Fits use fits_widens
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+from Rattle.lemmas.specs.Near use Near, Near-self
+from Rattle.lemmas.specs.Prelude use
+    abs, abs-≤, ap, atom, binary64, follows, le, true, 𝟘, 𝟙, ◌≤±◌, ◌*◌, ◌+◌, ◌-◌, inl, inr, linear, neg, of_≡, rat, refl, sym, ℝ, ℝ_field, ◌&◌, ◌∙◌, ◌≡◌
+use Rattle.plain.crate.needs
+use RattleIeee.Arithmetic as Ieee
+from RattleFloats.Proofs.Bounds use finite_between
+from RattleFloats.Proofs.FloatOps use neg_val
+from RattleFloats.Value use val
+from Rattle.model.specs.Space use whole
+from Rattle.model.specs.Space use vector, ◌/◌, ◌·◌
+from Rattle.model.specs.Tame use Dim, IsOne, IsZero, Small, TameGaussian, Within
+from Rattle.model.types use Gaussian, Rgb, Vector
+from Rattle.plain.crate.proofs.Loops use Pending, pending_end, pending_step
+from reals.Field.FieldLaws use ≤_prop
+from RattleSep.Proofs.Ieee.Class use NotNan
+from reals.Field.Size use ≤±_of_abs-≤
+from reals.Rational.Rat use ◌//◌
+from Rattle.plain.specs.Refines use Bounded, IsDot, Nearly, tiny
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary32, fin, inf, nan
+from Prim.Native.Nat use ℕ
+from reals.Field.CompleteField use ◌≤◌
+from std.Bool use false≢true
+from std.Path use subst
+
+pub four096 : real (of_bits binary32 1166016512) ≡ whole 4096
+unfolding val
+four096 = refl
+
+-- 1/1024 - 1/2^30, the margin of `is_near` and `is_one`.
+pub margin_value : real (of_bits binary64 4562146413936377856) ≡ rat (1048575 // 1073741824)
+unfolding val
+margin_value = refl
+
+pub margin_neg_value : real (of_bits binary64 13785518450791153664) ≡ neg (rat (1048575 // 1073741824))
+unfolding val
+margin_neg_value = rat-neg (1048575 // 1073741824)
+
+pub zero_value : real (of_bits binary32 0) ≡ 𝟘
+unfolding val
+zero_value = refl
+
+pub big_value : real (of_bits binary32 1199570944) ≡ whole 65536
+unfolding val
+big_value = refl
+
+pub two_value : real (of_bits binary32 1073741824) ≡ whole 2
+unfolding val
+two_value = refl
+
+pub one_value : real (of_bits binary32 1065353216) ≡ whole 1
+unfolding val
+one_value = refl
+
+pub finite_prop : (x : Float) → IsProp (IsFinite x)
+finite_prop (fin _ _ _) = hlevel
+finite_prop (nan _ _ _) = hlevel
+finite_prop (inf _) = hlevel
+
+pub dim_prop : (c : Rgb) → IsProp (Dim c)
+dim_prop c = hlevel (≤_prop, finite_prop)
+
+pub tame_gaussian_prop : (g : Gaussian) → IsProp (TameGaussian g)
+tame_gaussian_prop g = hlevel (≤_prop, finite_prop, dim_prop)
+
+pub one64_value : real (of_bits binary64 4607182418800017408) ≡ 𝟙
+unfolding val
+one64_value = refl
+
+pub zero64_value : real (of_bits binary64 0) ≡ 𝟘
+unfolding val
+zero64_value = refl
+
+pub eight64_value : real (of_bits binary64 4620693217682128896) ≡ whole 8
+unfolding val
+eight64_value = refl
+
+-- A whole number up to 2^53 is itself in an f64,
+pub wide_value : (n : ℕ) → n Nat.≤ 2 Nat.^ 53 → real (of_int binary64 (pos n)) ≡ whole n
+wide_value n small = ap rat (of_int_exact (pos n) small).1
+
+pub wide_finite : (n : ℕ) → n Nat.≤ 2 Nat.^ 53 → IsFinite (of_int binary64 (pos n))
+wide_finite n small = (of_int_exact (pos n) small).0.0
+
+-- and so is 8 x, for an f32 x no larger than 65536.
+pub eight_times : (x : Float) → T (fits binary32 x) → Within 65536 x
+    → IsFinite (Ieee.mul binary64 (of_bits binary64 4620693217682128896) x)
+      × (real (Ieee.mul binary64 (of_bits binary64 4620693217682128896) x) ≡ whole 8 * real x)
+unfolding follows
+eight_times x fit (finite, bound) =
+    let eight = of_bits binary64 4620693217682128896 in
+    let exact : rat {R = ℝ} (Q.◌*◌ (val eight) (val x)) ≡ whole 8 * real x =
+      rat-mul (val eight) (val x) ∙ ap (λ k. k * real x) eight64_value in
+    let fits : rat {R = ℝ} (Q.◌*◌ (val eight) (val x)) ≤± rat (largest binary64) =
+      linear (≤±_of_abs-≤ _ _ bound & of_≡ exact & limits binary64) (reify atom) in
+    let (is_finite, value) =
+      mul_val binary64 eight x tt finite
+        (rat_reflects (Q.neg (largest binary64)) (Q.◌*◌ (val eight) (val x)) (rw rat-neg fits.0),
+         rat_reflects _ _ fits.1) in
+    let scaled : fl binary64 (Q.◌*◌ (val eight) (val x)) ≡ Q.◌*◌ (val eight) (val x) =
+      unfold val in fl_scaled binary64 x (fits_widens x fit) finite 3 in
+    (is_finite, ap rat (value ∙ scaled) ∙ exact)
+
+pub within_of_bounded : {x : Float} {n : ℕ} {bound : Float}
+    → real bound ≡ whole n → Bounded bound x → Within n x
+within_of_bounded {x} is (finite, small) = (finite, subst (λ r. abs (real x) ≤ r) is small)
+
+pub finite_no_nan : (x : Float) → IsFinite x → NotNan x
+finite_no_nan (fin _ _ _) _ = tt
+finite_no_nan (nan _ _ _) never = absurd never
+finite_no_nan (inf _) never = absurd never
+
+-- A float of `check`'s, up to 2 or 16, stands for itself.
+abbrev pub own : {n : ℕ} (a : Float) → Within n a → Estimate a (real a)
+own {n} a (finite, bound) = given (Near-self (whole n) a finite (≤±_of_abs-≤ _ _ bound))
+
+abbrev pub dot_estimate : (u v : Vector) → Small 2 u → Small 2 v
+    → Estimate (Ieee.add binary64
+        (Ieee.add binary64 (Ieee.mul binary64 u.x v.x) (Ieee.mul binary64 u.y v.y))
+        (Ieee.mul binary64 u.z v.z)) (vector u · vector v)
+dot_estimate u v hu hv =
+    add binary64
+      (add binary64 (mul binary64 (own u.x hu.0) (own v.x hv.0))
+        (mul binary64 (own u.y hu.1) (own v.y hv.1)))
+      (mul binary64 (own u.z hu.2) (own v.z hv.2))
+
+abbrev pub squares : (a b c d : Float) → ℝ
+squares a b c d = real a * real a + real b * real b + real c * real c + real d * real d
+
+abbrev pub three_squares : (a b c : Float) → Within 2 a → Within 2 b → Within 2 c
+    → Estimate (Ieee.add binary64 (Ieee.add binary64 (Ieee.mul binary64 a a) (Ieee.mul binary64 b b))
+        (Ieee.mul binary64 c c)) (real a * real a + real b * real b + real c * real c)
+three_squares a b c ha hb hc =
+    add binary64 (add binary64 (mul binary64 (own a ha) (own a ha)) (mul binary64 (own b hb) (own b hb)))
+      (mul binary64 (own c hc) (own c hc))
+
+abbrev pub four_squares : (a b c d : Float) → Within 2 a → Within 2 b → Within 2 c → Within 2 d
+    → Estimate (Ieee.add binary64 (Ieee.add binary64 (Ieee.add binary64 (Ieee.mul binary64 a a)
+        (Ieee.mul binary64 b b)) (Ieee.mul binary64 c c)) (Ieee.mul binary64 d d)) (squares a b c d)
+four_squares a b c d ha hb hc hd = add binary64 (three_squares a b c ha hb hc) (mul binary64 (own d hd) (own d hd))
+
+mod _ where
+  unfolding follows
+
+  pub tame-within-returns {𝓁} : needs.tame-within-returns-goal {𝓁}
+  tame-within-returns known is_true = elim known.after-if-bound-x.branch [
+    | inl way ↦
+        let bound = known.args.bound in
+        let x = known.args.x in
+        let (low_finite, low_value) = neg_val bound known.requires in
+        let x_finite =
+          finite_between _ bound x low_finite known.requires way.if-bound-x.is way.if-x-bound.is in
+        let below = le_true _ _ low_finite x_finite way.if-bound-x.is in
+        let above = le_true _ _ x_finite known.requires way.if-x-bound.is in
+        let low = ap rat low_value ∙ rat-neg (val bound) in
+        (x_finite, abs-≤ (real x) (real bound) (linear (below & above & of_≡ low) (reify atom)))
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]
+
+  pub tame-dim-returns {𝓁} : needs.tame-dim-returns-goal {𝓁}
+  tame-dim-returns known is_true = elim known.after-if-within.branch [
+    | inl way ↦
+        (within_of_bounded four096 (known.within.ensures.value way.if-within.is),
+         within_of_bounded four096 (way.within-then-within.ensures.value way.if-within-then-within.is),
+         within_of_bounded four096
+           (way.within-then-within-2.ensures.value way.if-within-then-within-2.is))
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]
+
+  one64_within : Within 1 (of_bits binary64 4607182418800017408)
+  one64_within = (tt, abs-≤ _ _ (linear (of_≡ one64_value) (reify atom)))
+
+  zero64_within : Within 1 (of_bits binary64 0)
+  zero64_within = (tt, abs-≤ _ _ (linear (of_≡ zero64_value) (reify atom)))
+
+  dot_within : {u v : Vector} {a : Float} → IsDot u v a → Within 16 a
+  dot_within d = (d.0, d.1)
+
+  is_one_of : {u v : Vector} {a : Float}
+      → IsDot u v a → Nearly (of_bits binary64 4607182418800017408) a → IsOne (vector u · vector v)
+  is_one_of d n =
+      abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ d.2 & ≤±_of_abs-≤ _ _ n & of_≡ one64_value) (reify atom))
+
+  is_zero_of : {u v : Vector} {a : Float}
+      → IsDot u v a → Nearly (of_bits binary64 0) a → IsZero (vector u · vector v)
+  is_zero_of d n =
+      abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ d.2 & ≤±_of_abs-≤ _ _ n & of_≡ zero64_value) (reify atom))
+
+  pub tame-tame_camera-dot-requires {𝓁} : needs.tame-tame_camera-dot-requires-goal {𝓁}
+  tame-tame_camera-dot-requires known =
+      let r = known.small.ensures.value 2 two_value known.if-small.is in (r, r)
+
+  pub tame-tame_camera-dot-then-is_near-requires {𝓁} :
+      needs.tame-tame_camera-dot-then-is_near-requires-goal {𝓁}
+  tame-tame_camera-dot-then-is_near-requires known =
+      let d = known.small-then-small.ensures.value 2 two_value known.if-small-then-small.is in (d, d)
+
+  pub tame-tame_camera-dot-then-is_near-2-requires {𝓁} :
+      needs.tame-tame_camera-dot-then-is_near-2-requires-goal {𝓁}
+  tame-tame_camera-dot-then-is_near-2-requires known =
+      let a = known.small-then-small-2.ensures.value 2 two_value known.if-small-then-small-2.is in (a, a)
+
+  pub tame-tame_camera-dot-2-requires {𝓁} : needs.tame-tame_camera-dot-2-requires-goal {𝓁}
+  tame-tame_camera-dot-2-requires known =
+      (known.small.ensures.value 2 two_value known.if-small.is,
+       known.small-then-small.ensures.value 2 two_value known.if-small-then-small.is)
+
+  pub tame-tame_camera-dot-then-is_near-3-requires {𝓁} :
+      needs.tame-tame_camera-dot-then-is_near-3-requires-goal {𝓁}
+  tame-tame_camera-dot-then-is_near-3-requires known =
+      (known.small.ensures.value 2 two_value known.if-small.is,
+       known.small-then-small-2.ensures.value 2 two_value known.if-small-then-small-2.is)
+
+  pub tame-tame_camera-dot-then-is_near-4-requires {𝓁} :
+      needs.tame-tame_camera-dot-then-is_near-4-requires-goal {𝓁}
+  tame-tame_camera-dot-then-is_near-4-requires known =
+      (known.small-then-small.ensures.value 2 two_value known.if-small-then-small.is,
+       known.small-then-small-2.ensures.value 2 two_value known.if-small-then-small-2.is)
+
+  pub tame-tame_camera-is_near-requires {𝓁} : needs.tame-tame_camera-is_near-requires-goal {𝓁}
+  tame-tame_camera-is_near-requires known = (dot_within known.dot.ensures.value, one64_within)
+
+  pub tame-tame_camera-is_near-then-is_near-requires {𝓁} :
+      needs.tame-tame_camera-is_near-then-is_near-requires-goal {𝓁}
+  tame-tame_camera-is_near-then-is_near-requires known =
+      (dot_within known.dot-then-is_near.ensures.value, one64_within)
+
+  pub tame-tame_camera-is_near-then-is_near-2-requires {𝓁} :
+      needs.tame-tame_camera-is_near-then-is_near-2-requires-goal {𝓁}
+  tame-tame_camera-is_near-then-is_near-2-requires known =
+      (dot_within known.dot-then-is_near-2.ensures.value, one64_within)
+
+  pub tame-tame_camera-is_near-2-requires {𝓁} : needs.tame-tame_camera-is_near-2-requires-goal {𝓁}
+  tame-tame_camera-is_near-2-requires known = (dot_within known.dot-2.ensures.value, zero64_within)
+
+  pub tame-tame_camera-is_near-then-is_near-3-requires {𝓁} :
+      needs.tame-tame_camera-is_near-then-is_near-3-requires-goal {𝓁}
+  tame-tame_camera-is_near-then-is_near-3-requires known =
+      (dot_within known.dot-then-is_near-3.ensures.value, zero64_within)
+
+  pub tame-tame_camera-is_near-then-is_near-4-requires {𝓁} :
+      needs.tame-tame_camera-is_near-then-is_near-4-requires-goal {𝓁}
+  tame-tame_camera-is_near-then-is_near-4-requires known =
+      (dot_within known.dot-then-is_near-4.ensures.value, zero64_within)
+
+  -- The width is at most 8 fx, where both are exact.
+  wide_enough : (n : ℕ) (x : Float) → n Nat.≤ 32768 → T (fits binary32 x) → Within 65536 x
+      → le (of_int binary64 (pos n)) (Ieee.mul binary64 (of_bits binary64 4620693217682128896) x) ≡ true
+      → whole n ≤ whole 8 * real x
+  wide_enough n x small fit within test =
+      let few : n Nat.≤ 2 Nat.^ 53 = omega in
+      let eight = eight_times x fit within in
+      let below = le_true _ _ (wide_finite n few) eight.0 test in
+      linear (below & of_≡ (wide_value n few) & of_≡ eight.1) (reify atom)
+
+  pub tame-tame_camera-returns {𝓁} : needs.tame-tame_camera-returns-goal {𝓁}
+  tame-tame_camera-returns known is_true =
+      let cam = known.args.camera.now in
+      let fx = within_of_bounded big_value (known.within.ensures.value known.if-within.is) in
+      let fy =
+        within_of_bounded big_value (known.within-then-within.ensures.value known.if-within-then-within.is) in
+      (known.if-width.is, known.if-width-le32768.is, known.if-height.is, known.if-height-le32768.is,
+       fx,
+       wide_enough cam.width cam.fx known.if-width-le32768.is known.ranges.camera-fx.0 fx
+         known.if-width-fx.is,
+       fy,
+       wide_enough cam.height cam.fy known.if-height-le32768.is known.ranges.camera-fy.0 fy
+         known.if-height-fy.is,
+       within_of_bounded big_value (known.within-2.ensures.value known.if-within-2.is),
+       within_of_bounded big_value (known.within-then-within-2.ensures.value known.if-within-then-within-2.is),
+       known.small.ensures.value 2 two_value known.if-small.is,
+       known.small-then-small.ensures.value 2 two_value known.if-small-then-small.is,
+       known.small-then-small-2.ensures.value 2 two_value known.if-small-then-small-2.is,
+       is_one_of known.dot.ensures.value (known.is_near.ensures.value known.if-is_near.is),
+       is_one_of known.dot-then-is_near.ensures.value
+         (known.is_near-then-is_near.ensures.value known.if-is_near-then-is_near.is),
+       is_one_of known.dot-then-is_near-2.ensures.value
+         (known.is_near-then-is_near-2.ensures.value known.if-is_near-then-is_near-2.is),
+       is_zero_of known.dot-2.ensures.value (known.is_near-2.ensures.value known.if-is_near-2.is),
+       is_zero_of known.dot-then-is_near-3.ensures.value
+         (known.is_near-then-is_near-3.ensures.value known.if-is_near-then-is_near-3.is),
+       is_zero_of known.dot-then-is_near-4.ensures.value
+         (known.is_near-then-is_near-4.ensures.value known.if-is_near-then-is_near-4.is),
+       known.small-then-small-3.ensures.value 4096 four096 known.if-small-then-small-3.is,
+       known.dim.ensures.value is_true)
+
+  nonneg : (x : Float) → IsFinite x → le (of_bits binary32 0) x ≡ true → 𝟘 ≤ real x
+  nonneg x finite test =
+      linear (le_true (of_bits binary32 0) x tt finite test & of_≡ zero_value) (reify atom)
+
+  pub tame-tame_gaussian-is_one-requires {𝓁} : needs.tame-tame_gaussian-is_one-requires-goal {𝓁}
+  tame-tame_gaussian-is_one-requires known =
+      (within_of_bounded two_value (known.within.ensures.value known.if-within.is),
+       within_of_bounded two_value (known.within-then-within.ensures.value known.if-within-then-within.is),
+       within_of_bounded two_value
+         (known.within-then-within-2.ensures.value known.if-within-then-within-2.is),
+       within_of_bounded two_value
+         (known.within-then-within-3.ensures.value known.if-within-then-within-3.is))
+
+  pub tame-tame_gaussian-loop-c-preserved {𝓁} : needs.tame-tame_gaussian-loop-c-preserved-goal {𝓁}
+  tame-tame_gaussian-loop-c-preserved known =
+      let step = (rw known.in-Some.is at known.next.ensures.value).lower in
+      pending_step Dim _ step (known.dim.ensures.value known.if-not-dim.is) known.loop-c.invariant
+
+  pub tame-tame_gaussian-returns {𝓁} : needs.tame-tame_gaussian-returns-goal {𝓁}
+  tame-tame_gaussian-returns known _ =
+      let ended = (rw known.in-None.is at known.next.ensures.value).lower.0 in
+      let sh = pending_end Dim _ dim_prop (subst (Pending Dim _) ended known.loop-c.invariant) in
+      let scale = known.small-then-small.ensures.value 4096 four096 known.if-small-then-small.is in
+      let opacity =
+        within_of_bounded one_value
+          (known.within-then-is_one.ensures.value known.if-within-then-is_one.is) in
+      (known.small.ensures.value 4096 four096 known.if-small.is,
+       scale,
+       nonneg _ scale.0.0 known.if-x.is,
+       nonneg _ scale.1.0 known.if-y.is,
+       nonneg _ scale.2.0 known.if-z.is,
+       within_of_bounded two_value (known.within.ensures.value known.if-within.is),
+       within_of_bounded two_value (known.within-then-within.ensures.value known.if-within-then-within.is),
+       within_of_bounded two_value
+         (known.within-then-within-2.ensures.value known.if-within-then-within-2.is),
+       within_of_bounded two_value
+         (known.within-then-within-3.ensures.value known.if-within-then-within-3.is),
+       known.is_one.ensures.value known.if-is_one.is,
+       opacity,
+       nonneg _ opacity.0 known.if-opacity.is,
+       sh)
+
+  pub tame-dot-returns {𝓁} : needs.tame-dot-returns-goal {𝓁}
+  tame-dot-returns known =
+      let it = dot_estimate known.args.u known.args.v known.requires.0 known.requires.1 in
+      let h : Near (whole 12) tiny _ _ = check it (linear tt (reify atom)) in
+      (h.0, abs-≤ _ _ (linear h.1 (reify atom)), abs-≤ _ _ h.1.1)
+
+  pub tame-dot-not_nan_add-result {𝓁} : needs.tame-dot-not_nan_add-result-goal {𝓁}
+  tame-dot-not_nan_add-result known =
+      let (hu, hv) = known.requires in
+      let it =
+        add binary64 (mul binary64 (own known.args.u.x hu.0) (own known.args.v.x hv.0))
+          (mul binary64 (own known.args.u.y hu.1) (own known.args.v.y hv.1)) in
+      finite_no_nan _ (it.near (linear tt (reify atom))).0
+
+  pub tame-dot-not_nan_add-result-2 {𝓁} : needs.tame-dot-not_nan_add-result-2-goal {𝓁}
+  tame-dot-not_nan_add-result-2 known =
+      let it = dot_estimate known.args.u known.args.v known.requires.0 known.requires.1 in
+      finite_no_nan _ (it.near (linear tt (reify atom))).0
+
+  pub tame-is_near-returns {𝓁} : needs.tame-is_near-returns-goal {𝓁}
+  tame-is_near-returns known is_true = elim known.after-if-value.branch [
+    | inl way ↦
+        let it =
+          sub binary64 (own known.args.value known.requires.0) (own known.args.target known.requires.1) in
+        let h : Near (whole 17) (tiny / 32) _ _ = check it (linear tt (reify atom)) in
+        let low = le_true (of_bits binary64 13785518450791153664) _ tt h.0 way.if-value.is in
+        let high = le_true _ (of_bits binary64 4562146413936377856) h.0 tt way.if-value-le.is in
+        abs-≤ _ _
+          (linear (h.1 & low & high & of_≡ margin_value & of_≡ margin_neg_value) (reify atom))
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]
+
+  pub tame-is_one-not_nan_add-sum-2 {𝓁} : needs.tame-is_one-not_nan_add-sum-2-goal {𝓁}
+  tame-is_one-not_nan_add-sum-2 known =
+      let (ha, hb, hc, _) = known.requires in
+      let it = three_squares known.args.a known.args.b known.args.c ha hb hc in
+      finite_no_nan _ (it.near (linear tt (reify atom))).0
+
+  pub tame-is_one-not_nan_add-sum-3 {𝓁} : needs.tame-is_one-not_nan_add-sum-3-goal {𝓁}
+  tame-is_one-not_nan_add-sum-3 known =
+      let (ha, hb, hc, hd) = known.requires in
+      let it = four_squares known.args.a known.args.b known.args.c known.args.d ha hb hc hd in
+      finite_no_nan _ (it.near (linear tt (reify atom))).0
+
+  -- The sum less 1, within 2⁻⁴⁵.
+  is_one_near : (a b c d sum : Float) → Within 2 a × Within 2 b × Within 2 c × Within 2 d
+      → sum ≡ Ieee.add binary64 (Ieee.add binary64 (Ieee.add binary64 (Ieee.mul binary64 a a)
+          (Ieee.mul binary64 b b)) (Ieee.mul binary64 c c)) (Ieee.mul binary64 d d)
+      → Near (whole 17) (tiny / 32) (Ieee.sub binary64 sum (of_bits binary64 4607182418800017408))
+          (squares a b c d - 𝟙)
+  is_one_near a b c d sum (ha, hb, hc, hd) is =
+      let hs : Near (whole 16) (tiny / 64) _ (squares a b c d) =
+        check (four_squares a b c d ha hb hc hd) (linear tt (reify atom)) in
+      let at_sum = subst (λ f. Near (whole 16) (tiny / 64) f (squares a b c d)) (sym is) hs in
+      check (sub binary64 (given at_sum) (literal binary64 𝟙)) (linear tt (reify atom))
+
+  pub tame-is_one-not_nan_sub-sum {𝓁} : needs.tame-is_one-not_nan_sub-sum-goal {𝓁}
+  tame-is_one-not_nan_sub-sum known =
+      finite_no_nan _ (is_one_near _ _ _ _ _ known.requires known.sum.is).0
+
+  pub tame-is_one-returns {𝓁} : needs.tame-is_one-returns-goal {𝓁}
+  tame-is_one-returns known is_true = elim known.after-if-sum.branch [
+    | inl way ↦
+        let h = is_one_near _ _ _ _ _ known.requires known.sum.is in
+        let low = le_true (of_bits binary64 13785518450791153664) _ tt h.0 way.if-sum.is in
+        let high = le_true _ (of_bits binary64 4562146413936377856) h.0 tt way.if-sum-le.is in
+        abs-≤ _ _
+          (linear (h.1 & low & high & of_≡ margin_value & of_≡ margin_neg_value) (reify atom))
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]
+
+  pub tame-check-loop-g-preserved {𝓁} : needs.tame-check-loop-g-preserved-goal {𝓁}
+  tame-check-loop-g-preserved known =
+      let step = (rw known.in-Some.is at known.next.ensures.value).lower in
+      pending_step TameGaussian _ step
+        (known.tame_gaussian.ensures.value known.if-not-tame_gaussian.is) known.loop-g.invariant
+
+  pub tame-check-returns {𝓁} : needs.tame-check-returns-goal {𝓁}
+  tame-check-returns known _ =
+      let ended = (rw known.in-None.is at known.next.ensures.value).lower.0 in
+      (rw (← known.len.ensures.value) known.if-len-ge4294967296.is,
+       known.if-sh_degree-gt3.is,
+       pending_end TameGaussian _ tame_gaussian_prop
+         (subst (Pending TameGaussian _) ended known.loop-g.invariant),
+       known.tame_camera.ensures.value known.if-not-tame_camera.is)

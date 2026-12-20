@@ -1,0 +1,247 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `arrange`: each splat it keeps shadows its Gaussian, and the order is by depth.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Arrange ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from native.Bridge use le_prop
+from native.Decide use dec_lt, ℕ_discrete
+from native.List use get_elem?, length, length-append
+from native.Nat use eq-or-lt_of_le
+from std.List use
+    List, Mem, Memᴰ, Nodup-cons, Pairwise, Pairwise-cons, [], eq-or-mem_of_mem-cons, mem-append_left,
+    mem-append_right, not-mem-nil, ◌++◌, ◌∷◌
+use std.List.Memᴰ
+use std.List.Pairwise
+use std.List.Perm
+from std.HLevel use ¬_prop
+from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.plain.crate.needs
+from Rattle.plain.crate.proofs.Bits use bits_order
+from Rattle.plain.crate.proofs.Loops use
+    Everyᴰ, at_below, at_snoc, at_snoc_new, at_snoc_old, every_of_everyᴰ, every_snoc, everyᴰ_at,
+    everyᴰ_nil, everyᴰ_snoc, found, mem_head, memᴰ_at, pairwise_of_places, pairwise_snoc,
+    place_of, places_of_pairwise
+from Rattle.plain.crate.proofs.Splats use
+    Fact, KeyAt, before_of, before_prop, fact_of, index_mem, index_source, indices_every,
+    indices_snoc, key_at_prop, key_le
+from Rattle.plain.specs.Refines use Shadow, indices, ε
+from Rattle.model.specs.Picture use Before, Order
+from Rattle.lemmas.specs.Prelude use ◌≤◌
+from Rattle.plain.types use project-Splat
+from RattleFloats.Proofs.Rounds use Float-discrete
+from RattleIeee.Bits use to_bits
+from RattleIeee.Float use binary64
+from Rattle.lemmas.specs.Floats use real
+from Rattle.lemmas.specs.Prelude use ℝ_field
+from reals.Field.FieldLaws use not-≤_of_<
+
+splat_discrete : Discrete project-Splat
+splat_discrete = hlevel (ℕ_discrete, Float-discrete)
+
+pub arrange-project-requires {𝓁} : needs.arrange-project-requires-goal {𝓁}
+arrange-project-requires known =
+    let is = rw known.deref.ensures.value at known.element-value.is in
+    (known.requires.3, known.requires.2 _ ∣ memᴰ_at _ _ is ∣₁, known.requires.1)
+
+pub arrange-loop-i-init {𝓁} : needs.arrange-loop-i-init-goal {𝓁}
+arrange-loop-i-init known =
+    rw (known.new-found.ensures.value, known.new-keys.ensures.value)
+      (omega, omega, λ c m. absurd (not-mem-nil m), everyᴰ_nil _, Pairwise.nil, Pairwise.nil,
+        λ s m. absurd (not-mem-nil m), λ j g never. absurd (omega only never),
+        λ k s is. absurd cc)
+
+pub arrange-loop-i-preserved {𝓁} : needs.arrange-loop-i-preserved-goal {𝓁}
+arrange-loop-i-preserved known =
+    let invariant = known.loop-i.invariant in
+    let found = known.loop-i.found in
+    let below : known.loop-i.i Nat.< length known.args.scene.now.gaussians =
+      rw known.len.ensures.value at known.loop-i-test.is in
+    let up : known.i.result Nat.≤ length known.args.scene.now.gaussians = omega in
+    let is = rw known.deref.ensures.value at known.element-value.is in
+    elim known.after-match-project.branch [
+      | inl way ↦
+          let s = way.in-Some.field-0 in
+          let grown : length (found ++ [ s ]) ≡ length found Nat.+ 1 = length-append _ _ in
+          let kept = known.project.ensures.kept s way.in-Some.is in
+          let fact = fact_of s known.element-value.value (rw kept.0 is) kept.1 kept.2 kept.3 kept.4
+            way.ranges-splat.splat-depth.0 in
+          let at : way.len-in-Some.result ≡ length found = way.len-in-Some.ensures.value in
+          let bits = way.to_bits.ensures.value in
+          rw (way.found-is, way.push-in-Some.ensures.value, way.keys-is, way.push.ensures.value)
+            (up,
+              rw grown omega,
+              every_snoc {Q = λ c. KeyAt (found ++ [ s ]) c.0 c.1} (λ c. key_at_prop _ _ _)
+                (λ c m.
+                  let old = invariant.2 c m in
+                  (rw grown omega,
+                    λ t at_t. old.1 t (rw (at_snoc_old found s c.1 old.0) at at_t)))
+                (rw (grown, at) omega,
+                  λ t at_t.
+                    let e : some s ≡ some t = sym (at_snoc_new found s) ∙ (rw at at at_t) in
+                    let same : s ≡ t = cc in
+                    rw (bits, same) refl),
+              everyᴰ_snoc _ invariant.3 fact,
+              pairwise_snoc (λ a b. ¬_prop) invariant.4
+                (λ a m same. let old = invariant.2 a m in
+                  let k : a.1 ≡ way.len-in-Some.result = ap (λ c. c.1) same in omega),
+              pairwise_snoc (λ a b. le_prop) invariant.5
+                (λ a m. rw kept.0 (invariant.6 a m)),
+              every_snoc {Q = λ t. t.index Nat.< known.i.result} (λ t. le_prop)
+                (λ t m. let old = invariant.6 t m in omega) (rw kept.0 omega),
+              λ j g less at_g big.
+                let le_j : j Nat.≤ known.loop-i.i = omega in
+                rw (indices_snoc found s) (elim (eq-or-lt_of_le le_j) [
+                  | inl same ↦ mem-append_right _ ∣ Memᴰ.head (same ∙ sym kept.0) ∣₁
+                  | inr earlier ↦ mem-append_left _ (invariant.7 j g earlier at_g big) ]),
+              λ k t at_t. elim (at_snoc found s k at_t) [
+                | inl old ↦ mem-append_left _ (invariant.8 k t old)
+                | inr new ↦
+                    rw (← new.1, new.0, ← at, ← bits)
+                      (mem-append_right known.loop-i.keys ∣ Memᴰ.head refl ∣₁) ])
+      | inr way ↦
+          let culled = known.project.ensures.culled way.in-None.is in
+          rw (way.found-is, way.keys-is)
+            (up, omega, invariant.2, invariant.3, invariant.4, invariant.5,
+              λ t m. let old = invariant.6 t m in omega,
+              λ j g less at_g big.
+                let le_j : j Nat.≤ known.loop-i.i = omega in
+                elim (eq-or-lt_of_le le_j) [
+                  | inl same ↦
+                      let same_g : known.element-value.value ≡ g = cc in
+                      absurd (not-≤_of_< _ _ big (rw same_g at culled))
+                  | inr earlier ↦ invariant.7 j g earlier at_g big ],
+              invariant.8) ]
+
+pub arrange-in_bounds-value-2 {𝓁} : needs.arrange-in_bounds-value-2-goal {𝓁}
+arrange-in_bounds-value-2 known =
+    let step = (rw known.in-Some-next.is at known.next.ensures.value).lower in
+    rw known.deref-2.ensures.value (known.loop-at.invariant.0 _ (mem_head step)).0
+
+pub arrange-loop-at-init {𝓁} : needs.arrange-loop-at-init-goal {𝓁}
+arrange-loop-at-init known =
+    let invariant = known.loop-i.invariant in
+    let made = known.into_iter.ensures.value in
+    let old = known.deref_mut.ensures.before in
+    let new = known.deref_mut.ensures.after in
+    let perm = rw (old, new) at known.sort_unstable.ensures.permutes in
+    let sorted = rw new at known.sort_unstable.ensures.sorts in
+    let moved : (c : _) → Mem c known.loop-i.keys → Mem c known.borrow-deref_mut.new =
+      λ c m. (Perm.mem_iff perm).0 m in
+    let came : (c : _) → Mem c known.borrow-deref_mut.new → Mem c known.loop-i.keys =
+      λ c m. (Perm.mem_iff perm).1 m in
+    let ended : known.loop-i.i ≡ length known.args.scene.now.gaussians =
+      let low = rw known.len.ensures.value at known.loop-i-test.is in let high = invariant.0 in omega in
+    rw (made, known.new-splats.ensures.value)
+      (λ c m. invariant.2 c (came c m),
+        invariant.3,
+        everyᴰ_nil _,
+        pairwise_of_places (λ a b. le_prop) _
+          (λ i j x y less at_x at_y. key_le {1 ⊔ 𝓁} x.0 y.0 x.1 y.1 (sorted i j x y less at_x at_y)),
+        Perm.nodup perm invariant.4,
+        Pairwise.nil,
+        λ s m. absurd (not-mem-nil m),
+        λ c m. ∣ inl m ∣₁,
+        invariant.5,
+        λ j g at_g big. invariant.7 j g (rw ended (at_below _ _ at_g)) at_g big,
+        λ k s at_s. moved _ (invariant.8 k s at_s))
+
+pub arrange-loop-at-preserved {𝓁} : needs.arrange-loop-at-preserved-goal {𝓁}
+arrange-loop-at-preserved known =
+    let invariant = known.loop-at.invariant in
+    let found = known.loop-i.found in
+    let splats = known.loop-at.splats in
+    let step = (rw known.in-Some-next.is at known.next.ensures.value).lower in
+    let c = known.in-Some-next.field-0.now in
+    let rest = known.borrow-next.new in
+    let x = known.element-value.value in
+    let is : get_elem? found c.1 ≡ some x = rw known.deref-2.ensures.value at known.element-value.is in
+    let later : (c' : _) → Mem c' rest → Mem c' known.loop-at.at-iterator =
+      λ c' m. subst (Mem c') (sym step) (∥∥₁_map m Memᴰ.tail) in
+    let sorted = Pairwise-cons.0 (subst (Pairwise _) step invariant.3) in
+    let apart = Nodup-cons.0 (subst (Pairwise _) step invariant.4) in
+    let here = mem_head step in
+    let kc = invariant.0 c here in
+    let fx = everyᴰ_at _ c.1 invariant.1 is in
+    let first : (c' : _) → Mem c' rest → (t : project-Splat) → get_elem? found c'.1 ≡ some t
+        → Before ε known.args.scene.now known.args.camera.now x.index t.index =
+      λ c' m t at_t.
+        let kc' = invariant.0 c' (later c' m) in
+        let ft = everyᴰ_at _ c'.1 invariant.1 at_t in
+        let bits : to_bits binary64 x.depth Nat.≤ to_bits binary64 t.depth =
+          rw (← kc.1 x is, ← kc'.1 t at_t) (sorted.0 c' m) in
+        let order : real x.depth ≤ real t.depth =
+          rw (fx.4, ft.4) (bits_order _ _ _ _ fx.5 ft.5 (rw (fx.4, ft.4) at bits)) in
+        let pw = invariant.8 in
+        before_of fx ft order λ same_index. elim (dec_lt c.1 c'.1) [
+          | yes lt ↦ let h = places_of_pairwise (λ a b. le_prop) found pw c.1 c'.1 x t lt is at_t in omega
+          | no nlt ↦ elim (dec_lt c'.1 c.1) [
+              | yes gt ↦ let h = places_of_pairwise (λ a b. le_prop) found pw c'.1 c.1 t x gt at_t is in omega
+              | no ngt ↦
+                  let pos : c.1 ≡ c'.1 = omega in
+                  let at_t' : get_elem? found c.1 ≡ some t = rw (← pos) at at_t in
+                  let e : some t ≡ some x = sym at_t' ∙ is in
+                  let tx : t ≡ x = cc in
+                  let k0 : c.0 ≡ c'.0 =
+                    kc.1 x is ∙ ap (λ (z : project-Splat). to_bits binary64 z.depth) (sym tx) ∙ sym (kc'.1 t at_t) in
+                  let same : c ≡ c' = ap₂ (λ a b. (a, b)) k0 pos in
+                  apart.0 (subst (λ z. Mem z rest) (sym same) m) ] ] in
+    rw (known.push-2.ensures.value, indices_snoc splats x)
+      (λ c' m. invariant.0 c' (later c' m),
+        invariant.1,
+        everyᴰ_snoc _ invariant.2 fx,
+        sorted.1,
+        apart.1,
+        pairwise_snoc (λ a b. before_prop {scene = known.args.scene.now} {camera = known.args.camera.now} a b) invariant.5
+          (λ a ma. indices_every (λ j. before_prop {scene = known.args.scene.now} {camera = known.args.camera.now} j x.index) splats
+            (λ s ms. invariant.6 s ms c here x is) a ma),
+        λ s ms c' m t at_t. ∥∥₁_elim ms (before_prop {scene = known.args.scene.now} {camera = known.args.camera.now} _ _) λ d. elim (Memᴰ.append_cases splats d) [
+          | inl old ↦ invariant.6 s ∣ old ∣₁ c' (later c' m) t at_t
+          | inr new ↦
+              subst (λ (z : project-Splat). Before ε known.args.scene.now known.args.camera.now z.index t.index)
+                (sym (Memᴰ.eq_of_singleton new)) (first c' m t at_t) ],
+        λ c'' m. ∥∥₁_elim (invariant.7 c'' m) ∥∥₁_prop (elim [
+          | inl in_it ↦ ∥∥₁_elim (eq-or-mem_of_mem-cons (subst (Mem c'') step in_it)) ∥∥₁_prop (elim [
+              | inl same ↦ ∣ inr (λ t at_t.
+                  let at_t' : get_elem? found c.1 ≡ some t = rw same at at_t in
+                  let e : some t ≡ some x = sym at_t' ∙ is in
+                  let tx : t ≡ x = cc in
+                  mem-append_right _ ∣ Memᴰ.head (ap (λ (z : project-Splat). z.index) tx) ∣₁) ∣₁
+              | inr after ↦ ∣ inl after ∣₁ ])
+          | inr done ↦ ∣ inr (λ t at_t. mem-append_left _ (done t at_t)) ∣₁ ]),
+        invariant.8,
+        invariant.9,
+        invariant.10)
+
+pub arrange-returns-clause-shadow {𝓁} : needs.arrange-returns-clause-shadow-goal {𝓁}
+arrange-returns-clause-shadow known splat m =
+    (every_of_everyᴰ _ splat_discrete known.loop-at.invariant.2 splat m).0
+
+pub arrange-returns-clause-order {𝓁} : needs.arrange-returns-clause-order-goal {𝓁}
+unfolding Order
+arrange-returns-clause-order known =
+    let invariant = known.loop-at.invariant in
+    let splats = known.loop-at.splats in
+    let found_list = known.loop-i.found in
+    let empty : known.loop-at.at-iterator ≡ [] =
+      (rw known.in-None-next.is at known.next.ensures.value).lower.0 in
+    (invariant.5,
+      λ i m. indices_every (λ j. le_prop) splats
+        (λ s ms. at_below _ _ (every_of_everyᴰ _ splat_discrete invariant.2 s ms).0.1) i m,
+      λ i g at_g.
+        (λ big. indices_every (λ j. ∥∥₁_prop) found_list
+            (λ s ms.
+              let place = place_of found_list (found splat_discrete found_list ms) in
+              ∥∥₁_elim (invariant.7 _ (invariant.10 place.0 s place.1)) ∥∥₁_prop (elim [
+                | inl still ↦ absurd (not-mem-nil (subst (Mem _) empty still))
+                | inr done ↦ done s place.1 ]))
+            i (invariant.9 i g at_g big),
+          λ mi.
+            let source = index_source splats (found ℕ_discrete (indices splats) mi) in
+            (invariant.2 source.0 source.1).1 g
+              (subst (λ j. get_elem? known.args.scene.now.gaussians j ≡ some g) (sym source.2) at_g)))

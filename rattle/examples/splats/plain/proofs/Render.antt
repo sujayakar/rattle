@@ -1,0 +1,33 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `render`: the picture is one that the spec allows, given what `arrange` and `pixel` promise.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Render ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Rattle.lemmas.specs.Prelude use atom, follows, linear
+from Rattle.model.specs.Picture use picture
+from Rattle.plain.crate.proofs.Pictures use each_grows, each_starts
+from Rattle.plain.specs.Refines use ceiling, ε
+use Rattle.plain.crate.needs
+from std.Path use refl, ◌≡◌
+
+pub render-loop-at-init {𝓁} : needs.render-loop-at-init-goal {𝓁}
+render-loop-at-init known = (omega, each_starts refl known.new-pixels.ensures.value)
+
+pub render-loop-at-preserved {𝓁} : needs.render-loop-at-preserved-goal {𝓁}
+render-loop-at-preserved known =
+    let next : (known.loop-at.at Nat.+ 1) Nat.% 4294967296 ≡ known.loop-at.at Nat.+ 1 = omega in
+    rw next (omega,
+      each_grows known.loop-at.invariant.1
+        ∣ rw known.deref.ensures.value at known.pixel.ensures.value ∣₁ omega
+        known.push.ensures.value)
+
+pub render-returns {𝓁} : needs.render-returns-goal {𝓁}
+unfolding follows picture
+render-returns known =
+    let all : known.loop-at.at ≡ known.args.camera.now.width Nat.* known.args.camera.now.height = omega in
+    (ε, (linear tt (reify atom), linear tt (reify atom)),
+      (ceiling, (linear tt (reify atom), linear tt (reify atom)),
+        (_, tt, (known.arrange-splats.ensures.order, rw all at known.loop-at.invariant.1))))

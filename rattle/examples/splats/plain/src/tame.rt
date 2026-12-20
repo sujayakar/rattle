@@ -8,7 +8,9 @@
 use model::{Camera, Gaussian, Rgb, Scene, Vector};
 
 ghost { from Rattle.model.specs.Tame use Dim, Small, Tame, TameCamera, TameGaussian, Within };
-ghost { from Rattle.plain.specs.Refines use Bounded, IsUnit, Means };
+ghost { from Rattle.plain.specs.Refines use Bounded, IsDot, IsUnit, Means, Nearly };
+ghost { from RattleFloats.Value use IsFinite };
+
 
 /// True only if the scene and camera are tame: a false is never wrong, though a true may be
 /// refused within a margin of about 10⁻⁷ at the limits.
@@ -29,11 +31,12 @@ where
     true
 }
 
-/// A NaN fails both tests, and so does an infinity.
+/// A NaN fails both tests, and so does an infinity, as long as the bound is finite.
 fn within<level l>(bound: f32, x: f32) -> bool
 where
     l >= 1,
     logic l
+    requires { IsFinite bound }
     ensures { result ≡ true → Bounded bound x }
 {
     -bound <= x && x <= bound
@@ -43,6 +46,7 @@ fn small<level l>(bound: f32, v: Vector) -> bool
 where
     l >= 1,
     logic l
+    requires { IsFinite bound }
     ensures { (n : _) → Means bound n → result ≡ true → Small n v }
 {
     within(bound, v.x) && within(bound, v.y) && within(bound, v.z)
@@ -71,11 +75,24 @@ where
     -0.0009765615686774254 <= sum - 1.0 && sum - 1.0 <= 0.0009765615686774254
 }
 
-fn dot(u: Vector, v: Vector) -> f64 {
+/// Each product is exact, and the two sums round by less than 2⁻⁴⁰.
+fn dot<level l>(u: Vector, v: Vector) -> f64
+where
+    l >= 1,
+    logic l
+    requires { Small 2 u × Small 2 v }
+    ensures { IsDot u v result }
+{
     u.x as f64 * v.x as f64 + u.y as f64 * v.y as f64 + u.z as f64 * v.z as f64
 }
 
-fn is_near(value: f64, target: f64) -> bool {
+fn is_near<level l>(value: f64, target: f64) -> bool
+where
+    l >= 1,
+    logic l
+    requires { Within 16 value × Within 1 target }
+    ensures { result ≡ true → Nearly target value }
+{
     -0.0009765615686774254 <= value - target && value - target <= 0.0009765615686774254
 }
 

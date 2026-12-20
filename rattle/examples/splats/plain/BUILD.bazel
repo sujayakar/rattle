@@ -9,6 +9,7 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//examples/ray_tracer/lemmas",
         "//examples/splats/model",
         "//library/std",
     ],

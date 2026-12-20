@@ -1,0 +1,180 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `arrange` knows of each splat it keeps, and of lists of them.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.lemmas.specs.Linear use Claim
+from Rattle.lemmas.specs.Floats use IsFinite, rat-neg, real
+from Rattle.lemmas.specs.Prelude use
+    abs-≤, atom, binary64, false, fin, follows, linear, neg, rat, true, whole, ℝ, ℝ_field, 𝟘, 𝟙, ◌&◌, ◌*◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌//◌, ◌<◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌✕◌
+from Rattle.model.specs.Splat use depth, project
+from Rattle.model.types use Camera, Gaussian, Scene
+from Rattle.plain.specs.Refines use Kept, Shadow, Shadows, indices, δ, ε
+from Rattle.model.specs.Picture use Before
+from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-Ord-for-u8-cmp
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, and_then
+from Prim.Native.Nat use Ordering
+from native.Bridge use IsLe, le_by_compare
+from native.Decide use compare_of_le, dec_le
+from native.Bridge use le_prop
+from native.Nat use ℕ_set
+from native.List use length
+from RattleIeee.Bits use to_bits
+from std.HLevel use ¬_prop
+from reals.Field.FieldLaws use ≤_prop
+from native.Compare use is_le
+from std.Bool use cond
+from std.Path use subst⁻¹
+from Rattle.lemmas.specs.Reals use bit, by_margin
+from reals.Field.FieldLaws use ≤_of_<
+from Rattle.plain.types use project-Splat
+from RattleFloats.Proofs.Real use rat_mono
+from RattleFloats.Value use val
+from RattleIeee.Float use down, up
+from RattleIntegers.Integer use ℤ
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from native.List use get_elem?
+from reals.Field.Size use ≤±_of_abs-≤
+from reals.Field.FieldLaws use not-≤_of_<
+from reals.Rational.RatLaws use //_nonneg
+from std.List use List, Mem, Memᴰ, [], eq-or-mem_of_mem-cons, not-mem-nil, ◌++◌, ◌∷◌
+use std.List.Memᴰ
+from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A positive finite float has a positive sign.
+pub positive_form : (d : RattleIeee.Float.Float) → IsFinite d → 𝟘 < real d
+    → (m : ℕ) × (e : ℤ) × (d ≡ fin false m e)
+unfolding val
+positive_form (fin false m e) _ _ = (m, e, refl)
+positive_form (fin true m e) _ sign =
+    let signs = not-≤_of_< _ _ (rw rat-neg at sign) & rat_mono _ _ (//_nonneg (m Nat.* up e) (down e)) in
+    absurd unfold follows in linear signs (reify atom)
+positive_form _ never _ = absurd never
+
+-- The spec's depth is the camera-space z, which `Shadows` pins down.
+pub project_depth : {camera : Camera} {degree : ℕ} {g : Gaussian} {s : Rattle.model.specs.Splat.Splat}
+    → project camera degree g s → s.depth ≡ depth camera g
+unfolding project
+project_depth h = sym (ap (λ (r : Rattle.model.specs.Splat.Splat). r.depth) h.2.2.2.2.2.2.2.1)
+
+positive_gap : (x d : ℝ) → x - d ≤± δ → whole 2 / 10 - ε ≤ d → 𝟘 + bit 3 ≤ x
+unfolding follows
+positive_gap x d close kept = linear (close & kept) (reify atom)
+
+order_gap : (x y d e : ℝ) → x - d ≤± δ → y - e ≤± δ → x ≤ y → d ≤ e + ε
+unfolding follows
+order_gap x y d e p q order = linear (p & q & order) (reify atom)
+
+-- What `arrange` keeps of each splat: its Gaussian, which is not culled, and a positive depth.
+abbrev pub Fact : Scene → Camera → project-Splat → Type 1
+Fact scene camera splat =
+    Shadow scene camera splat
+    × ((g : Gaussian) → get_elem? scene.gaussians splat.index ≡ some g → Kept camera g)
+    × (m : ℕ) × (e : ℤ) × (splat.depth ≡ fin false m e) × T (fits binary64 (fin false m e))
+
+pub fact_of : {scene : Scene} {camera : Camera} (splat : project-Splat) (g : Gaussian)
+    → get_elem? scene.gaussians splat.index ≡ some g
+    → Kept camera g
+    → (s : Rattle.model.specs.Splat.Splat)
+    → project camera scene.sh_degree g s
+    → Shadows splat s
+    → T (fits binary64 splat.depth)
+    → Fact scene camera splat
+fact_of {scene} {camera} splat g is kept s proj shadows held =
+    let close = rw (project_depth proj) at shadows.depth.1 in
+    let positive : 𝟘 < real splat.depth =
+      by_margin 3 (positive_gap _ _ (≤±_of_abs-≤ _ _ close) (≤_of_< _ _ kept)) in
+    let form = positive_form splat.depth shadows.depth.0 positive in
+    ((g, is, s, proj, shadows),
+      λ h at. let same : g ≡ h = cc in subst (Kept camera) same kept,
+      form.0, form.1, form.2, subst (λ x. T (fits binary64 x)) form.2 held)
+
+pub close_depth : {scene : Scene} {camera : Camera} {splat : project-Splat}
+    → Fact scene camera splat
+    → (g : Gaussian) → get_elem? scene.gaussians splat.index ≡ some g
+    → real splat.depth - depth camera g ≤± δ
+close_depth {scene} {camera} {splat} fact h at =
+    let shadow = fact.0 in
+    let same : shadow.0 ≡ h = cc in
+    let close = rw (project_depth shadow.3) at shadow.4.depth.1 in
+    subst (λ g. real splat.depth - depth camera g ≤± δ) same (≤±_of_abs-≤ _ _ close)
+
+pub before_of : {scene : Scene} {camera : Camera} {a b : project-Splat}
+    → Fact scene camera a → Fact scene camera b
+    → real a.depth ≤ real b.depth
+    → (a.index ≡ b.index → ⊥)
+    → Before ε scene camera a.index b.index
+before_of fa fb order differ =
+    (differ, λ g h ga hb.
+      order_gap _ _ _ _ (close_depth fa g ga) (close_depth fb h hb) order)
+
+-- ---- `indices`
+
+pub indices_snoc : (list : List project-Splat) (x : project-Splat)
+    → indices (list ++ [ x ]) ≡ indices list ++ [ x.index ]
+indices_snoc [] x = refl
+indices_snoc (y ∷ rest) x = ap (λ l. y.index ∷ l) (indices_snoc rest x)
+
+pub index_mem : {s : project-Splat} (list : List project-Splat) → Mem s list → Mem s.index (indices list)
+index_mem [] m = absurd (not-mem-nil m)
+index_mem {s} (y ∷ rest) m = ∥∥₁_elim m ∥∥₁_prop λ d. elim (Memᴰ.cases_cons d) [
+    | inl same ↦ ∣ Memᴰ.head (ap (λ (z : project-Splat). z.index) same) ∣₁
+    | inr later ↦ ∥∥₁_map (index_mem rest ∣ later ∣₁) Memᴰ.tail ]
+
+pub indices_every : {Q : ℕ → Type 0} → ((j : ℕ) → IsProp (Q j)) → (list : List project-Splat)
+    → ((s : project-Splat) → Mem s list → Q s.index) → (j : ℕ) → Mem j (indices list) → Q j
+indices_every prop [] h j m = absurd (not-mem-nil m)
+indices_every {Q} prop (y ∷ rest) h j m = ∥∥₁_elim m (prop j) λ d. elim (Memᴰ.cases_cons d) [
+    | inl same ↦ subst Q (sym same) (h y ∣ Memᴰ.head refl ∣₁)
+    | inr later ↦ indices_every prop rest (λ s ms. h s (∥∥₁_map ms Memᴰ.tail)) j ∣ later ∣₁ ]
+
+-- ---- Keys
+
+pub greater {𝓁} : (a b : ℕ) → b Nat.< a → cmp-scalars-impl-Ord-for-u8-cmp {𝓁} a b ≡ Greater
+unfolding IsLe
+greater a b below = greater_by a b below _ refl _ refl
+  where
+    greater_by : (a b : ℕ) → b Nat.< a
+        → (o : Ordering) → Nat.compare (suc a) b ≡ o
+        → (o' : Ordering) → Nat.compare (suc b) a ≡ o'
+        → cond (is_le o) Less (cond (is_le o') Greater Equal) ≡ Greater
+    greater_by a b below Ordering.lt e _ _ =
+        absurd (omega only (le_by_compare _ _ (subst⁻¹ IsLe e tt), below))
+    greater_by a b below Ordering.eq e _ _ =
+        absurd (omega only (le_by_compare _ _ (subst⁻¹ IsLe e tt), below))
+    greater_by a b below Ordering.gt _ Ordering.lt _ = refl
+    greater_by a b below Ordering.gt _ Ordering.eq _ = refl
+    greater_by a b below Ordering.gt _ Ordering.gt e' = absurd (subst IsLe e' (compare_of_le _ _ below))
+
+pub key_le {𝓁} : (a a' b b' : ℕ)
+    → (and_then (cmp-scalars-impl-Ord-for-u8-cmp {𝓁} a a') (and_then (cmp-scalars-impl-Ord-for-u8-cmp {𝓁} b b') Equal) ≡ Greater → ⊥)
+    → a Nat.≤ a'
+key_le a a' b b' most = elim (dec_le a a') [
+    | yes h ↦ h
+    | no h ↦ let less : a' Nat.< a = omega in absurd (most (rw (greater a a' less) refl)) ]
+
+-- Key `(bits, k)` points at the splat in place k of `found`, and holds the bits of its depth.
+abbrev pub KeyAt : List project-Splat → ℕ → ℕ → Type 0
+KeyAt found bits k =
+    (k Nat.< length found)
+    × ((s : project-Splat) → get_elem? found k ≡ some s → bits ≡ to_bits binary64 s.depth)
+
+pub key_at_prop : (found : List project-Splat) (bits k : ℕ) → IsProp (KeyAt found bits k)
+key_at_prop found bits k = hlevel (le_prop, ℕ_set)
+
+pub before_prop : {scene : Scene} {camera : Camera} (i j : ℕ) → IsProp (Before ε scene camera i j)
+before_prop i j = hlevel (≤_prop, ¬_prop)
+
+-- Where a member of `indices` comes from.
+pub index_source : {j : ℕ} (list : List project-Splat) → Memᴰ j (indices list)
+    → (s : project-Splat) × Memᴰ s list × (s.index ≡ j)
+index_source [] m = absurd (Memᴰ.not-nil m)
+index_source (y ∷ rest) m = elim (Memᴰ.cases_cons m) [
+    | inl same ↦ (y, Memᴰ.head refl, sym same)
+    | inr later ↦ let it = index_source rest later in (it.0, Memᴰ.tail it.1, it.2) ]
