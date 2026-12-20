@@ -3,6 +3,105 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## Round 12 (19:14–20:40): `form` from magnitudes; goal still open (**goals 1**)
+
+Nothing here answers the `form` goal or enters a contract; `Tame` is unchanged. All lemmas are in
+`proofs/Weights.antt` and are proved (no holes); "estimated" below means a number, not a proof.
+
+**What `form` needs, in one line** (`form_of_bounds`, round 11): with δ the centre's error per
+coordinate and η the conic's share, η + 4 δ (1 + η) + 16 δ² ≤ qslack = 2⁻²⁰ ≈ 9.54 · 10⁻⁷.
+
+**δ from magnitudes: proved** (`centre_of_magnitudes`). Hypotheses, all parameters: fx, fy ≤ F;
+|cx|, |cy| ≤ K'; every coordinate of pos and of the camera's shift within P; depth ≥ N > 0;
+K with (11/4) P ≤ K N (so |u|, |v| ≤ K: |m.x| ≤ (7/4) P by Cauchy, and 11/4 covers the
+rounding). Conclusion, from `project`'s own contracts (`Centred`'s 2⁻⁵³ and the f64 divisions
+and products): |x − s.x|, |y − s.y| ≤ δ = (6 · 2⁻⁵³ + 2⁻⁶⁰)(F K + K') + 2⁻⁴⁹. So |x|, |y| ≤
+X = F K + K' = F · 11 P / (4 N) + K', and δ ≈ 6.7 · 10⁻¹⁶ X. `form_of_magnitudes_given_conic`
+puts this into `form_of_bounds`: `QNear` from the magnitudes and η alone.
+
+**η, the conic's share: the decomposition is proved, its inputs are not.**
+η = 2 ρ + η_e (1 + 2 ρ) (`conic_compose`), where
+- ρ = 2 δ_r + 4 δ_r² + 2⁻⁵⁰ is the rows' share (`rows_share` = `gram_perturb` +
+  `inverse_perturb`, needs ρ ≤ 1/4): δ_r² bounds |a − A|² + |b − B|² for the float rows a, b
+  against the spec's A, B; the 0.3 dilation of the Gram matrix makes it relative.
+- η_e = η_axis + ℓ (1 + η_axis) is the eigen pipeline's share (`eigen_compose`): ℓ the weights'
+  relative error, and η_axis = ν₀ + 3 b₀ + 2 κ + τ (`axis_turn`) for the float axis
+  e' = (1 + α) e + β e⊥ against the exact eigenvector e, with |ν| ≤ ν₀ ≤ 1/2 for
+  (1 + α)² + β² = 1 + ν, β² ≤ b₀, β² (L − C)² ≤ κ² L C, β² C ≤ τ L, L ≤ 2 C.
+- `axis_share` puts `axis_turn` in the code's terms: for a float axis e' = e + δ with |δ| ≤ θ,
+  ||e'|² − 1| ≤ ν₀ ≤ 1/2 and the weights' ratio C / L ≤ r² (2 ≤ r²),
+  η_axis = ν₀ + 3 θ² + 2 θ r + θ² r². With r² = across / along ≤ λ₁ / 0.3, the 2 θ r term is
+  the one that matters: a needle (large λ₁) multiplies the axis' error by √(λ₁ / 0.3).
+- `conic_of_parts` chains them all, every constant explicit: from δ_r (rows), the exact eigen
+  data of the float rows' Gram matrix, θ, ν₀, r (axis) and ℓ (weights), the float form
+  L' (d · e')² + C' (d × e')² is within η q of the spec's conic q = dᵀ G⁻¹ d, with
+  η = 2 ρ + η_e (1 + 2 ρ), η_e = η_a + ℓ (1 + η_a), η_a = ν₀ + 3 θ² + 2 θ r + θ² r²,
+  ρ = 2 δ_r + 4 δ_r² + 2⁻⁵⁰. This is the `shape` hypothesis of `form_of_bounds` once the floats
+  are tied to these parameters.
+- In exact arithmetic the code's `long`, `det`, `1/norm` give the conic exactly (round 8's
+  `long_eigen`, `eigen_distance`, `axis_distance` in `Forms.antt`), so the eigen pipeline's share
+  is all rounding.
+- Not proved: (i) δ_r from magnitudes (blocked, below); (ii) θ, ν₀ and ℓ from the code's floats.
+  `unit_of` (round 11) gives ν₀ = 2⁻⁵⁰; round 8's generic `root_moves`, `unit_moves`, `long_moves`,
+  `ratio_moves_relative` give θ ≈ 9 · 2⁻⁵⁰ (a + c) / norm ≈ 2⁻⁴⁷ and, with `cross_close` taken
+  against √det (round 8's note), ℓ ≈ 2⁻⁵¹ √((a + c) / 0.3); none of this is wired to the code's
+  floats yet. Estimated η_e ≈ 2 · 2⁻⁴⁷ r + 2⁻⁵¹ r with r ≈ √((a + c) / 0.3): about 3 · 10⁻⁹ on the
+  bench (a + c ≈ 10¹⁰), at most 2 · 10⁻⁸ by the round-11 count.
+
+**The blocker, (i): `Axis`' contract is too coarse for `form`.** `Axis` (`specs/Refines.antt`)
+promises each row coordinate within 2⁻²⁸ (|j|₁ + 1), absolute; the rows' share then is
+η_rows = 2 ρ ≈ 4 √6 · 2⁻²⁸ (|j|₁ + 1), and η_rows ≤ qslack / 2 needs |j|₁ + 1 ≤ 13, i.e. F / n
+below about 10. **Witness** that no proof can get past it (a contract-allowed value, not a fault
+of the code): fx = 1000, depth 1, |j|₁ ≈ 1000, a row with |A|² = 0.3 moved by 2⁻²⁸ · 1001 =
+3.7 · 10⁻⁶ along itself moves q by ≈ 1.2 · 10⁻⁵ of itself, 13 qslack. The code's real error is
+far smaller (f64 throughout, about c · 2⁻⁵³ S |j|₁ per coordinate, c ≈ 10 estimated), so the fix
+is a contract decision for the coordinator: restate `Axis` (and `Unseen`, `Unturned` under it,
+now 2⁻⁴⁸ and 2⁻⁴⁴ of (|v|₁ + 1)) as c · 2⁻⁵³ · |scale| · (|j|₁ + 1). Even then `rows_share`
+gives η_rows ≈ 4 √6 · c · 2⁻⁵³ · S · (|j|₁ + 1) with |j|₁ ≈ (F / n)(1 + 13 w / (20 F)), which
+fits qslack / 2 only for S (|j|₁ + 1) ≤ 2.5 · 10⁷ (estimated, c = 10).
+
+So **`form_of_magnitudes` (only inequalities on S, F, P, n, w/F) is not proved**: its η input
+(i) is blocked by the contract, and (ii) is not done. What is proved is
+`form_of_magnitudes_given_conic`, the same with η as the one non-magnitude hypothesis, and
+**`form_of_parts`**: `QNear` from the magnitudes (for δ) and the conic's parts δr, θ, ν₀, r, ℓ as
+parameters (with the exact eigen data of the float rows' Gram matrix, and the splat's along,
+across, ax, ay tied to L, C, e + δ), under the single budget line
+η + 4 δ (1 + η) + 16 δ² ≤ qslack with η = 2 ρ + η_e (1 + 2 ρ) as above. Its one hypothesis that
+is neither a magnitude nor a part, `distance s px py ≡ i (g₃ dx² − 2 g₂ dx dy + g₁ dy²)` for the
+spec's rows A, B, is `project`'s own definition (s.a = c · inverse, s.b = −b · inverse,
+s.c = a · inverse; one unfolding of `proj`, not written). So `form` = `form_of_parts` + bounds on
+δr, θ, ν₀, ℓ for the code's floats; δr is the blocked one (also through `j_close`'s local 2⁻²⁰,
+which times the scale is already past qslack, and would need tightening with `Axis`).
+
+**Concrete choices** (δ proved by `centre_of_magnitudes`; η_rows estimated with the restated
+contract, c = 10; η_e estimated ≈ 2 · 10⁻⁸; budget qslack = 9.54 · 10⁻⁷):
+
+| choice | X = F K + K' | δ (proved) | 4 δ / qslack | η_rows (est.) | fits? |
+|---|---|---|---|---|---|
+| bench, bicycle (F 1158, P 1.66, n 0.54, S 0.07) | 1.1 · 10⁴ | 7.2 · 10⁻¹² | 0.00003 | 3 · 10⁻¹² | yes (est.) |
+| bench, saint-germain (P 47.8, n 0.2, S 5.6) | 7.6 · 10⁵ | 5.1 · 10⁻¹⁰ | 0.002 | 7 · 10⁻¹⁰ | yes (est.) |
+| bench, hornedlizard (P 201, n 0.2, S 3.1) | 3.2 · 10⁶ | 2.1 · 10⁻⁹ | 0.009 | 4 · 10⁻¹⁰ | yes (est.) |
+| today's `Tame` (F 65536, P 4096, n 0.2, S 4096) | 3.7 · 10⁹ | 2.5 · 10⁻⁶ | 10.3 | 9 · 10⁻⁵ | **no**: the proved δ bound alone is 10 budgets (and `form` is false here, round-8 witness) |
+| F 2048, today's other bounds | 1.2 · 10⁸ | 7.7 · 10⁻⁸ | 0.32 | 2.8 · 10⁻⁶ | δ yes (proved); η no (est.), yes (est.) for S ≤ 690 |
+| n 1, F 8192, today's other bounds | 9.2 · 10⁷ | 6.2 · 10⁻⁸ | 0.26 | 2.3 · 10⁻⁶ | δ yes (proved); η no (est.), yes (est.) for S ≤ 860 |
+
+(K = 11 P / (4 n), K' the bench's cx = 960 or 2¹⁴, 2¹⁶ for the last two; w / F = 1.66 on the
+bench, 8 for `Tame`.) The η_rows column is a worst-case bound through `rows_share`'s absolute δ_r
+against the 0.3 dilation; round 6 measured 0.81 qslack at F 65536, so the bound is pessimistic.
+
+Lemmas added this round: `centre_of_magnitudes`, `form_of_magnitudes_given_conic`,
+`gram_perturb`, `pd2`, `inverse_perturb`, `rows_share`, `axis_turn`, `axis_share`,
+`eigen_compose`, `conic_compose`, `conic_of_parts`, `form_of_parts`.
+
+**Picture check** (`/home/user/splat-work/proof-scratch/round11/`; round 11's arithmetic change,
+`bin/demo_old` against `bin/demo_new`; compared by `cmp.py` in the scratchpad, per byte):
+- saint-germain-villas camera 0, 1920 × 1080, 500 000 Gaussians (finished 20:24 and 20:28, about
+  2.5 h each): **0 pixels changed** old against new, largest difference 0.
+- 128 × 128 cameras (`small/*.cams`: camera 0 with fx, fy scaled by 128/1920, centre 64, 64):
+  saint-germain old against new 0 pixels changed, new against `refsplat --double --ideal`
+  0 pixels changed; bicycle the same (0 and 0). Pictures not blank (65 % and 22 % of pixels lit).
+
+
 ## Round 11, `form_given` (19:09–19:13): `form` as a conditional lemma; goal still open
 
 In `proofs/Weights.antt`, used by no answer (the `form` goal is not answered with assumed bounds,
@@ -99,9 +198,7 @@ the new arithmetic, `bin/demo_new` the new binary):
   0.506 (0.58). Round 9's `needle_q` (random and climb): 0.205 (record 0.275).
 - At the worst pixel (`decompose.py`) pixel's own error is now 0.0 of qslack; what is left
   (0.84 qslack) is `form`'s, i.e. `project`'s share.
-- saint-germain-villas camera 0: the old and new binaries' renders (`proof-scratch/round11`,
-  `pics/sgv_old.ppm`, `pics/sgv_new.ppm`) were still running at 19:14 after about 80 minutes; not
-  compared yet.
+- saint-germain-villas camera 0: old and new byte-identical (finished 20:28; round 12 above).
 
 ## `Weights`' 2⁻⁶² ≤ along is false for a tame input, and `pixel`'s proof leans on it (round 11, 17:43)
 
@@ -673,7 +770,7 @@ are closed and are not counted below.
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
 | `blend-pixel` | 1 | 0 | b, c | proved (round 9, 17:23), re-proved at round 11 (18:10) with q by TwoSum and `dot2` against `Weights`' true 2⁻⁶⁷; before that open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file); false from `Shadows` until round 9 added `axis` and `weights` (top), and from its `requires` until `Tame` was added (15:48); lemmas in `proofs/Pixel.antt` |
-| `project-project` | 1 | 1 → 4 → 3 → 2 → 1 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal; **round 11: `axis` proved (3 → 2)**, `weights` restated (2⁻⁶⁷ ≤ along) and **proved (2 → 1)**, 19:09 |
+| `project-project` | 1 | 1 → 4 → 3 → 2 → 1 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷, back at 2⁻²⁰ (round 9); round 2 added proved contracts on `unseen`, `unturn`, `axis`; **round 9: 1 → 3**, two new clauses `axis` (UnitAxis) and `weights` (Weights) for `pixel`, open; `weights` restated at 15:48 (along ≤ 2 across for 0 < across), same goal; **round 11: `axis` proved (3 → 2)**, `weights` restated (2⁻⁶⁷ ≤ along) and **proved (2 → 1)**, 19:09; round 12: `form` reduced to its conic share η (`form_of_magnitudes_given_conic`), whose rows' part is blocked by `Axis`' 2⁻²⁸ (top of this file); still 1 |
 
 **Now (round 2, 13:00): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`,
 `skips`. Of these, `blend-pixel` cannot be proved (`render` is false) and `form` is false; `colour`
@@ -1612,3 +1709,4 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - Round 11, axis: 18:16 axis test `norm > 2⁻⁶⁰` (pictures byte-identical, `cex.py` 0 misses); 18:20 `facts`' `wide_relative` and the `_wide` lemmas; 18:22 `unit_of` (negative-tested); 18:26 `dotted_size`, `eigen_root`; 18:30 the axis answer: **2 goals** (`form`, `weights`).
 - Round 11, weights: 18:41 `facts`' `turn_norm`, `frame_norm` (committed); 18:46 `long_ceiling`, `clamp_size`, `near_square`, `row_norm`, `root_tight` (committed); 18:55 `dot_wide`, `cross_coord`; 19:00 `det_bounds`; 19:04 `weights_tail`; 19:08 the weights answer: **1 goal** (`form`).
 - Round 11, form: 19:11 `form_given`, `centre_share`; 19:12 `form_of_bounds` (all proved, used by no answer). Goals 1 (`form`).
+- Round 12, form from magnitudes (from 19:14 UTC, on merged-12): 19:21 `centre_of_magnitudes`; 19:30 `gram_perturb`, `pd2`, `inverse_perturb`, `form_of_magnitudes_given_conic`; 19:32 `axis_turn`; 19:34 `conic_compose`; 19:39 `rows_share`, `eigen_compose`; 19:41 the blocker (`Axis`' 2⁻²⁸) and the table of choices written up; 19:44 `eigen_split` dropped (round 8's `eigen_distance` is it); 19:46 `axis_share`; 19:47 `conic_of_parts`; 19:50 `form_of_parts` (negative-tested); 20:28 saint-germain renders done, old = new; 20:36 128 × 128 saint-germain and bicycle: old = new = oracle. Goals 1 (`form`).

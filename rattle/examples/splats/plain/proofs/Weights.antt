@@ -100,12 +100,14 @@ from reals.Field.FieldLaws use mul_comm
 from Rattle.plain.crate.proofs.Skips use point_three, row_trace, limit_close, j_close, row_close, row_size, negated_value, thirteen_value, twenty_value
 from Rattle.plain.crate.proofs.Axes use long_ceiling, root_tight, row_norm, near_square, clamp_size
 from Rattle.plain.specs.Refines use Weights
+from Rattle.model.specs.Space use Vec
 from Rattle.plain.specs.Refines use Crossed, QNear, qslack, form, UnitAxis
 from std.Logic use inl, inr
 from Rattle.plain.types use project-Splat
 from Rattle.model.specs.Splat use distance
-from Rattle.plain.crate.proofs.Forms use shift_near
-from Rattle.plain.crate.proofs.Forms use row_trace_tight
+from Rattle.plain.crate.proofs.Forms use shift_near, ratio_tight, centre_tight
+from Rattle.plain.crate.proofs.Axes use half_lit
+from Rattle.plain.crate.proofs.Forms use row_trace_tight, eigen_distance
 
 -- x x' + y y' + z z' summed in floats, for coordinates up to 2²⁰⁰: within 2⁻⁵⁰ of half the sum of
 -- the squares, and 2⁻¹⁰⁷⁰.
@@ -425,6 +427,382 @@ form_of_bounds splat s px py η δ U W η0 δ0 q0 shape hx hy budget =
     let cs = centre_share splat s δ δ0 hx hy L0 W.3 C0 C4 n32 in
     form_given splat s px py η (whole 4 * δ) L0 C0 η0 ε0 q0 shape cs (linear budget (reify atom))
 
+-- The rows' share of the conic, first half: rows a, b within δ (in all, |a − A|² + |b − B|² ≤ δ²)
+-- of the spec's A, B move the Gram form wᵀ G w (G = M Mᵀ + 0.3 I, M the rows) by at most
+-- (2 δ + 4 δ² + 2⁻⁵⁰) of itself, for every w: G's own regularisation 0.3 I makes this relative.
+pub gram_perturb : (a b A B : Vec) (w₁ w₂ δ p : ℝ) → 𝟘 ≤ δ
+    → (a.x - A.x) * (a.x - A.x) + (a.y - A.y) * (a.y - A.y) + (a.z - A.z) * (a.z - A.z)
+      + (b.x - B.x) * (b.x - B.x) + (b.y - B.y) * (b.y - B.y) + (b.z - B.z) * (b.z - B.z) ≤ δ * δ
+    → p - whole 3 / 10 ≤± bit 52
+    → let gs = w₁ * w₁ * (A · A + whole 3 / 10) + whole 2 * w₁ * w₂ * (A · B) + w₂ * w₂ * (B · B + whole 3 / 10) in
+      let gf = w₁ * w₁ * (a · a + p) + whole 2 * w₁ * w₂ * (a · b) + w₂ * w₂ * (b · b + p) in
+      gf - gs ≤± (whole 2 * δ + whole 4 * (δ * δ) + bit 50) * gs
+unfolding follows
+gram_perturb a b A B w₁ w₂ δ p δ0 close hp =
+    let Vx = w₁ * A.x + w₂ * B.x in
+    let Vy = w₁ * A.y + w₂ * B.y in
+    let Vz = w₁ * A.z + w₂ * B.z in
+    let Dx = w₁ * (a.x - A.x) + w₂ * (b.x - B.x) in
+    let Dy = w₁ * (a.y - A.y) + w₂ * (b.y - B.y) in
+    let Dz = w₁ * (a.z - A.z) + w₂ * (b.z - B.z) in
+    let VV = Vx * Vx + Vy * Vy + Vz * Vz in
+    let DD = Dx * Dx + Dy * Dy + Dz * Dz in
+    let WW = w₁ * w₁ + w₂ * w₂ in
+    let E = (a.x - A.x) * (a.x - A.x) + (a.y - A.y) * (a.y - A.y) + (a.z - A.z) * (a.z - A.z)
+      + (b.x - B.x) * (b.x - B.x) + (b.y - B.y) * (b.y - B.y) + (b.z - B.z) * (b.z - B.z) in
+    let V0 : 𝟘 ≤ VV = linear (square Vx & square Vy & square Vz) (reify atom) in
+    let W0 : 𝟘 ≤ WW = linear (square w₁ & square w₂) (reify atom) in
+    let D0 : 𝟘 ≤ DD = linear (square Dx & square Dy & square Dz) (reify atom) in
+    let D1 : DD ≤ WW * E =
+      linear (square (w₁ * (b.x - B.x) - w₂ * (a.x - A.x)) & square (w₁ * (b.y - B.y) - w₂ * (a.y - A.y))
+        & square (w₁ * (b.z - B.z) - w₂ * (a.z - A.z))) (reify atom) in
+    let gE : 𝟘 ≤ δ * δ - E = linear close (reify atom) in
+    let D2 : DD ≤ WW * (δ * δ) = linear (D1 & W0 ✕ gE) (reify atom) in
+    let VD = Vx * Dx + Vy * Dy + Vz * Dz in
+    let C1 : VD * VD ≤ VV * DD =
+      linear (square (Vx * Dy - Vy * Dx) & square (Vy * Dz - Vz * Dy) & square (Vz * Dx - Vx * Dz)) (reify atom) in
+    let gD : 𝟘 ≤ WW * (δ * δ) - DD = linear D2 (reify atom) in
+    let C2 : VV * DD ≤ VV * (WW * (δ * δ)) = linear (V0 ✕ gD) (reify atom) in
+    let H = VV + WW / 4 in
+    let C3 : VV * WW * (δ * δ) ≤ H * H * (δ * δ) = linear (square (VV - WW / 4) ✕ square δ) (reify atom) in
+    let H0 : 𝟘 ≤ whole 2 * δ * H = linear (δ0 ✕ V0 & δ0 ✕ W0) (reify atom) in
+    let vd : whole 2 * VD ≤± whole 2 * δ * H = by_squares (H0, linear (C1 & C2 & C3) (reify atom)) in
+    let ww : WW ≤± WW = linear W0 (reify atom) in
+    let pw = ≤±-mul _ _ _ _ hp ww in
+    let gs = w₁ * w₁ * (A · A + whole 3 / 10) + whole 2 * w₁ * w₂ * (A · B) + w₂ * w₂ * (B · B + whole 3 / 10) in
+    let gse : gs ≡ VV + whole 3 / 10 * WW = to_≡ (linear tt (reify atom)) in
+    let gf = w₁ * w₁ * (a · a + p) + whole 2 * w₁ * w₂ * (a · b) + w₂ * w₂ * (b · b + p) in
+    let gfe : gf - gs ≡ whole 2 * VD + DD + (p - whole 3 / 10) * WW = to_≡ (linear tt (reify atom)) in
+    let ρ = whole 2 * δ + whole 4 * (δ * δ) + bit 50 in
+    let t1 : gf - gs ≤± ρ * (VV + whole 3 / 10 * WW) =
+      linear (of_≡ gfe & vd & D2 & D0 & pw & δ0 ✕ W0 & square δ ✕ V0 & square δ ✕ W0 & V0 & W0) (reify atom) in
+    linear (t1 & multiple ρ (of_≡ gse)) (reify atom)
+
+-- A 2 × 2 form with a > 0 (k its inverse) and a c ≥ b² is ≥ 0: a Q = (a x + b y)² + (a c − b²) y².
+pub pd2 : (a b c x y k : ℝ) → a * k ≡ 𝟙 → 𝟘 ≤ k → 𝟘 ≤ a * c - b * b
+    → 𝟘 ≤ a * x * x + whole 2 * b * x * y + c * y * y
+unfolding follows
+pd2 a b c x y k hk k0 det =
+    let Q = a * x * x + whole 2 * b * x * y + c * y * y in
+    let aQ : 𝟘 ≤ a * Q = linear (square (a * x + b * y) & det ✕ square y) (reify atom) in
+    linear (k0 ✕ aQ & multiple Q (of_≡ hk)) (reify atom)
+
+-- The rows' share of the conic, second half: if a form G' is within ρ ≤ 1/4 of G relatively (for
+-- every w), the inverse forms dᵀ G'⁻¹ d and dᵀ G⁻¹ d are within 2 ρ of each other, relatively
+-- (q ≥ 2 w · d − wᵀ G w for every w, with equality at w = G⁻¹ d).
+pub inverse_perturb : (a b c a' b' c' i i' k k' ρ dx dy : ℝ)
+    → a * k ≡ 𝟙 → 𝟘 ≤ k → a' * k' ≡ 𝟙 → 𝟘 ≤ k'
+    → i * (a * c - b * b) ≡ 𝟙 → i' * (a' * c' - b' * b') ≡ 𝟙 → 𝟘 ≤ i → 𝟘 ≤ i'
+    → 𝟘 ≤ ρ → ρ ≤ 𝟙 / 4
+    → ((u v : ℝ) → (a' * u * u + whole 2 * b' * u * v + c' * v * v) - (a * u * u + whole 2 * b * u * v + c * v * v)
+        ≤± ρ * (a * u * u + whole 2 * b * u * v + c * v * v))
+    → let q = i * (c * dx * dx - whole 2 * b * dx * dy + a * dy * dy) in
+      let q' = i' * (c' * dx * dx - whole 2 * b' * dx * dy + a' * dy * dy) in
+      q' - q ≤± whole 2 * ρ * q
+unfolding follows
+inverse_perturb a b c a' b' c' i i' k k' ρ dx dy hk k0 hk' k0' hi hi' i0 i0' ρ0 ρ4 close =
+    let q = i * (c * dx * dx - whole 2 * b * dx * dy + a * dy * dy) in
+    let q' = i' * (c' * dx * dx - whole 2 * b' * dx * dy + a' * dy * dy) in
+    let D = a * c - b * b in
+    let D' = a' * c' - b' * b' in
+    -- det ≥ 0, from i det = 1 and i ≥ 0
+    let D0 : 𝟘 ≤ D = linear (of_≡ hi & i0 ✕ square D & multiple D (of_≡ hi)) (reify atom) in
+    let D0' : 𝟘 ≤ D' = linear (of_≡ hi' & i0' ✕ square D' & multiple D' (of_≡ hi')) (reify atom) in
+    -- the minimisers w = G⁻¹ d and w' = G'⁻¹ d
+    let u = i * (c * dx - b * dy) in
+    let v = i * (a * dy - b * dx) in
+    let u' = i' * (c' * dx - b' * dy) in
+    let v' = i' * (a' * dy - b' * dx) in
+    let gw₁ : a * u + b * v ≡ dx = to_≡ (linear (multiple dx (of_≡ hi)) (reify atom)) in
+    let gw₂ : b * u + c * v ≡ dy = to_≡ (linear (multiple dy (of_≡ hi)) (reify atom)) in
+    let gw₁' : a' * u' + b' * v' ≡ dx = to_≡ (linear (multiple dx (of_≡ hi')) (reify atom)) in
+    let gw₂' : b' * u' + c' * v' ≡ dy = to_≡ (linear (multiple dy (of_≡ hi')) (reify atom)) in
+    let qd : q ≡ u * dx + v * dy = to_≡ (linear tt (reify atom)) in
+    let qd' : q' ≡ u' * dx + v' * dy = to_≡ (linear tt (reify atom)) in
+    -- G(w) = q, G'(w') = q'
+    let Gw : a * u * u + whole 2 * b * u * v + c * v * v ≡ q =
+      to_≡ (linear (of_≡ qd & multiple u (of_≡ gw₁) & multiple v (of_≡ gw₂)) (reify atom)) in
+    let Gw' : a' * u' * u' + whole 2 * b' * u' * v' + c' * v' * v' ≡ q' =
+      to_≡ (linear (of_≡ qd' & multiple u' (of_≡ gw₁') & multiple v' (of_≡ gw₂')) (reify atom)) in
+    let q0' : 𝟘 ≤ q' = linear (of_≡ Gw' & pd2 a' b' c' u' v' k' hk' k0' D0') (reify atom) in
+    -- q' ≥ 2 w · d − G'(w) at w = G⁻¹ d, and q ≥ 2 w' · d − G(w')
+    let p1 = pd2 a' b' c' (u - u') (v - v') k' hk' k0' D0' in
+    let p2 = pd2 a b c (u' - u) (v' - v) k hk k0 D0 in
+    let low : whole 2 * q - (a' * u * u + whole 2 * b' * u * v + c' * v * v) ≤ q' =
+      linear (p1 & of_≡ qd & of_≡ qd' & of_≡ Gw' & multiple u (of_≡ gw₁') & multiple v (of_≡ gw₂')) (reify atom) in
+    let high : whole 2 * q' - (a * u' * u' + whole 2 * b * u' * v' + c * v' * v') ≤ q =
+      linear (p2 & of_≡ qd & of_≡ qd' & of_≡ Gw & multiple u' (of_≡ gw₁) & multiple v' (of_≡ gw₂)) (reify atom) in
+    let c1 = close u v in
+    let c2 = close u' v' in
+    let G' = a * u' * u' + whole 2 * b * u' * v' + c * v' * v' in
+    let g0 : 𝟘 ≤ G' = pd2 a b c u' v' k hk k0 D0 in
+    let gq : (𝟙 - ρ) * G' ≤ q' = linear (c2 & of_≡ Gw') (reify atom) in
+    let ρG : 𝟘 ≤ ρ * G' = linear (ρ0 ✕ g0) (reify atom) in
+    let g4 : 𝟘 ≤ 𝟙 / 4 - ρ = linear ρ4 (reify atom) in
+    let G43 : G' ≤ whole 4 / 3 * q' = linear (gq & g4 ✕ g0) (reify atom) in
+    let ρq : 𝟘 ≤ ρ * q' = linear (ρ0 ✕ q0') (reify atom) in
+    let g43 : 𝟘 ≤ whole 4 / 3 * q' - G' = linear G43 (reify atom) in
+    let up : q' * (𝟙 - whole 4 / 3 * ρ) ≤ q = linear (high & c2 & of_≡ Gw' & ρ0 ✕ g43) (reify atom) in
+    let gu : 𝟘 ≤ q - q' * (𝟙 - whole 4 / 3 * ρ) = linear up (reify atom) in
+    let r2 : 𝟘 ≤ 𝟙 + whole 2 * ρ = linear ρ0 (reify atom) in
+    let q0 : 𝟘 ≤ q = linear (of_≡ Gw & pd2 a b c u v k hk k0 D0) (reify atom) in
+    let hi : q' - q ≤ whole 2 * ρ * q = linear (gu ✕ r2 & ρq ✕ g4) (reify atom) in
+    let lo : whole 2 * ρ * q ≤ q' - q + whole 2 * ρ * q + whole 2 * ρ * q =
+      linear (low & c1 & of_≡ Gw & multiple ρ (of_≡ Gw) & ρ0 ✕ q0) (reify atom) in
+    linear (hi & lo) (reify atom)
+
+-- The axis' share of the conic: the form L s² + C t² (s = d · e, t = d × e) with the axis turned
+-- and stretched to e' = (1 + α) e + β e⊥, |e'|² = 1 + ν, moves by (ν − β²) q, a first-order term
+-- 2 (1 + α) β s t (L − C) that Cauchy and Schwarz bound by κ q when β² (L − C)² ≤ κ² L C, and
+-- β² (L t² + C s²): with L ≤ 2 C and β² C ≤ τ L, at most (ν₀ + 3 b₀ + 2 κ + τ) q in all.
+pub axis_turn : (L C s t α β ν ν₀ b₀ κ τ : ℝ) → 𝟘 ≤ L → 𝟘 ≤ C → L ≤ whole 2 * C
+    → (𝟙 + α) * (𝟙 + α) + β * β ≡ 𝟙 + ν → ν ≤± ν₀ → ν₀ ≤ 𝟙 / 2
+    → β * β ≤ b₀ → 𝟘 ≤ κ → β * β * ((L - C) * (L - C)) ≤ κ * κ * (L * C) → 𝟘 ≤ τ → β * β * C ≤ τ * L
+    → let q = L * s * s + C * t * t in
+      let s' = s * (𝟙 + α) + t * β in
+      let t' = (𝟙 + α) * t - β * s in
+      (L * s' * s' + C * t' * t') - q ≤± (ν₀ + whole 3 * b₀ + whole 2 * κ + τ) * q
+unfolding follows
+axis_turn L C s t α β ν ν₀ b₀ κ τ L0 C0 LC hn hν ν2 hb κ0 hκ τ0 hτ =
+    let q = L * s * s + C * t * t in
+    let s' = s * (𝟙 + α) + t * β in
+    let t' = (𝟙 + α) * t - β * s in
+    let q0 : 𝟘 ≤ q = linear (L0 ✕ square s & C0 ✕ square t) (reify atom) in
+    let split : (L * s' * s' + C * t' * t') - q
+        ≡ (ν - β * β) * q + whole 2 * (𝟙 + α) * β * (s * t) * (L - C) + β * β * (L * t * t + C * s * s) =
+      to_≡ (linear (multiple q (of_≡ hn)) (reify atom)) in
+    let qq : q ≤± q = linear q0 (reify atom) in
+    let νq = ≤±-mul _ _ _ _ hν qq in
+    let B0 : 𝟘 ≤ β * β = square β in
+    let gb : 𝟘 ≤ b₀ - β * β = linear hb (reify atom) in
+    let b0 : 𝟘 ≤ b₀ = linear (hb & B0) (reify atom) in
+    let a2 : (𝟙 + α) * (𝟙 + α) ≤ whole 3 / 2 = linear (of_≡ hn & B0 & hν & ν2) (reify atom) in
+    -- the first-order term
+    let st2 : 𝟘 ≤ (s * t) * (s * t) = square (s * t) in
+    let lc : 𝟘 ≤ L * C = linear (L0 ✕ C0) (reify atom) in
+    let P0 : 𝟘 ≤ whole 4 * ((𝟙 + α) * (𝟙 + α)) * ((s * t) * (s * t)) = linear (square (𝟙 + α) ✕ st2) (reify atom) in
+    let gκ : 𝟘 ≤ κ * κ * (L * C) - β * β * ((L - C) * (L - C)) = linear hκ (reify atom) in
+    let f1 : β * β * ((L - C) * (L - C)) * (whole 4 * ((𝟙 + α) * (𝟙 + α)) * ((s * t) * (s * t)))
+        ≤ κ * κ * (L * C) * (whole 4 * ((𝟙 + α) * (𝟙 + α)) * ((s * t) * (s * t))) = linear (gκ ✕ P0) (reify atom) in
+    let kl : 𝟘 ≤ κ * κ * (L * C) = linear (square κ ✕ lc) (reify atom) in
+    let KL : 𝟘 ≤ κ * κ * (L * C) * ((s * t) * (s * t)) = linear (kl ✕ st2) (reify atom) in
+    let g32 : 𝟘 ≤ whole 3 / 2 - (𝟙 + α) * (𝟙 + α) = linear a2 (reify atom) in
+    let f2 : κ * κ * (L * C) * (whole 4 * ((𝟙 + α) * (𝟙 + α)) * ((s * t) * (s * t)))
+        ≤ whole 6 * (κ * κ * (L * C) * ((s * t) * (s * t))) = linear (g32 ✕ KL) (reify atom) in
+    let f3 : whole 4 * (L * C) * ((s * t) * (s * t)) ≤ q * q = linear (square (L * s * s - C * t * t)) (reify atom) in
+    let gq : 𝟘 ≤ q * q - whole 4 * (L * C) * ((s * t) * (s * t)) = linear f3 (reify atom) in
+    let f4 : κ * κ * (whole 4 * (L * C) * ((s * t) * (s * t))) ≤ κ * κ * (q * q) = linear (square κ ✕ gq) (reify atom) in
+    let F1 = whole 2 * (𝟙 + α) * β * (s * t) * (L - C) in
+    let kq : 𝟘 ≤ whole 2 * κ * q = linear (κ0 ✕ q0) (reify atom) in
+    let fb : F1 ≤± whole 2 * κ * q = by_squares (kq, linear (f1 & f2 & f4 & square κ ✕ (square q)) (reify atom)) in
+    -- the second-order terms
+    let BT : 𝟘 ≤ β * β * (t * t) = linear (B0 ✕ square t) (reify atom) in
+    let g2c : 𝟘 ≤ whole 2 * C - L = linear LC (reify atom) in
+    let s1 : β * β * (L * t * t) ≤ whole 2 * (β * β * (C * t * t)) = linear (g2c ✕ BT) (reify atom) in
+    let Ct : 𝟘 ≤ C * t * t = linear (C0 ✕ square t) (reify atom) in
+    let s2 : β * β * (C * t * t) ≤ b₀ * (C * t * t) = linear (gb ✕ Ct) (reify atom) in
+    let Ls : 𝟘 ≤ L * s * s = linear (L0 ✕ square s) (reify atom) in
+    let s3 : b₀ * (C * t * t) ≤ b₀ * q = linear (b0 ✕ Ls) (reify atom) in
+    let gτ : 𝟘 ≤ τ * L - β * β * C = linear hτ (reify atom) in
+    let s4 : β * β * (C * s * s) ≤ τ * (L * s * s) = linear (gτ ✕ square s) (reify atom) in
+    let s5 : τ * (L * s * s) ≤ τ * q = linear (τ0 ✕ Ct) (reify atom) in
+    let s6 : β * β * q ≤ b₀ * q = linear (gb ✕ q0) (reify atom) in
+    let lt : 𝟘 ≤ L * t * t + C * s * s = linear (L0 ✕ square t & C0 ✕ square s) (reify atom) in
+    let s7 : 𝟘 ≤ β * β * (L * t * t + C * s * s) = linear (B0 ✕ lt) (reify atom) in
+    linear (of_≡ split & νq & fb & s1 & s2 & s3 & s4 & s5 & s6 & s7 & B0 ✕ q0) (reify atom)
+
+-- The conic's share in two steps: the rows' (`gram_perturb`, `inverse_perturb`: the exact form of
+-- the float rows within 2 ρ of the spec's) and the eigen pipeline's (`axis_turn`, `weights_near`:
+-- the float axis and weights within η_e of the exact form of the float rows).
+pub conic_compose : (q q_f q' ρ η_e : ℝ) → 𝟘 ≤ q → 𝟘 ≤ ρ → 𝟘 ≤ η_e
+    → q_f - q ≤± whole 2 * ρ * q → q' - q_f ≤± η_e * q_f
+    → q' - q ≤± (whole 2 * ρ + η_e * (𝟙 + whole 2 * ρ)) * q
+unfolding follows
+conic_compose q q_f q' ρ η_e q0 ρ0 η0 h1 h2 =
+    let qf : q_f ≤± (𝟙 + whole 2 * ρ) * q = linear (h1 & q0 & ρ0 ✕ q0) (reify atom) in
+    let ee : η_e ≤± η_e = linear η0 (reify atom) in
+    let m = ≤±-mul _ _ _ _ ee qf in
+    linear (h1 & h2 & m) (reify atom)
+
+-- The rows' share whole: rows a, b within δ of the spec's A, B (|a − A|² + |b − B|² ≤ δ², any
+-- dilation p within 2⁻⁵² of 0.3) give conics (the inverse Gram forms at d) within 2 ρ of each
+-- other, ρ = 2 δ + 4 δ² + 2⁻⁵⁰, when ρ ≤ 1/4. k, i (k', i') are the inverses of G₁₁ and det G.
+pub rows_share : (a b A B : Vec) (p δ k k' i i' dx dy : ℝ) → 𝟘 ≤ δ
+    → (a.x - A.x) * (a.x - A.x) + (a.y - A.y) * (a.y - A.y) + (a.z - A.z) * (a.z - A.z)
+      + (b.x - B.x) * (b.x - B.x) + (b.y - B.y) * (b.y - B.y) + (b.z - B.z) * (b.z - B.z) ≤ δ * δ
+    → p - whole 3 / 10 ≤± bit 52
+    → whole 2 * δ + whole 4 * (δ * δ) + bit 50 ≤ 𝟙 / 4
+    → let g₁ = A · A + whole 3 / 10 in
+      let g₂ = A · B in
+      let g₃ = B · B + whole 3 / 10 in
+      let f₁ = a · a + p in
+      let f₂ = a · b in
+      let f₃ = b · b + p in
+      g₁ * k ≡ 𝟙 → 𝟘 ≤ k → f₁ * k' ≡ 𝟙 → 𝟘 ≤ k'
+    → i * (g₁ * g₃ - g₂ * g₂) ≡ 𝟙 → i' * (f₁ * f₃ - f₂ * f₂) ≡ 𝟙 → 𝟘 ≤ i → 𝟘 ≤ i'
+    → let q = i * (g₃ * dx * dx - whole 2 * g₂ * dx * dy + g₁ * dy * dy) in
+      let q' = i' * (f₃ * dx * dx - whole 2 * f₂ * dx * dy + f₁ * dy * dy) in
+      q' - q ≤± whole 2 * (whole 2 * δ + whole 4 * (δ * δ) + bit 50) * q
+unfolding follows
+rows_share a b A B p δ k k' i i' dx dy δ0 hc hp small hk k0 hk' k0' hi hi' i0 i0' =
+    let ρ = whole 2 * δ + whole 4 * (δ * δ) + bit 50 in
+    let ρ0 : 𝟘 ≤ ρ = linear (δ0 & square δ) (reify atom) in
+    let close : (u v : ℝ) → ((a · a + p) * u * u + whole 2 * (a · b) * u * v + (b · b + p) * v * v)
+        - ((A · A + whole 3 / 10) * u * u + whole 2 * (A · B) * u * v + (B · B + whole 3 / 10) * v * v)
+        ≤± ρ * ((A · A + whole 3 / 10) * u * u + whole 2 * (A · B) * u * v + (B · B + whole 3 / 10) * v * v) =
+      λ u v. linear (gram_perturb a b A B u v δ p δ0 hc hp) (reify atom) in
+    inverse_perturb (A · A + whole 3 / 10) (A · B) (B · B + whole 3 / 10) (a · a + p) (a · b) (b · b + p)
+      i i' k k' ρ dx dy hk k0 hk' k0' hi hi' i0 i0' ρ0 small close
+
+-- The weights' share and the eigen pipeline's whole: with the axis turned as in `axis_turn`
+-- (share a) and the weights L', C' within ℓ of L, C relatively, the float form moves by
+-- a + ℓ (1 + a) of the exact one.
+pub eigen_compose : (L C L' C' s t s' t' a ℓ : ℝ) → 𝟘 ≤ L → 𝟘 ≤ C → 𝟘 ≤ a → 𝟘 ≤ ℓ
+    → L' - L ≤± ℓ * L → C' - C ≤± ℓ * C
+    → (L * s' * s' + C * t' * t') - (L * s * s + C * t * t) ≤± a * (L * s * s + C * t * t)
+    → (L' * s' * s' + C' * t' * t') - (L * s * s + C * t * t) ≤± (a + ℓ * (𝟙 + a)) * (L * s * s + C * t * t)
+unfolding follows
+eigen_compose L C L' C' s t s' t' a ℓ L0 C0 a0 ℓ0 hL hC ha =
+    let q = L * s * s + C * t * t in
+    let q₁ = L * s' * s' + C * t' * t' in
+    let q0 : 𝟘 ≤ q = linear (L0 ✕ square s & C0 ✕ square t) (reify atom) in
+    let ls : s' * s' ≤± s' * s' = linear (square s') (reify atom) in
+    let ct : t' * t' ≤± t' * t' = linear (square t') (reify atom) in
+    let m1 = ≤±-mul _ _ _ _ hL ls in
+    let m2 = ≤±-mul _ _ _ _ hC ct in
+    let wq : (L' * s' * s' + C' * t' * t') - q₁ ≤± ℓ * q₁ = linear (m1 & m2) (reify atom) in
+    let h0 : 𝟘 ≤ 𝟙 / 2 * a = linear a0 (reify atom) in
+    let h1 : q₁ - q ≤± whole 2 * (𝟙 / 2 * a) * q = linear ha (reify atom) in
+    let r = conic_compose q q₁ (L' * s' * s' + C' * t' * t') (𝟙 / 2 * a) ℓ q0 h0 ℓ0 h1 wq in
+    linear r (reify atom)
+
+-- `axis_turn` for a float axis e' = e + δ against a unit eigenvector e, |δ|² ≤ θ², ||e'|² − 1| ≤ ν₀,
+-- and weights with C ≤ r² L, 2 ≤ r² (β² ≤ θ², κ = θ r, τ = θ² r²): the form moves by at most
+-- (ν₀ + 3 θ² + 2 θ r + θ² r²) of itself.
+pub axis_share : (L C ex ey δx δy θ r ν₀ dx dy : ℝ) → 𝟘 ≤ L → 𝟘 ≤ C → L ≤ whole 2 * C
+    → ex * ex + ey * ey ≡ 𝟙 → δx * δx + δy * δy ≤ θ * θ → 𝟘 ≤ θ → 𝟘 ≤ r
+    → (ex + δx) * (ex + δx) + (ey + δy) * (ey + δy) - 𝟙 ≤± ν₀ → ν₀ ≤ 𝟙 / 2
+    → C ≤ r * r * L → whole 2 ≤ r * r
+    → let s = dx * ex + dy * ey in
+      let t = dy * ex - dx * ey in
+      let s' = dx * (ex + δx) + dy * (ey + δy) in
+      let t' = dy * (ex + δx) - dx * (ey + δy) in
+      (L * s' * s' + C * t' * t') - (L * s * s + C * t * t)
+        ≤± (ν₀ + whole 3 * (θ * θ) + whole 2 * (θ * r) + θ * θ * (r * r)) * (L * s * s + C * t * t)
+unfolding follows
+axis_share L C ex ey δx δy θ r ν₀ dx dy L0 C0 LC n hδ θ0 r0 hν ν2 Cr r2 =
+    let s = dx * ex + dy * ey in
+    let t = dy * ex - dx * ey in
+    let α = δx * ex + δy * ey in
+    let β = δy * ex - δx * ey in
+    let ν = (ex + δx) * (ex + δx) + (ey + δy) * (ey + δy) - 𝟙 in
+    let hn : (𝟙 + α) * (𝟙 + α) + β * β ≡ 𝟙 + ν =
+      to_≡ (linear (of_≡ n & multiple (δx * δx + δy * δy) (of_≡ n) & multiple (whole 2 * α) (of_≡ n)
+        & multiple α (of_≡ n)) (reify atom)) in
+    let es : dx * (ex + δx) + dy * (ey + δy) ≡ s * (𝟙 + α) + t * β =
+      to_≡ (linear (multiple (dx * δx + dy * δy) (of_≡ n)) (reify atom)) in
+    let et : dy * (ex + δx) - dx * (ey + δy) ≡ (𝟙 + α) * t - β * s =
+      to_≡ (linear (multiple (dy * δx - dx * δy) (of_≡ n)) (reify atom)) in
+    let bb : β * β ≤ θ * θ =
+      linear (hδ & square α & multiple (δx * δx + δy * δy) (of_≡ n)) (reify atom) in
+    let κ0 : 𝟘 ≤ θ * r = linear (θ0 ✕ r0) (reify atom) in
+    let B0 : 𝟘 ≤ β * β = square β in
+    let gb : 𝟘 ≤ θ * θ - β * β = linear bb (reify atom) in
+    let gC : 𝟘 ≤ r * r * L - C = linear Cr (reify atom) in
+    let LC0 : 𝟘 ≤ L * C = linear (L0 ✕ C0) (reify atom) in
+    -- (L − C)² ≤ r² L C: C² ≤ r² L C and L² ≤ 2 L C
+    let g2C : 𝟘 ≤ whole 2 * C - L = linear LC (reify atom) in
+    let sq : (L - C) * (L - C) ≤ r * r * (L * C) = linear (gC ✕ C0 & g2C ✕ L0) (reify atom) in
+    let gsq : 𝟘 ≤ r * r * (L * C) - (L - C) * (L - C) = linear sq (reify atom) in
+    let k1 : β * β * ((L - C) * (L - C)) ≤ θ * θ * ((L - C) * (L - C)) = linear (gb ✕ square (L - C)) (reify atom) in
+    let k2 : θ * θ * ((L - C) * (L - C)) ≤ θ * θ * (r * r * (L * C)) = linear (square θ ✕ gsq) (reify atom) in
+    let hκ : β * β * ((L - C) * (L - C)) ≤ (θ * r) * (θ * r) * (L * C) = linear (k1 & k2) (reify atom) in
+    let τ0 : 𝟘 ≤ θ * θ * (r * r) = linear (square θ ✕ square r) (reify atom) in
+    let t1 : β * β * C ≤ θ * θ * C = linear (gb ✕ C0) (reify atom) in
+    let t2 : θ * θ * C ≤ θ * θ * (r * r) * L = linear (square θ ✕ gC) (reify atom) in
+    let hτ : β * β * C ≤ θ * θ * (r * r) * L = linear (t1 & t2) (reify atom) in
+    let at = axis_turn L C s t α β ν ν₀ (θ * θ) (θ * r) (θ * θ * (r * r)) L0 C0 LC hn hν ν2 bb κ0 hκ τ0 hτ in
+    let sa = dx * (ex + δx) + dy * (ey + δy) in
+    let sb = s * (𝟙 + α) + t * β in
+    let ta = dy * (ex + δx) - dx * (ey + δy) in
+    let tb = (𝟙 + α) * t - β * s in
+    linear (at & multiple (L * (sa + sb)) (of_≡ es) & multiple (C * (ta + tb)) (of_≡ et)) (reify atom)
+
+-- The conic's share with every constant explicit (no floats): the spec's rows A, B and the float
+-- rows a, b within δ_r (`rows_share`, ρ = 2 δ_r + 4 δ_r² + 2⁻⁵⁰ ≤ 1/4); the exact eigen data of the
+-- float rows' Gram matrix (unit e, λ₁, λ₂, weights L = 1/λ₁, C = 1/λ₂; `eigen_distance`); a float
+-- axis e + δ (`axis_share`: θ, ν₀, r) and float weights L', C' within ℓ: the float form is within
+-- η = 2 ρ + η_e (1 + 2 ρ) of the spec's conic q, η_e = η_a + ℓ (1 + η_a),
+-- η_a = ν₀ + 3 θ² + 2 θ r + θ² r².
+pub conic_of_parts : (a b A B : Vec) (p δr k k' i i' ex ey λ₁ λ₂ L C L' C' δx δy θ r ν₀ ℓ dx dy : ℝ)
+    → 𝟘 ≤ δr
+    → (a.x - A.x) * (a.x - A.x) + (a.y - A.y) * (a.y - A.y) + (a.z - A.z) * (a.z - A.z)
+      + (b.x - B.x) * (b.x - B.x) + (b.y - B.y) * (b.y - B.y) + (b.z - B.z) * (b.z - B.z) ≤ δr * δr
+    → p - whole 3 / 10 ≤± bit 52
+    → whole 2 * δr + whole 4 * (δr * δr) + bit 50 ≤ 𝟙 / 4
+    → let g₁ = A · A + whole 3 / 10 in
+      let g₂ = A · B in
+      let g₃ = B · B + whole 3 / 10 in
+      let f₁ = a · a + p in
+      let f₂ = a · b in
+      let f₃ = b · b + p in
+      g₁ * k ≡ 𝟙 → 𝟘 ≤ k → f₁ * k' ≡ 𝟙 → 𝟘 ≤ k'
+    → i * (g₁ * g₃ - g₂ * g₂) ≡ 𝟙 → i' * (f₁ * f₃ - f₂ * f₂) ≡ 𝟙 → 𝟘 ≤ i → 𝟘 ≤ i'
+    → ex * ex + ey * ey ≡ 𝟙 → f₁ * ex + f₂ * ey ≡ λ₁ * ex → f₂ * ex + f₃ * ey ≡ λ₁ * ey
+    → λ₁ + λ₂ ≡ f₁ + f₃ → λ₁ * λ₂ ≡ f₁ * f₃ - f₂ * f₂ → L * λ₁ ≡ 𝟙 → C * λ₂ ≡ 𝟙
+    → 𝟘 ≤ L → 𝟘 ≤ C → L ≤ whole 2 * C
+    → δx * δx + δy * δy ≤ θ * θ → 𝟘 ≤ θ → 𝟘 ≤ r
+    → (ex + δx) * (ex + δx) + (ey + δy) * (ey + δy) - 𝟙 ≤± ν₀ → ν₀ ≤ 𝟙 / 2
+    → C ≤ r * r * L → whole 2 ≤ r * r
+    → 𝟘 ≤ ℓ → L' - L ≤± ℓ * L → C' - C ≤± ℓ * C
+    → let q = i * (g₃ * dx * dx - whole 2 * g₂ * dx * dy + g₁ * dy * dy) in
+      let ρ = whole 2 * δr + whole 4 * (δr * δr) + bit 50 in
+      let ηa = ν₀ + whole 3 * (θ * θ) + whole 2 * (θ * r) + θ * θ * (r * r) in
+      let ηe = ηa + ℓ * (𝟙 + ηa) in
+      let s' = dx * (ex + δx) + dy * (ey + δy) in
+      let t' = dy * (ex + δx) - dx * (ey + δy) in
+      (L' * s' * s' + C' * t' * t') - q ≤± (whole 2 * ρ + ηe * (𝟙 + whole 2 * ρ)) * q
+unfolding follows
+conic_of_parts a b A B p δr k k' i i' ex ey λ₁ λ₂ L C L' C' δx δy θ r ν₀ ℓ dx dy
+    δ0 hc hp small hk k0 hk' k0' hi hi' i0 i0' n e1 e2 tr det hL hC L0 C0 LC hδ θ0 r0 hν ν2 Cr r2 ℓ0 wL wC =
+    let g₁ = A · A + whole 3 / 10 in
+    let g₂ = A · B in
+    let g₃ = B · B + whole 3 / 10 in
+    let f₁ = a · a + p in
+    let f₂ = a · b in
+    let f₃ = b · b + p in
+    let q = i * (g₃ * dx * dx - whole 2 * g₂ * dx * dy + g₁ * dy * dy) in
+    let qf = i' * (f₃ * dx * dx - whole 2 * f₂ * dx * dy + f₁ * dy * dy) in
+    let ρ = whole 2 * δr + whole 4 * (δr * δr) + bit 50 in
+    let ηa = ν₀ + whole 3 * (θ * θ) + whole 2 * (θ * r) + θ * θ * (r * r) in
+    let s = dx * ex + dy * ey in
+    let t = dy * ex - dx * ey in
+    let s' = dx * (ex + δx) + dy * (ey + δy) in
+    let t' = dy * (ex + δx) - dx * (ey + δy) in
+    -- q ≥ 0: g₁ (adjugate form) = (g₁ dy − g₂ dx)² + det dx², det ≥ 0
+    let D = g₁ * g₃ - g₂ * g₂ in
+    let D0 : 𝟘 ≤ D = linear (of_≡ hi & i0 ✕ square D & multiple D (of_≡ hi)) (reify atom) in
+    let adj = g₃ * dx * dx - whole 2 * g₂ * dx * dy + g₁ * dy * dy in
+    let la : g₁ * adj ≡ (g₁ * dy - g₂ * dx) * (g₁ * dy - g₂ * dx) + D * (dx * dx) = to_≡ (linear tt (reify atom)) in
+    let ga : 𝟘 ≤ g₁ * adj = linear (of_≡ la & square (g₁ * dy - g₂ * dx) & D0 ✕ square dx) (reify atom) in
+    let a0 : 𝟘 ≤ adj = linear (k0 ✕ ga & multiple adj (of_≡ hk)) (reify atom) in
+    let q0 : 𝟘 ≤ q = linear (i0 ✕ a0) (reify atom) in
+    let ρ0 : 𝟘 ≤ ρ = linear (δ0 & square δr) (reify atom) in
+    -- the rows' share
+    let rs = rows_share a b A B p δr k k' i i' dx dy δ0 hc hp small hk k0 hk' k0' hi hi' i0 i0' in
+    let h1 : qf - q ≤± whole 2 * ρ * q = linear rs (reify atom) in
+    -- the exact conic of the float rows is L s² + C t²
+    let ed = eigen_distance f₁ f₂ f₃ ex ey λ₁ λ₂ L C i' dx dy n e1 e2 tr det hi' hL hC in
+    -- the eigen pipeline's share
+    let ax = axis_share L C ex ey δx δy θ r ν₀ dx dy L0 C0 LC n hδ θ0 r0 hν ν2 Cr r2 in
+    let θθ : 𝟘 ≤ θ * θ = square θ in
+    let ηa0 : 𝟘 ≤ ηa = linear (hν & θθ & θ0 ✕ r0 & θθ ✕ square r) (reify atom) in
+    let ec = eigen_compose L C L' C' s t s' t' ηa ℓ L0 C0 ηa0 ℓ0 wL wC ax in
+    let ηe0 : 𝟘 ≤ ηa + ℓ * (𝟙 + ηa) = linear (ηa0 & ℓ0 ✕ ηa0 & ℓ0) (reify atom) in
+    let h2 : (L' * s' * s' + C' * t' * t') - qf ≤± (ηa + ℓ * (𝟙 + ηa)) * qf =
+      linear (ec & of_≡ ed & multiple (ηa + ℓ * (𝟙 + ηa)) (of_≡ ed)) (reify atom) in
+    conic_compose q qf (L' * s' * s' + C' * t' * t') ρ (ηa + ℓ * (𝟙 + ηa)) q0 ρ0 ηe0 h1 h2
+
 -- The literal 0.09.
 pub nine_hundredths : real (of_bits binary64 4591149604126578442) ≡ rat (3242591731706757 // 36028797018963968)
 unfolding val
@@ -714,3 +1092,261 @@ mod _ where
       let al_is : splat.along ≡ known.div-7.result = cc in
       let ac_is : splat.across ≡ known.div-8.result = cc in
       rw (al_is, ac_is) (LC.1, WT.0, linear LC.4 (reify atom), LC.5, WT.1, WT.2)
+
+
+  -- The centre share from magnitudes: with fx, fy ≤ F, |cx|, |cy| ≤ K', every coordinate of the
+  -- Gaussian's position and of the camera's shift within P, and depth m.z ≥ N, where
+  -- (11/4) P ≤ K N, the centre as found is within (6 · 2⁻⁵³ + 2⁻⁶⁰)(F K + K') + 2⁻⁴⁹ of the spec's
+  -- (`ratio_tight`, `centre_tight`): |u| ≤ |m.x| / m.z ≤ K, |m.x| ≤ |right| |pos| + |shift.x|.
+  pub centre_of_magnitudes {𝓁} : (F P N K K' : ℝ) (known : needs.project-project-at-returns-clause-form {𝓁})
+      (s : Splat) → project known.args.camera.now known.args.degree known.args.g s
+      → real known.args.camera.now.fx ≤ F → real known.args.camera.now.fy ≤ F
+      → abs (real known.args.camera.now.cx) ≤ K' → abs (real known.args.camera.now.cy) ≤ K'
+      → real known.args.g.pos.x ≤± P → real known.args.g.pos.y ≤± P → real known.args.g.pos.z ≤± P
+      → real known.args.camera.now.shift.x ≤± P → real known.args.camera.now.shift.y ≤± P
+      → 𝟘 ≤ P → 𝟘 < N → 𝟘 ≤ K → N ≤ (seen known.args.camera.now (vector known.args.g.pos)).z
+      → whole 11 / 4 * P ≤ K * N
+      → (real known.sub-x.result - s.x ≤± (whole 6 * bit 53 + bit 60) * (F * K + K') + bit 49)
+        × (real known.sub-y.result - s.y ≤± (whole 6 * bit 53 + bit 60) * (F * K + K') + bit 49)
+  unfolding project fits
+  centre_of_magnitudes F P N K K' known s proj fxF fyF cxK cyK px py pz tx ty P0 N0 K0 deep room =
+      let c = known.args.camera.now in
+      let g = known.args.g in
+      let tame = known.requires.0 in
+      let rg = known.ranges in
+      let M = known.seen-m.result in
+      let fa = known.seen-m.ensures.faithful in
+      let co = known.seen-m.ensures.coords in
+      let m = seen c (vector g.pos) in
+      let above = le_false _ (of_bits binary64 4596373779694328218) co.2.0 tt known.if-z-le.is in
+      let low' : whole 1 / 5 ≤ real M.z = linear (above & of_≡ fifth_value) (reify atom) in
+      let zc = ≤±_of_abs-≤ _ _ co.2.2 in
+      let low : whole 1 / 8 ≤ m.z = linear (zc & low') (reify atom) in
+      let az : abs m.z ≤ m.z = abs-≤ _ _ (linear low (reify atom)) in
+      let hx : real M.x - m.x ≤± bit 53 * abs m.x + bit 78 = linear (≤±_of_abs-≤ _ _ fa.0.1) (reify atom) in
+      let hy : real M.y - m.y ≤± bit 53 * abs m.y + bit 78 = linear (≤±_of_abs-≤ _ _ fa.1.1) (reify atom) in
+      let hz : real M.z - m.z ≤± bit 53 * m.z + bit 78 = linear (≤±_of_abs-≤ _ _ fa.2.1 & az) (reify atom) in
+      let (u, hu, (v, hv, (_, _, (_, _, (_, _, (_, _, (_, _, (_, made)))))))) = proj in
+      let fF : real known.cast.result ≡ real c.fx =
+        ap real (widened_same c.fx _ rg.camera-fx.0 tame.4.0 known.cast.ensures.value) in
+      let fG : real known.cast-2.result ≡ real c.fy =
+        ap real (widened_same c.fy _ rg.camera-fy.0 tame.6.0 known.cast-2.ensures.value) in
+      let fC : real known.cast-3.result ≡ real c.cx =
+        ap real (widened_same c.cx _ rg.camera-cx.0 tame.8.0 known.cast-3.ensures.value) in
+      let fD : real known.cast-4.result ≡ real c.cy =
+        ap real (widened_same c.cy _ rg.camera-cy.0 tame.9.0 known.cast-4.ensures.value) in
+      let Fx : Good known.cast.result =
+        (subst IsFinite (sym (widened_same c.fx _ rg.camera-fx.0 tame.4.0 known.cast.ensures.value)) tame.4.0,
+         known.cast.range.0) in
+      let Fy : Good known.cast-2.result =
+        (subst IsFinite (sym (widened_same c.fy _ rg.camera-fy.0 tame.6.0 known.cast-2.ensures.value)) tame.6.0,
+         known.cast-2.range.0) in
+      let Cx : Good known.cast-3.result =
+        (subst IsFinite (sym (widened_same c.cx _ rg.camera-cx.0 tame.8.0 known.cast-3.ensures.value)) tame.8.0,
+         known.cast-3.range.0) in
+      let Cy : Good known.cast-4.result =
+        (subst IsFinite (sym (widened_same c.cy _ rg.camera-cy.0 tame.9.0 known.cast-4.ensures.value)) tame.9.0,
+         known.cast-4.range.0) in
+      let wide : whole 1 ≤ whole c.width = whole_mono ℝ _ _ tame.0 in
+      let tall : whole 1 ≤ whole c.height = whole_mono ℝ _ _ tame.2 in
+      let mostx : real c.fx ≤ whole 65536 = linear (≤±_of_abs-≤ _ _ tame.4.1) (reify atom) in
+      let mosty : real c.fy ≤ whole 65536 = linear (≤±_of_abs-≤ _ _ tame.6.1) (reify atom) in
+      let sfx : 𝟘 ≤ real c.fx = linear (wide & tame.5) (reify atom) in
+      let sfy : 𝟘 ≤ real c.fy = linear (tall & tame.7) (reify atom) in
+      let Mx : Good M.x = (fa.0.0, known.seen-m.range-x.0) in
+      let My : Good M.y = (fa.1.0, known.seen-m.range-y.0) in
+      let Mz : Good M.z = (fa.2.0, known.seen-m.range-z.0) in
+      let zpos : 𝟘 ≺ real M.z = linear low' (reify atom) in
+      let (κ, hκ) = inverse_of M.x M.z Mx Mz zpos in
+      let z0 : 𝟘 ≤ real M.z = linear low' (reify atom) in
+      let κ0 : 𝟘 ≤ κ = linear (of_≡ hκ & z0 ✕ square κ & multiple κ (of_≡ hκ)) (reify atom) in
+      let Ru = ratio_tight M.x M.z known.div.result m.x m.z u κ Mx Mz hx hz low low' co.0.1 hu κ0 hκ
+        known.div.ensures.value in
+      let Rv = ratio_tight M.y M.z known.div-2.result m.y m.z v κ My Mz hy hz low low' co.1.1 hv κ0 hκ
+        known.div-2.ensures.value in
+      let mpos : 𝟘 ≺ m.z = linear low (reify atom) in
+      let ub : u ≤± whole 229392 =
+        ≤±_cancel m.z u (whole 229392) mpos (linear (of_≡ hu & ≤±_of_abs-≤ _ _ co.0.1 & low) (reify atom)) in
+      let vb : v ≤± whole 229392 =
+        ≤±_cancel m.z v (whole 229392) mpos (linear (of_≡ hv & ≤±_of_abs-≤ _ _ co.1.1 & low) (reify atom)) in
+      let hh : real (of_bits binary64 4602678819172646912) ≡ whole 1 / 2 = to_≡ (linear (of_≡ half_lit) (reify atom)) in
+      let Xc = centre_tight known.cast.result known.div.result known.mul-21.result known.cast-3.result
+        known.add-10.result (of_bits binary64 4602678819172646912) known.sub-x.result (real c.fx) u (real c.cx)
+        Fx (Ru.0, known.div.range.0) known.mul-21.range.0 Cx known.add-10.range.0 (tt, tt) fF sfx mostx
+        (abs-≤ _ _ ub) Ru.1 fC tame.8.1 hh
+        known.mul-21.ensures.value known.add-10.ensures.value known.sub-x.ensures.value in
+      let Yc = centre_tight known.cast-2.result known.div-2.result known.mul-22.result known.cast-4.result
+        known.add-11.result (of_bits binary64 4602678819172646912) known.sub-y.result (real c.fy) v (real c.cy)
+        Fy (Rv.0, known.div-2.range.0) known.mul-22.range.0 Cy known.add-11.range.0 (tt, tt) fG sfy mosty
+        (abs-≤ _ _ vb) Rv.1 fD tame.9.1 hh
+        known.mul-22.ensures.value known.add-11.ensures.value known.sub-y.ensures.value in
+      -- |m.x|, |m.y| ≤ (11/4) P
+      let r = vector c.right in
+      let d = vector c.down in
+      let p = vector g.pos in
+      let pp : p · p ≤ whole 3 * (P * P) =
+        linear (≤±-mul _ _ _ _ px px & ≤±-mul _ _ _ _ py py & ≤±-mul _ _ _ _ pz pz) (reify atom) in
+      let rr : r · r ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tame.13) (reify atom) in
+      let dd : d · d ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tame.14) (reify atom) in
+      let p0 : 𝟘 ≤ p · p = linear (square p.x & square p.y & square p.z) (reify atom) in
+      let r0 : 𝟘 ≤ whole 3 * (P * P) - p · p = linear pp (reify atom) in
+      let g7 : 𝟘 ≤ 𝟙 + 𝟙 / 1024 - r · r = linear rr (reify atom) in
+      let g8 : 𝟘 ≤ 𝟙 + 𝟙 / 1024 - d · d = linear dd (reify atom) in
+      let lag : (u₁ u₂ u₃ : ℝ) → (u₁ * p.x + u₂ * p.y + u₃ * p.z) * (u₁ * p.x + u₂ * p.y + u₃ * p.z)
+          ≤ (u₁ * u₁ + u₂ * u₂ + u₃ * u₃) * (p · p) =
+        λ u₁ u₂ u₃. linear (square (u₁ * p.y - u₂ * p.x) & square (u₂ * p.z - u₃ * p.y) & square (u₃ * p.x - u₁ * p.z)) (reify atom) in
+      let P2 : 𝟘 ≤ P * P = square P in
+      let Q74 : 𝟘 ≤ whole 7 / 4 * P = linear P0 (reify atom) in
+      let rp : r · p ≤± whole 7 / 4 * P =
+        by_squares (Q74, linear (lag r.x r.y r.z & g7 ✕ p0 & pp & P2) (reify atom)) in
+      let dp : d · p ≤± whole 7 / 4 * P =
+        by_squares (Q74, linear (lag d.x d.y d.z & g8 ✕ p0 & pp & P2) (reify atom)) in
+      let mxb : m.x ≤± whole 11 / 4 * P = linear (rp & tx) (reify atom) in
+      let myb : m.y ≤± whole 11 / 4 * P = linear (dp & ty) (reify atom) in
+      let zN : 𝟘 ≤ m.z - N = linear deep (reify atom) in
+      let KN : K * N ≤ K * m.z = linear (zN ✕ K0) (reify atom) in
+      let uK : u ≤± K = ≤±_cancel m.z u K mpos (linear (of_≡ hu & mxb & room & KN) (reify atom)) in
+      let vK : v ≤± K = ≤±_cancel m.z v K mpos (linear (of_≡ hv & myb & room & KN) (reify atom)) in
+      let au = ≤±-abs u in
+      let av = ≤±-abs v in
+      let u0 : 𝟘 ≤ abs u = linear au (reify atom) in
+      let v0 : 𝟘 ≤ abs v = linear av (reify atom) in
+      let gu : 𝟘 ≤ K - abs u = linear (abs-≤ _ _ uK) (reify atom) in
+      let gv : 𝟘 ≤ K - abs v = linear (abs-≤ _ _ vK) (reify atom) in
+      let gF : 𝟘 ≤ F - real c.fx = linear fxF (reify atom) in
+      let gG : 𝟘 ≤ F - real c.fy = linear fyF (reify atom) in
+      let F0 : 𝟘 ≤ F = linear (fxF & sfx) (reify atom) in
+      let fu : real c.fx * abs u ≤ F * K = linear (gF ✕ u0 & F0 ✕ gu) (reify atom) in
+      let fv : real c.fy * abs v ≤ F * K = linear (gG ✕ v0 & F0 ✕ gv) (reify atom) in
+      let sxe : s.x ≡ real c.fx * u + real c.cx - 𝟙 / 2 = sym (ap (λ (q : Splat). q.x) made) in
+      let sye : s.y ≡ real c.fy * v + real c.cy - 𝟙 / 2 = sym (ap (λ (q : Splat). q.y) made) in
+      (linear (Xc.1 & of_≡ sxe & fu & cxK & u0 & sfx) (reify atom),
+       linear (Yc.1 & of_≡ sye & fv & cyK & v0 & sfy) (reify atom))
+
+  -- `form` from magnitudes and the conic share: `centre_of_magnitudes` gives δ for
+  -- `form_of_bounds`. `UnitAxis` and `Weights` are this goal's own proved clauses (`axis`,
+  -- `weights`); η, the conic's share, is the one hypothesis left that is not a magnitude.
+  pub form_of_magnitudes_given_conic {𝓁} : (F P N K K' η : ℝ)
+      (known : needs.project-project-at-returns-clause-form {𝓁}) (s : Splat)
+      → project known.args.camera.now known.args.degree known.args.g s
+      → real known.args.camera.now.fx ≤ F → real known.args.camera.now.fy ≤ F
+      → abs (real known.args.camera.now.cx) ≤ K' → abs (real known.args.camera.now.cy) ≤ K'
+      → real known.args.g.pos.x ≤± P → real known.args.g.pos.y ≤± P → real known.args.g.pos.z ≤± P
+      → real known.args.camera.now.shift.x ≤± P → real known.args.camera.now.shift.y ≤± P
+      → 𝟘 ≤ P → 𝟘 < N → 𝟘 ≤ K → N ≤ (seen known.args.camera.now (vector known.args.g.pos)).z
+      → whole 11 / 4 * P ≤ K * N
+      → (splat : project-Splat) → known.sub-x.result ≡ splat.x → known.sub-y.result ≡ splat.y
+      → UnitAxis splat → Weights splat → 𝟘 ≤ η
+      → let δ = (whole 6 * bit 53 + bit 60) * (F * K + K') + bit 49 in
+        η + whole 4 * δ * (𝟙 + η) + whole 16 * (δ * δ) ≤ qslack
+      → (px py : ℝ) → 𝟘 ≤ distance s px py
+      → let dx = px - s.x in
+        let dy = py - s.y in
+        let ex = real splat.ax in
+        let ey = real splat.ay in
+        real splat.along * (dx * ex + dy * ey) * (dx * ex + dy * ey)
+          + real splat.across * (dy * ex - dx * ey) * (dy * ex - dx * ey) - distance s px py
+          ≤± η * distance s px py
+      → QNear splat s px py
+  form_of_magnitudes_given_conic F P N K K' η known s proj fxF fyF cxK cyK px py pz tx ty P0 N0 K0 deep room
+      splat sx sy U W η0 budget X Y q0 shape =
+      let C = centre_of_magnitudes {𝓁} F P N K K' known s proj fxF fyF cxK cyK px py pz tx ty P0 N0 K0 deep room in
+      let δ = (whole 6 * bit 53 + bit 60) * (F * K + K') + bit 49 in
+      let F0 : 𝟘 ≤ F = linear (fxF & (≤±_of_abs-≤ _ _ known.requires.0.4.1) & known.requires.0.5 & whole_mono ℝ _ _ known.requires.0.0) (reify atom) in
+      let FK : 𝟘 ≤ F * K = linear (F0 ✕ K0) (reify atom) in
+      let δ0 : 𝟘 ≤ δ = linear (FK & cxK & ≤±-abs (real known.args.camera.now.cx)) (reify atom) in
+      let hx : real splat.x - s.x ≤± δ = linear (C.0 & of_≡ (ap real sx)) (reify atom) in
+      let hy : real splat.y - s.y ≤± δ = linear (C.1 & of_≡ (ap real sy)) (reify atom) in
+      form_of_bounds splat s X Y η δ U W η0 δ0 q0 shape hx hy budget
+
+  -- `form` from magnitudes and the conic's parts, every constant explicit: δ from the magnitudes
+  -- (`centre_of_magnitudes`), η from the rows' error δr, the axis' θ, ν₀, r and the weights' ℓ
+  -- (`conic_of_parts`), against the spec's conic written as i · (g₃ dx² − 2 g₂ dx dy + g₁ dy²)
+  -- for its rows A, B (as `project` defines `distance`). What is left of `form` is only to bound
+  -- δr, θ, ν₀, ℓ (and r) for the code's floats; δr is where `Axis`' 2⁻²⁸ blocks it (NOTES).
+  pub form_of_parts {𝓁} : (F P N K K' : ℝ) (A B a b : Vec)
+      (p δr k k' i i' ex ey λ₁ λ₂ L C δx δy θ r ν₀ ℓ : ℝ)
+      (known : needs.project-project-at-returns-clause-form {𝓁}) (s : Splat)
+      → project known.args.camera.now known.args.degree known.args.g s
+      → real known.args.camera.now.fx ≤ F → real known.args.camera.now.fy ≤ F
+      → abs (real known.args.camera.now.cx) ≤ K' → abs (real known.args.camera.now.cy) ≤ K'
+      → real known.args.g.pos.x ≤± P → real known.args.g.pos.y ≤± P → real known.args.g.pos.z ≤± P
+      → real known.args.camera.now.shift.x ≤± P → real known.args.camera.now.shift.y ≤± P
+      → 𝟘 ≤ P → 𝟘 < N → 𝟘 ≤ K → N ≤ (seen known.args.camera.now (vector known.args.g.pos)).z
+      → whole 11 / 4 * P ≤ K * N
+      → (splat : project-Splat) → known.sub-x.result ≡ splat.x → known.sub-y.result ≡ splat.y
+      → UnitAxis splat → Weights splat
+      → 𝟘 ≤ δr
+      → (a.x - A.x) * (a.x - A.x) + (a.y - A.y) * (a.y - A.y) + (a.z - A.z) * (a.z - A.z)
+        + (b.x - B.x) * (b.x - B.x) + (b.y - B.y) * (b.y - B.y) + (b.z - B.z) * (b.z - B.z) ≤ δr * δr
+      → p - whole 3 / 10 ≤± bit 52
+      → whole 2 * δr + whole 4 * (δr * δr) + bit 50 ≤ 𝟙 / 4
+      → let g₁ = A · A + whole 3 / 10 in
+        let g₂ = A · B in
+        let g₃ = B · B + whole 3 / 10 in
+        let f₁ = a · a + p in
+        let f₂ = a · b in
+        let f₃ = b · b + p in
+        g₁ * k ≡ 𝟙 → 𝟘 ≤ k → f₁ * k' ≡ 𝟙 → 𝟘 ≤ k'
+      → i * (g₁ * g₃ - g₂ * g₂) ≡ 𝟙 → i' * (f₁ * f₃ - f₂ * f₂) ≡ 𝟙 → 𝟘 ≤ i → 𝟘 ≤ i'
+      → ex * ex + ey * ey ≡ 𝟙 → f₁ * ex + f₂ * ey ≡ λ₁ * ex → f₂ * ex + f₃ * ey ≡ λ₁ * ey
+      → λ₁ + λ₂ ≡ f₁ + f₃ → λ₁ * λ₂ ≡ f₁ * f₃ - f₂ * f₂ → L * λ₁ ≡ 𝟙 → C * λ₂ ≡ 𝟙
+      → 𝟘 ≤ L → 𝟘 ≤ C → L ≤ whole 2 * C
+      → real splat.ax ≡ ex + δx → real splat.ay ≡ ey + δy
+      → δx * δx + δy * δy ≤ θ * θ → 𝟘 ≤ θ → 𝟘 ≤ r
+      → (ex + δx) * (ex + δx) + (ey + δy) * (ey + δy) - 𝟙 ≤± ν₀ → ν₀ ≤ 𝟙 / 2
+      → C ≤ r * r * L → whole 2 ≤ r * r
+      → 𝟘 ≤ ℓ → real splat.along - L ≤± ℓ * L → real splat.across - C ≤± ℓ * C
+      → (px py : ℝ)
+      → distance s px py ≡ i * (g₃ * (px - s.x) * (px - s.x) - whole 2 * g₂ * (px - s.x) * (py - s.y) + g₁ * (py - s.y) * (py - s.y))
+      → let ρ = whole 2 * δr + whole 4 * (δr * δr) + bit 50 in
+        let ηa = ν₀ + whole 3 * (θ * θ) + whole 2 * (θ * r) + θ * θ * (r * r) in
+        let ηe = ηa + ℓ * (𝟙 + ηa) in
+        let η = whole 2 * ρ + ηe * (𝟙 + whole 2 * ρ) in
+        let δ = (whole 6 * bit 53 + bit 60) * (F * K + K') + bit 49 in
+        η + whole 4 * δ * (𝟙 + η) + whole 16 * (δ * δ) ≤ qslack
+      → QNear splat s px py
+  form_of_parts F P N K K' A B a b p δr k k' i i' ex ey λ₁ λ₂ L C δx δy θ r ν₀ ℓ known s proj
+      fxF fyF cxK cyK hpx hpy hpz tx ty P0 N0 K0 deep room splat sx sy U W
+      δ0 hc hp small hk k0 hk' k0' hi hi' i0 i0' n e1 e2 tr det hL hC L0 C0 LC eax eay hδ θ0 r0 hν ν2 Cr r2 ℓ0 wL wC
+      px py dist budget =
+      let g₁ = A · A + whole 3 / 10 in
+      let g₂ = A · B in
+      let g₃ = B · B + whole 3 / 10 in
+      let dx = px - s.x in
+      let dy = py - s.y in
+      let ρ = whole 2 * δr + whole 4 * (δr * δr) + bit 50 in
+      let ηa = ν₀ + whole 3 * (θ * θ) + whole 2 * (θ * r) + θ * θ * (r * r) in
+      let ηe = ηa + ℓ * (𝟙 + ηa) in
+      let η = whole 2 * ρ + ηe * (𝟙 + whole 2 * ρ) in
+      let q = i * (g₃ * dx * dx - whole 2 * g₂ * dx * dy + g₁ * dy * dy) in
+      -- q ≥ 0
+      let D = g₁ * g₃ - g₂ * g₂ in
+      let D0 : 𝟘 ≤ D = linear (of_≡ hi & i0 ✕ square D & multiple D (of_≡ hi)) (reify atom) in
+      let adj = g₃ * dx * dx - whole 2 * g₂ * dx * dy + g₁ * dy * dy in
+      let la : g₁ * adj ≡ (g₁ * dy - g₂ * dx) * (g₁ * dy - g₂ * dx) + D * (dx * dx) = to_≡ (linear tt (reify atom)) in
+      let ga : 𝟘 ≤ g₁ * adj = linear (of_≡ la & square (g₁ * dy - g₂ * dx) & D0 ✕ square dx) (reify atom) in
+      let a0 : 𝟘 ≤ adj = linear (k0 ✕ ga & multiple adj (of_≡ hk)) (reify atom) in
+      let q0 : 𝟘 ≤ distance s px py = linear (i0 ✕ a0 & of_≡ dist) (reify atom) in
+      -- η ≥ 0
+      let ρ0 : 𝟘 ≤ ρ = linear (δ0 & square δr) (reify atom) in
+      let θθ : 𝟘 ≤ θ * θ = square θ in
+      let ηa0 : 𝟘 ≤ ηa = linear (hν & θθ & θ0 ✕ r0 & θθ ✕ square r) (reify atom) in
+      let ηe0 : 𝟘 ≤ ηe = linear (ηa0 & ℓ0 ✕ ηa0 & ℓ0) (reify atom) in
+      let η0 : 𝟘 ≤ η = linear (ρ0 & ηe0 ✕ ρ0 & ηe0) (reify atom) in
+      -- the shape, from `conic_of_parts`
+      let cp = conic_of_parts a b A B p δr k k' i i' ex ey λ₁ λ₂ L C (real splat.along) (real splat.across) δx δy θ r ν₀ ℓ dx dy
+        δ0 hc hp small hk k0 hk' k0' hi hi' i0 i0' n e1 e2 tr det hL hC L0 C0 LC hδ θ0 r0 hν ν2 Cr r2 ℓ0 wL wC in
+      let ex' = real splat.ax in
+      let ey' = real splat.ay in
+      let sa = dx * ex' + dy * ey' in
+      let sb = dx * (ex + δx) + dy * (ey + δy) in
+      let ta = dy * ex' - dx * ey' in
+      let tb = dy * (ex + δx) - dx * (ey + δy) in
+      let es : sa ≡ sb = to_≡ (linear (multiple dx (of_≡ eax) & multiple dy (of_≡ eay)) (reify atom)) in
+      let et : ta ≡ tb = to_≡ (linear (multiple dy (of_≡ eax) & multiple dx (of_≡ eay)) (reify atom)) in
+      let shape : real splat.along * sa * sa + real splat.across * ta * ta - distance s px py ≤± η * distance s px py =
+        linear (cp & of_≡ dist & multiple η (of_≡ dist)
+          & multiple (real splat.along * (sa + sb)) (of_≡ es) & multiple (real splat.across * (ta + tb)) (of_≡ et)) (reify atom) in
+      form_of_magnitudes_given_conic {𝓁} F P N K K' η known s proj fxF fyF cxK cyK hpx hpy hpz tx ty P0 N0 K0 deep room
+        splat sx sy U W η0 budget px py q0 shape
