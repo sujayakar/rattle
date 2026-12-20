@@ -10,6 +10,7 @@ from Rattle.model.specs.Space use
     Vec, abs, near, real, vec, vector, whole, ◌⊙◌, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
 from Rattle.model.specs.Splat use Splat, harmonics, shade, alpha, depth, distance, project, seen, unseen, unturn
 from Rattle.lemmas.specs.Reals use bit
+from Rattle.lemmas.specs.Prelude use ◌≤±◌
 from Rattle.model.specs.Tame use IsOne
 from Rattle.model.types use Camera, Gaussian, Quaternion, Rgb, Scene, Vector
 from Rattle.plain.types use project-Splat
@@ -178,9 +179,11 @@ Unseen camera vx vy vz rx ry rz =
     → (IsFinite rx × near (S / 281474976710656) u.x (real rx))
       × (IsFinite ry × near (S / 281474976710656) u.y (real ry))
       × (IsFinite rz × near (S / 281474976710656) u.z (real rz))
+      × (near (S / 2251799813685248) u.x (real rx) × near (S / 2251799813685248) u.y (real ry)
+         × near (S / 2251799813685248) u.z (real rz))
 
 -- Rot(q)ᵀ v as plain finds it, for q within 2 in each coordinate: within 2⁻⁴⁴ (|v.x| + |v.y| +
--- |v.z| + 1) of the spec's.
+-- |v.z| + 1) of the spec's; and (round 14) within 3 · 2⁻⁴⁹ of it for a unit q (|q|² within 2⁻¹⁰ of 1).
 abbrev pub Unturned : Quaternion → (vx vy vz rx ry rz : Float) → Type 0
 Unturned q vx vy vz rx ry rz =
     let S = abs (real vx) + abs (real vy) + abs (real vz) + 𝟙 in
@@ -189,12 +192,21 @@ Unturned q vx vy vz rx ry rz =
     → (IsFinite rx × near (S / 17592186044416) u.x (real rx))
       × (IsFinite ry × near (S / 17592186044416) u.y (real ry))
       × (IsFinite rz × near (S / 17592186044416) u.z (real rz))
+      × (let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+         n - 𝟙 ≤± 𝟙 / 1024
+         → near (whole 3 * S / 562949953421312) u.x (real rx) × near (whole 3 * S / 562949953421312) u.y (real ry)
+           × near (whole 3 * S / 562949953421312) u.z (real rz))
 
 -- A row j of the Jacobian as plain turns it back and scales it, `scale ⊙ Rot(q)ᵀ Rᵀ j`: within
 -- 2⁻²⁸ (|j.x| + |j.y| + |j.z| + 1) of the spec's, for a finite j that is not huge; and (round 13)
 -- at its real size, relative to the scale of each coordinate: within 2⁻⁴⁰ (|σ.i| + 2⁻⁶⁰)
 -- (|j.x| + |j.y| + |j.z| + 1) (about 9.4 · 2⁻⁴⁴ in all: `unturn`'s 2⁻⁴⁴, `unseen`'s 2⁻⁴⁸ moved
--- 51 times, and the product's rounding).
+-- 51 times, and the product's rounding); and (round 14), for a unit quaternion (|q|² within
+-- 2⁻¹⁰ of 1), within 2⁻⁴³ (|σ.i| + 2⁻⁶⁰)(|j|₁ + 1) (about 1.92 · 2⁻⁴⁴: `unturn`'s 2⁻⁴⁴ of an
+-- input at most 1.74 |j|₁ for the camera's near-orthonormal frame, `unseen`'s 2⁻⁴⁸ moved by a
+-- near-rotation, and the product's rounding); and (round 14), for a unit quaternion, within
+-- 3 · 2⁻⁴⁸ (|σ.i| + 2⁻⁶⁰)(|j|₁ + 1) (`unturn`'s 3 · 2⁻⁴⁹ for a unit q on an input at most 1.74 |j|₁,
+-- `unseen`'s 2⁻⁵¹ moved by a near-rotation, and the product's rounding on a size of 1.01 |v|₁).
 abbrev pub Axis : Camera → Quaternion → Vector → (jx jy jz ax ay az : Float) → Type 0
 Axis camera q scale jx jy jz ax ay az =
     let S = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
@@ -206,6 +218,16 @@ Axis camera q scale jx jy jz ax ay az =
       × (near ((abs (real scale.x) + bit 60) * S / 1099511627776) A.x (real ax)
        × near ((abs (real scale.y) + bit 60) * S / 1099511627776) A.y (real ay)
        × near ((abs (real scale.z) + bit 60) * S / 1099511627776) A.z (real az))
+      × (let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+         n - 𝟙 ≤± 𝟙 / 1024
+         → near ((abs (real scale.x) + bit 60) * S / 8796093022208) A.x (real ax)
+           × near ((abs (real scale.y) + bit 60) * S / 8796093022208) A.y (real ay)
+           × near ((abs (real scale.z) + bit 60) * S / 8796093022208) A.z (real az))
+      × (let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+         n - 𝟙 ≤± 𝟙 / 1024
+         → near ((abs (real scale.x) + bit 60) * S * whole 3 / 281474976710656) A.x (real ax)
+           × near ((abs (real scale.y) + bit 60) * S * whole 3 / 281474976710656) A.y (real ay)
+           × near ((abs (real scale.z) + bit 60) * S * whole 3 / 281474976710656) A.z (real az))
 
 abbrev pub Close : Float → ℝ → Type 0
 Close a x = IsFinite a × near δ x (real a)

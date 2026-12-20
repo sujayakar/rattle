@@ -351,6 +351,63 @@ limit_close thirteen w p twenty f q l W fx L T Wg fp Tw Fg fq t13 t20 wW fF one 
         (λ k. k) in
     (hl.0, linear (hl.1 & moves & aL & aq) (reify atom), floor, big.1)
 
+-- `limit_close` with the limit's error relative: within 2⁻⁴⁹ L.
+pub limit_close2 : (thirteen w p twenty f q l : Float) (W fx L : ℝ)
+    → Good thirteen → Good w → T (fits binary64 p) → Good twenty → Good f → T (fits binary64 q)
+    → real thirteen ≡ whole 13 → real twenty ≡ whole 20 → real w ≡ W → real f ≡ fx
+    → whole 1 ≤ W → W ≤ whole 8 * fx → fx ≤ whole 65536
+    → IsProduct binary64 thirteen w p → IsProduct binary64 twenty f q → IsQuotient binary64 p q l
+    → L * (whole 20 * fx) ≡ whole 13 * W
+    → IsFinite l × (real l - L ≤± bit 45) × (bit 20 ≤ L) × (L ≤ whole 26 / 5) × (real l - L ≤± bit 49 * L)
+unfolding follows
+limit_close2 thirteen w p twenty f q l W fx L T Wg fp Tw Fg fq t13 t20 wW fF one wide most ip iq il hL =
+    let e1 : real thirteen * real w ≡ whole 13 * W = ap (λ z. z * real w) t13 ∙ ap (λ z. whole 13 * z) wW in
+    let e2 : real twenty * real f ≡ whole 20 * fx = ap (λ z. z * real f) t20 ∙ ap (λ z. whole 20 * z) fF in
+    let sf : 𝟘 ≤ fx = linear (one & wide) (reify atom) in
+    let a1 : abs (whole 13 * W) ≤ whole 13 * W = abs-≤ _ _ (linear one (reify atom)) in
+    let a2 : abs (whole 20 * fx) ≤ whole 20 * fx = abs-≤ _ _ (linear sf (reify atom)) in
+    let b1 : abs (real thirteen * real w) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (of_≡ e1 & one & wide & most) (reify atom)) in
+    let b2 : abs (real twenty * real f) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (of_≡ e2 & sf & most) (reify atom)) in
+    let hp = product_relative thirteen w p T Wg ip b1 in
+    let hq = product_relative twenty f q Tw Fg iq b2 in
+    let P : Good p = (hp.0, fp) in
+    let Q : Good q = (hq.0, fq) in
+    let A1 : abs (real thirteen * real w) ≡ abs (whole 13 * W) = ap abs e1 in
+    let A2 : abs (real twenty * real f) ≡ abs (whole 20 * fx) = ap abs e2 in
+    let close1 : real p - whole 13 * W ≤± bit 53 * abs (whole 13 * W) + bit 78 =
+      linear (hp.1 & of_≡ e1 & of_≡ A1) (reify atom) in
+    let close2 : real q - whole 20 * fx ≤± bit 53 * (whole 20 * fx) + bit 78 =
+      linear (hq.1 & of_≡ e2 & of_≡ A2 & a2) (reify atom) in
+    let low : whole 1 / 5 ≤ whole 20 * fx = linear (one & wide) (reify atom) in
+    let low' : whole 1 / 5 ≤ real q = linear (close2 & one & wide) (reify atom) in
+    let pos : 𝟘 ≺ real q = linear low' (reify atom) in
+    let (κ, inv) = inverse_of p q P Q pos in
+    let back : real p * κ * real q ≡ real p = to_≡ (linear (multiple (real p) (of_≡ inv)) (reify atom)) in
+    let low8 : whole 1 / 8 ≤ whole 20 * fx = linear low (reify atom) in
+    let moves = ratio_faithful (whole 13 * W) (real p) (whole 20 * fx) (real q) L (real p * κ) hL back
+      close1 close2 low8 low' in
+    let zpos : 𝟘 ≺ whole 20 * fx = linear low (reify atom) in
+    let big : L ≤± whole 26 / 5 = ≤±_cancel (whole 20 * fx) L (whole 26 / 5) zpos
+      (linear (of_≡ hL & one & wide) (reify atom)) in
+    let aL : abs L ≤ whole 26 / 5 = abs-≤ _ _ big in
+    let bq : abs (real p * κ) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (moves & aL & big) (reify atom)) in
+    let aq : abs (real p * κ) ≤ whole 6 = abs-≤ _ _ (linear (moves & aL & big) (reify atom)) in
+    let hl = quotient_relative p q l P Q il pos κ inv bq in
+    let floor : bit 20 ≤ L =
+      ≤_cases L (bit 20) (≤_stable _ _)
+        (λ small.
+          let gap : 𝟘 ≤ bit 20 - L = linear small (reify atom) in
+          linear (of_≡ hL & gap ✕ sf & one & most) (reify atom))
+        (λ k. k) in
+    let sL : 𝟘 ≤ L = linear floor (reify atom) in
+    let aLL : abs L ≤ L = abs-≤ _ _ (linear sL (reify atom)) in
+    let aqL : abs (real p * κ) ≤ L + bit 50 * L + bit 75 * (𝟙 + L) =
+      abs-≤ _ _ (linear (moves & aLL & sL) (reify atom)) in
+    (hl.0, linear (hl.1 & moves & aL & aq) (reify atom), floor, big.1,
+     linear (hl.1 & moves & aLL & aqL & floor & sL) (reify atom))
+
 -- The first row of J as the code finds it, j = (fx k', 0, -(fx k') c'), against the spec's
 -- (fx k, 0, -fx k C), with k = 1/m.z, u = m.x/m.z and C the clamp of u: m is faithful, so k'
 -- and u' are within a relative 2⁻⁴⁶ (`ratio_faithful`), the clamp within 2⁻⁴³
@@ -544,6 +601,116 @@ j_tight one mx mz k' f fk u' l c' z' X Z u k fx L O Mx Mz fk' F ffk fC o1 hx hz 
     let m2r = ≤±-mul _ _ _ _ fkk dc in
     (fk0, dfkr, linear (hz'.1 & azr & m1r & m2r & fk0 & sf) (reify atom))
 
+-- `j_tight` with `limit_close2`'s relative limit and the quotient's 2⁻⁴⁹: the clamp within
+-- 2⁻⁴⁹ (3 L + 2) (`clamp_relative`), so the row's z within 2⁻⁴⁸ fx k (3 L + 2) + 2⁻⁵³ (fx + 1).
+pub j_tight2 : (one mx mz k' f fk u' l c' z' : Float) (X Z u k fx L : ℝ)
+    → Good one → Good mx → Good mz → T (fits binary64 k') → Good f → T (fits binary64 fk) → T (fits binary64 c')
+    → real one ≡ 𝟙
+    → real mx - X ≤± bit 53 * abs X + bit 78 → real mz - Z ≤± bit 53 * Z + bit 78
+    → whole 1 / 8 ≤ Z → whole 1 / 5 ≤ real mz → abs X ≤ whole 28674
+    → u * Z ≡ X → k * Z ≡ 𝟙
+    → IsQuotient binary64 one mz k' → IsQuotient binary64 mx mz u'
+    → real f ≡ fx → 𝟘 ≤ fx → fx ≤ whole 65536
+    → IsProduct binary64 f k' fk
+    → real l - L ≤± bit 45 → bit 20 ≤ L → L ≤ whole 26 / 5
+    → (IsFinite u' → IsFinite c' × (real c' ≡ clamp (neg (real l)) (real l) (real u')))
+    → IsProduct binary64 fk c' z' → real l - L ≤± bit 49 * L
+    → (𝟘 ≤ fx * k) × (real fk - fx * k ≤± bit 48 * (fx * k) + bit 56 * (fx + 𝟙))
+      × (real z' - fx * k * clamp (neg L) L u ≤± bit 48 * (fx * k) * (whole 3 * L + whole 2) + bit 53 * (fx + 𝟙))
+unfolding follows
+j_tight2 one mx mz k' f fk u' l c' z' X Z u k fx L O Mx Mz fk' F ffk fC o1 hx hz low low' bX hu hk ik iu
+    fF sf most ifk hl floor top hc' iz hlr =
+    let pos : 𝟘 ≺ real mz = linear low' (reify atom) in
+    let zpos : 𝟘 ≺ Z = linear low (reify atom) in
+    let (κ, inv) = inverse_of one mz O Mz pos in
+    let κz : κ * real mz ≡ 𝟙 = to_≡ (linear (of_≡ inv) (reify atom)) in
+    let unit : 𝟙 - 𝟙 ≤± bit 53 * abs 𝟙 + bit 78 = linear (≤±-abs {R = ℝ} 𝟙) (reify atom) in
+    let kmoves = ratio_faithful 𝟙 𝟙 Z (real mz) k κ hk κz unit hz low low' in
+    let kb : k ≤± whole 8 = ≤±_cancel Z k (whole 8) zpos (linear (of_≡ hk & low) (reify atom)) in
+    let ak : abs k ≤ whole 8 = abs-≤ _ _ kb in
+    let oκ : real one * κ ≡ κ = ap (λ z. z * κ) o1 ∙ to_≡ (linear tt (reify atom)) in
+    let bκ : abs (real one * κ) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (of_≡ oκ & kmoves & ak & kb) (reify atom)) in
+    let aκ : abs (real one * κ) ≤ whole 9 =
+      abs-≤ _ _ (linear (of_≡ oκ & kmoves & ak & kb) (reify atom)) in
+    let hk' = quotient_relative one mz k' O Mz ik pos κ inv bκ in
+    let K : Good k' = (hk'.0, fk') in
+    let dk : real k' - k ≤± bit 46 = linear (hk'.1 & aκ & of_≡ oκ & kmoves & ak) (reify atom) in
+    let fb : fx ≤± whole 65536 = linear (sf & most) (reify atom) in
+    let k'b : real k' ≤± whole 9 = linear (dk & kb) (reify atom) in
+    let eF : real f * real k' ≡ fx * real k' = ap (λ z. z * real k') fF in
+    let pF = ≤±-mul _ _ _ _ fb k'b in
+    let bF : abs (real f * real k') ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (of_≡ eF & pF) (reify atom)) in
+    let aF : abs (real f * real k') ≤ whole 589824 = abs-≤ _ _ (linear (of_≡ eF & pF) (reify atom)) in
+    let hfk = product_relative f k' fk F K ifk bF in
+    let Fk : Good fk = (hfk.0, ffk) in
+    let mk = ≤±-mul _ _ _ _ fb dk in
+    -- relative to fx k: k' within 2⁻⁴⁹ k + 2⁻⁷⁰ (`ratio_faithful` and one rounding)
+    let sz : 𝟘 ≤ Z = linear low (reify atom) in
+    let k0 : 𝟘 ≤ k = linear (of_≡ hk & sz ✕ square k & multiple k (of_≡ hk)) (reify atom) in
+    let akk : abs k ≤ k = abs-≤ _ _ (linear k0 (reify atom)) in
+    let fk0 : 𝟘 ≤ fx * k = linear (sf ✕ k0) (reify atom) in
+    let aκr : abs (real one * κ) ≤ k + bit 50 * k + bit 75 * (𝟙 + k) =
+      abs-≤ _ _ (linear (of_≡ oκ & kmoves & akk & k0) (reify atom)) in
+    let dkr : real k' - k ≤± bit 49 * k + bit 70 =
+      linear (hk'.1 & aκr & of_≡ oκ & kmoves & akk & k0) (reify atom) in
+    let ff : fx ≤± fx = linear sf (reify atom) in
+    let mkr = ≤±-mul _ _ _ _ ff dkr in
+    let aFr : abs (real f * real k') ≤ fx * k + fx * (bit 49 * k + bit 70) =
+      abs-≤ _ _ (linear (of_≡ eF & mkr & fk0) (reify atom)) in
+    let dfkr : real fk - fx * k ≤± bit 48 * (fx * k) + bit 56 * (fx + 𝟙) =
+      linear (hfk.1 & aFr & of_≡ eF & mkr & fk0 & sf) (reify atom) in
+    let dfk : real fk - fx * k ≤± bit 29 = linear (hfk.1 & aF & of_≡ eF & mk) (reify atom) in
+    let fkb : fx * k ≤± whole 524288 = linear (≤±-mul _ _ _ _ fb kb) (reify atom) in
+    let afk : abs (real fk) ≤ whole 600000 = abs-≤ _ _ (linear (dfk & fkb) (reify atom)) in
+    -- u
+    let back : real mx * κ * real mz ≡ real mx = to_≡ (linear (multiple (real mx) (of_≡ inv)) (reify atom)) in
+    let umoves = ratio_faithful X (real mx) Z (real mz) u (real mx * κ) hu back hx hz low low' in
+    let ub : u ≤± whole 229392 =
+      ≤±_cancel Z u (whole 229392) zpos (linear (of_≡ hu & ≤±_of_abs-≤ _ _ bX & low) (reify atom)) in
+    let au = ≤±-abs u in
+    let bu : abs u ≤ whole 229392 = abs-≤ _ _ ub in
+    let amx : abs (real mx * κ) ≤ abs u + bit 50 * abs u + bit 75 * (𝟙 + abs u) =
+      abs-≤ _ _ (linear (umoves & au) (reify atom)) in
+    let bmx : abs (real mx * κ) ≤ whole (2 ^ 100) = linear (amx & bu) (reify atom) in
+    let hu' = quotient_relative mx mz u' Mx Mz iu pos κ inv bmx in
+    let ue : real u' - u ≤± bit 49 * (𝟙 + abs u) = linear (hu'.1 & amx & umoves & au) (reify atom) in
+    let (fc, hc) = hc' hu'.0 in
+    let Cg : Good c' = (fc, fC) in
+    -- the clamp
+    let sL : 𝟘 ≤ L = linear floor (reify atom) in
+    let sl : 𝟘 ≤ real l = linear (hl & floor) (reify atom) in
+    let cr = clamp_relative L (real l) u (real u') (bit 49 * L) (bit 49) sL sl (linear tt (reify atom))
+      (linear tt (reify atom)) hlr ue in
+    let dc : real c' - clamp (neg L) L u ≤± bit 49 * (whole 3 * L + whole 2) = linear (cr & of_≡ hc) (reify atom) in
+    let C = clamp (neg L) L u in
+    let cb : C ≤± L =
+      clamp_cases L u (≤±_stable _ _) sL
+        (λ e a. linear (of_≡ e & sL) (reify atom))
+        (λ e a b. linear (of_≡ e & a & b) (reify atom))
+        (λ e a. linear (of_≡ e & sL) (reify atom)) in
+    let c'b : real c' ≤± whole 6 = linear (dc & cb & top) (reify atom) in
+    let c'L : real c' ≤± L + bit 49 * (whole 3 * L + whole 2) = linear (dc & cb) (reify atom) in
+    let fkb' : real fk ≤± whole 600000 = ≤±_of_abs-≤ _ _ afk in
+    let pz = ≤±-mul _ _ _ _ fkb' c'b in
+    let bz : abs (real fk * real c') ≤ whole (2 ^ 100) = abs-≤ _ _ (linear pz (reify atom)) in
+    let az : abs (real fk * real c') ≤ whole 3600000 = abs-≤ _ _ (linear pz (reify atom)) in
+    let hz' = product_relative fk c' z' Fk Cg iz bz in
+    let m1 = ≤±-mul _ _ _ _ dfk c'b in
+    let m2 = ≤±-mul _ _ _ _ fkb dc in
+    let dz : real z' - fx * k * C ≤± bit 23 = linear (hz'.1 & az & m1 & m2 & top & sL) (reify atom) in
+    let fkk : fx * k ≤± fx * k = linear fk0 (reify atom) in
+    let fkr : real fk ≤± fx * k + bit 48 * (fx * k) + bit 56 * (fx + 𝟙) = linear (dfkr & fk0) (reify atom) in
+    let pzr = ≤±-mul _ _ _ _ fkr c'L in
+    let azr : abs (real fk * real c') ≤ (fx * k + bit 48 * (fx * k) + bit 56 * (fx + 𝟙)) * (L + bit 49 * (whole 3 * L + whole 2)) =
+      abs-≤ _ _ (linear pzr (reify atom)) in
+    let m1r = ≤±-mul _ _ _ _ dfkr c'L in
+    let m2r = ≤±-mul _ _ _ _ fkk dc in
+    let Ltop : 𝟘 ≤ whole 26 / 5 - L = linear top (reify atom) in
+    let sf1 : 𝟘 ≤ fx + 𝟙 = linear sf (reify atom) in
+    let fL : 𝟘 ≤ fx * k * L = linear (fk0 ✕ sL) (reify atom) in
+    (fk0, dfkr, linear (hz'.1 & azr & m1r & m2r & fk0 & sf & Ltop ✕ sf1 & Ltop ✕ sf & fL & sL & top) (reify atom))
+
 -- A row of J R M as `axis` finds it, at `Axis`' real size: within (S + 2⁻⁶⁰) 2⁻⁴⁰ (|j|₁ + 1) of
 -- the spec's at the code's j (S the scale's bound), and `row_moves3`'s S · 251/250 · |Δj|₁ more for
 -- the spec's j.
@@ -565,6 +732,80 @@ pub row_tight : (camera : Camera) (q : Quaternion) (σ : Vector) (jx jy jz ax ay
 unfolding follows
 row_tight camera q σ jx jy jz ax ay az x y z S Ex Ey Ez norm hr hd ha sx sy sz axis fx fy fz dx dy dz small =
     let h = (axis fx fy fz (linear small (reify atom))).1 in
+    let Sj = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
+    let mv = row_moves3 q (vector σ) (vector camera.right) (vector camera.down) (vector camera.ahead)
+      x (real jx) y (real jy) z (real jz) S norm hr hd ha sx sy sz in
+    let ex : abs (real jx - x) ≤ Ex = abs-≤ _ _ dx in
+    let ey : abs (real jy - y) ≤ Ey = abs-≤ _ _ dy in
+    let ez : abs (real jz - z) ≤ Ez = abs-≤ _ _ dz in
+    let sj : 𝟘 ≤ Sj = linear (≤±-abs (real jx) & ≤±-abs (real jy) & ≤±-abs (real jz)) (reify atom) in
+    let S0 : 𝟘 ≤ S = linear sx (reify atom) in
+    let cx : 𝟘 ≤ S - abs (real σ.x) = linear (abs-≤ {R = ℝ} _ _ sx) (reify atom) in
+    let cy : 𝟘 ≤ S - abs (real σ.y) = linear (abs-≤ {R = ℝ} _ _ sy) (reify atom) in
+    let cz : 𝟘 ≤ S - abs (real σ.z) = linear (abs-≤ {R = ℝ} _ _ sz) (reify atom) in
+    let S251 : 𝟘 ≤ S * (whole 251 / 250) = linear S0 (reify atom) in
+    let all = ex & ey & ez & S251 & S0 in
+    (linear (≤±_of_abs-≤ _ _ h.0 & cx ✕ sj & mv.0 & all & S0 ✕ ex & S0 ✕ ey & S0 ✕ ez) (reify atom),
+     linear (≤±_of_abs-≤ _ _ h.1 & cy ✕ sj & mv.1 & all & S0 ✕ ex & S0 ✕ ey & S0 ✕ ez) (reify atom),
+     linear (≤±_of_abs-≤ _ _ h.2 & cz ✕ sj & mv.2 & all & S0 ✕ ex & S0 ✕ ey & S0 ✕ ez) (reify atom))
+
+-- `row_tight` for a unit quaternion, at `Axis`' 2⁻⁴³: within (S + 2⁻⁶⁰) 2⁻⁴³ (|j|₁ + 1) of
+-- the spec's at the code's j (S the scale's bound), and `row_moves3`'s S · 251/250 · |Δj|₁ more for
+-- the spec's j.
+pub row_tight3 : (camera : Camera) (q : Quaternion) (σ : Vector) (jx jy jz ax ay az : Float) (x y z S Ex Ey Ez : ℝ)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → vector camera.right · vector camera.right ≤ 𝟙 + 𝟙 / 1024
+    → vector camera.down · vector camera.down ≤ 𝟙 + 𝟙 / 1024
+    → vector camera.ahead · vector camera.ahead ≤ 𝟙 + 𝟙 / 1024
+    → real σ.x ≤± S → real σ.y ≤± S → real σ.z ≤± S
+    → Axis camera q σ jx jy jz ax ay az
+    → IsFinite jx → IsFinite jy → IsFinite jz
+    → real jx - x ≤± Ex → real jy - y ≤± Ey → real jz - z ≤± Ez
+    → abs (real jx) + abs (real jy) + abs (real jz) ≤ whole 4000000
+    → let A = vector σ ⊙ unturn q (unseen camera (vec x y z)) in
+      let Sj = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
+      let E = (S + bit 60) * Sj / 8796093022208 + S * (whole 251 / 250 * (Ex + Ey + Ez)) in
+      (real ax - A.x ≤± E) × (real ay - A.y ≤± E) × (real az - A.z ≤± E)
+unfolding follows
+row_tight3 camera q σ jx jy jz ax ay az x y z S Ex Ey Ez norm hr hd ha sx sy sz axis fx fy fz dx dy dz small =
+    let h = (axis fx fy fz (linear small (reify atom))).2 norm in
+    let Sj = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
+    let mv = row_moves3 q (vector σ) (vector camera.right) (vector camera.down) (vector camera.ahead)
+      x (real jx) y (real jy) z (real jz) S norm hr hd ha sx sy sz in
+    let ex : abs (real jx - x) ≤ Ex = abs-≤ _ _ dx in
+    let ey : abs (real jy - y) ≤ Ey = abs-≤ _ _ dy in
+    let ez : abs (real jz - z) ≤ Ez = abs-≤ _ _ dz in
+    let sj : 𝟘 ≤ Sj = linear (≤±-abs (real jx) & ≤±-abs (real jy) & ≤±-abs (real jz)) (reify atom) in
+    let S0 : 𝟘 ≤ S = linear sx (reify atom) in
+    let cx : 𝟘 ≤ S - abs (real σ.x) = linear (abs-≤ {R = ℝ} _ _ sx) (reify atom) in
+    let cy : 𝟘 ≤ S - abs (real σ.y) = linear (abs-≤ {R = ℝ} _ _ sy) (reify atom) in
+    let cz : 𝟘 ≤ S - abs (real σ.z) = linear (abs-≤ {R = ℝ} _ _ sz) (reify atom) in
+    let S251 : 𝟘 ≤ S * (whole 251 / 250) = linear S0 (reify atom) in
+    let all = ex & ey & ez & S251 & S0 in
+    (linear (≤±_of_abs-≤ _ _ h.0 & cx ✕ sj & mv.0 & all & S0 ✕ ex & S0 ✕ ey & S0 ✕ ez) (reify atom),
+     linear (≤±_of_abs-≤ _ _ h.1 & cy ✕ sj & mv.1 & all & S0 ✕ ex & S0 ✕ ey & S0 ✕ ez) (reify atom),
+     linear (≤±_of_abs-≤ _ _ h.2 & cz ✕ sj & mv.2 & all & S0 ✕ ex & S0 ✕ ey & S0 ✕ ez) (reify atom))
+
+-- `row_tight3` at `Axis`' 3 · 2⁻⁴⁸ for a unit quaternion.
+pub row_tight4 : (camera : Camera) (q : Quaternion) (σ : Vector) (jx jy jz ax ay az : Float) (x y z S Ex Ey Ez : ℝ)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → vector camera.right · vector camera.right ≤ 𝟙 + 𝟙 / 1024
+    → vector camera.down · vector camera.down ≤ 𝟙 + 𝟙 / 1024
+    → vector camera.ahead · vector camera.ahead ≤ 𝟙 + 𝟙 / 1024
+    → real σ.x ≤± S → real σ.y ≤± S → real σ.z ≤± S
+    → Axis camera q σ jx jy jz ax ay az
+    → IsFinite jx → IsFinite jy → IsFinite jz
+    → real jx - x ≤± Ex → real jy - y ≤± Ey → real jz - z ≤± Ez
+    → abs (real jx) + abs (real jy) + abs (real jz) ≤ whole 4000000
+    → let A = vector σ ⊙ unturn q (unseen camera (vec x y z)) in
+      let Sj = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
+      let E = (S + bit 60) * Sj * whole 3 / 281474976710656 + S * (whole 251 / 250 * (Ex + Ey + Ez)) in
+      (real ax - A.x ≤± E) × (real ay - A.y ≤± E) × (real az - A.z ≤± E)
+unfolding follows
+row_tight4 camera q σ jx jy jz ax ay az x y z S Ex Ey Ez norm hr hd ha sx sy sz axis fx fy fz dx dy dz small =
+    let h = (axis fx fy fz (linear small (reify atom))).3 norm in
     let Sj = abs (real jx) + abs (real jy) + abs (real jz) + 𝟙 in
     let mv = row_moves3 q (vector σ) (vector camera.right) (vector camera.down) (vector camera.ahead)
       x (real jx) y (real jy) z (real jz) S norm hr hd ha sx sy sz in

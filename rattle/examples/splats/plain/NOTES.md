@@ -3,6 +3,145 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## Round 14 (22:09–23:20): the box widened 60×; one application confirmed; goal still open (**goals 1**)
+
+Nothing answers `form`, and `Tame`, `Shadows`, `QNear`, `qslack` and the public contracts are
+unchanged. Inner `ensures` gained conjuncts only (`Unseen`, `Unturned`, `Axis`); every old
+conjunct is kept, so every old user is unchanged.
+
+### Part 1: one application closes `form` (confirmed, reverted)
+
+Experiment, uncommitted and reverted (`git status` clean after): a scratch `ScratchBox camera g`
+in `specs/Refines.antt` holding the 14 magnitude hypotheses as numbers, added to `project`'s
+`requires` (`… × degree ≤ 3 × ScratchBox camera.now g`), and `project-project-returns-clause-form`
+answered by one application. Done twice:
+- at 22:09 with `form_of_magnitudes` and a small box (F 256, P 2, K' 128, S 1/2, G 1.08);
+- at 23:02 with `form_of_magnitudes5` at **saint-germain's numbers** (F 1158, P 48, K 661,
+  K' 960, S 28/5, G 1.08, K₀ 10000/1999, M 68400).
+
+Both times `form` closed. The only error left was the expected one in `Arrange.antt:50`, where
+`project`'s caller must now supply the box. Negative test: S = 200 (largest proved at these
+numbers is 180, with M = 2 450 000) fails at the budget's `linear`.
+
+The proof term (kept at `/home/user/splat-work/proof-scratch/round14/part1_answer5.antt`):
+- depth from the near cull, as in `code_axis`:
+  `above = le_false _ (of_bits binary64 4596373779694328218) co.2.0 tt known.if-z-le.is`, then
+  `low'`, `zc`, `low`, `az`, `hz`, and `deep : 1999/10000 ≤ m.z = linear (hz & low' & low)`;
+- `N0 : 0 < 1999/10000 = by_margin 10 (linear tt (reify atom))`;
+- the structure by `cc`: `sx`, `sy`, `ax_is : splat.ax ≡ known.if-norm-gt.value-field-0`, `ay_is`,
+  `al_is : splat.along ≡ known.div-7.result`, `ac_is`;
+- `U = project-project-returns-clause-axis {𝓁} known splat is` (import it from `Skips`) and
+  `W = project-project-returns-clause-weights {𝓁} known splat is`;
+- `form_of_magnitudes5 {𝓁} F P N K K' S G K₀ M known s proj box.0 … box.8 (linear tt) N0
+  (linear tt) deep (linear tt) box.9 … box.13 (linear tt) (linear tt) (linear tt) splat sx sy U W
+  ax_is ay_is al_is ac_is px py` and then seven `(linear tt (reify atom))` for the numeric
+  conditions (M ≤ 2³⁹, ρ ≤ 1/4, δ_r of `rows_of_magnitudes2` ≤ 1/8, M² ≥ 2.05 (S Z)² (1 + G²) + 2,
+  1 ≤ M, the budget).
+
+No bridging lemma was needed. What a real `Tame` clause must supply (a decision for the user):
+- **Per Gaussian and per camera.** The box bounds the camera (fx, fy, cx, cy, shift, w/fx, h/fy)
+  and each Gaussian (pos, scale). So `Tame` must carry it for every Gaussian of the scene, as
+  `TameGaussian` does, and `Arrange` passes it to `project`.
+- **N** is not a hypothesis: the near cull gives depth ≥ 0.1999 (`deep` above), so N = 0.1999
+  and K₀ = 10000/1999 = 1/N.
+- **K** must satisfy (11/4) P ≤ K N, so K = ⌈11 P / (4 N)⌉.
+- **G** is 13 w / (20 fx): the clamp's limit. The box states 13 w ≤ 20 G fx, i.e. G = 0.65 · w/fx.
+- **M** is any number with M² ≥ 2.05 (S F K₀)² (1 + G²) + 2.
+- The numeric conditions all close by `linear tt`.
+
+### Part 2: the tightenings, in order
+
+Each is a new lemma beside the old one (old ones kept, still used by nothing new). Each was
+negative-tested by tightening its constant until `linear` failed.
+
+| step | lemma(s) | what changed | proved constant |
+|---|---|---|---|
+| rows, Axis | `Axis` 3rd conjunct, `row_tight3`, `rows_of_magnitudes2` | Axis' error for a unit q | 2⁻⁴³ (\|σ.i\| + 2⁻⁶⁰)(\|j\|₁ + 1) |
+| b. M | `row_norm_S`, `gram_of_magnitudes2` | √(A + C) by the rows' real size, not 4 (S + 1) Y | M² ≥ 2.05 (S Z)² (1 + G²) + 2, Z = F K₀ |
+| a. E | `root_close2`, `code_axis2` | trace's 2⁻⁵⁰ (`row_trace_tight`) into the root; \|ex\| + \|ey\| ≤ 3/2 (A + C) + 2 E_u | E_u = 2⁻⁴⁸ W, E = 2⁻⁴⁷ W (was 2⁻⁴³) |
+| κ, τ | `kappa_ok2`, `tau_ok2`, `form_of_magnitudes2` | λ₁ λ₂ ≥ 0.299 W − 0.21 and (M + 1)² ≥ W + 2 | κ = 3/4 · 2⁻⁴¹ (M + 1), τ = 2⁻³⁷ + 2⁻⁷⁰ (M + 1)² |
+| c/d. j | `limit_close2`, `j_tight2`, `rows_of_magnitudes3`, `form_of_magnitudes3` | the clamp limit relative (2⁻⁴⁹ L), u' to 2⁻⁴⁹ | j's z within 2⁻⁴⁸ fx k (3 L + 2) (was 2⁻⁴² fx k) |
+| d. Axis | `Unseen` 4th, `Unturned` 4th, `Axis` 4th conjunct, `row_tight4`, `rows_of_magnitudes4`, `form_of_magnitudes4` | the camera's near-unit rows and a unit q, sized estimates (`wide_sized`) | Unseen 2⁻⁵¹ S, Unturned 3 · 2⁻⁴⁹ S, Axis 3 · 2⁻⁴⁸ (\|σ.i\| + 2⁻⁶⁰)(\|j\|₁ + 1) |
+| d. κ | `axis_tilt2`, `axis_share_tilt2`, `conic_of_tilt2`, `form_of_tilt2`, `kappa_ok3`, `tau_ok3`, `form_of_magnitudes5` | split at g = 6 E (was 16 E) for a near-unit axis (β² ≤ 65/64) | β g ≤ 25/4 E + 10 ε₀ g (was 23 E + 5 ε₀ g); κ = 15/16 · 2⁻⁴³ (M + 1) |
+
+**`form_of_magnitudes5`** (end of `Weights.antt`) is the current best. Parameters F P N K K' S G K₀ M.
+Its derived numbers are:
+- Z = F K₀;
+- δ_r = 5/2 (S + 2⁻⁶⁰) 2⁻⁴⁸ (6.1 Z (1 + G) + F + 4);
+- ρ = 2 δ_r + 4 δ_r² + 2⁻⁵⁰;
+- κ = 15/16 · 2⁻⁴³ (M + 1);
+- τ = 2⁻³⁷ + 2⁻⁷⁰ (M + 1)²;
+- ℓ = 2⁻⁴⁰ + 2⁻⁴⁹ (M + 1);
+- η and δ as in round 13.
+
+Its conditions are M ≤ 2³⁹, ρ ≤ 1/4, `rows_of_magnitudes2`'s δ_r ≤ 1/8, M² ≥ 2.05 (S Z)² (1 + G²) + 2,
+1 ≤ M, and the budget line.
+
+Box after each step (fraction of qslack at the bench numbers; `box2.py`–`box4.py` in
+`/home/user/splat-work/proof-scratch/round14/`):
+
+| after | saint-germain | hornedlizard | bicycle | top share at saint-germain |
+|---|---|---|---|---|
+| round 13 | 12.6 (fails) | 7.9 (fails) | 0.87 | 2κ 10.6 |
+| a + b + rows (`form_of_magnitudes2`) | 0.220 (4.5×) | 0.130 (7.7×) | 0.0011 | 2ρ 0.169 |
+| j (`…3`) | 0.147 (6.8×) | 0.089 (11×) | 0.0008 | 2ρ 0.096 |
+| Axis (`…4`) | 0.067 (15×) | 0.045 (22×) | 0.0003 | 2κ 0.049 |
+| κ split (`…5`) | **0.033 (30×)** | **0.026 (38×)** | 0.0002 (5400×) | 2ρ 0.016 ≈ 2κ 0.015 |
+
+### The table (`form_of_magnitudes5`; `table.py`, `table2.py`)
+
+N = 0.2 for the candidate boxes (the near cull gives 0.1999); K' = w (the principal point within
+the picture); G = 0.65 w/F. Largest S is the largest scale bound whose budget line holds, with all
+side conditions.
+
+| box | F | N | w | P | largest S proved | S F / N |
+|---|---|---|---|---|---|---|
+| bicycle bench (S 0.07) | 1158 | 0.54 | 1.66 F | 1.66 | 480 | 1.0 · 10⁶ |
+| saint-germain bench (S 5.6) | 1158 | 0.2 | 1.66 F | 47.8 | 180 (32×) | 1.0 · 10⁶ |
+| hornedlizard bench (S 3.1) | 1158 | 0.2 | 1.66 F | 201 | 179 (58×) | 1.0 · 10⁶ |
+| candidate | 2048 | 0.2 | ≤ 2F | 4096 | **62** | 6.4 · 10⁵ |
+| candidate | 2048 | 0.2 | ≤ 8F | 4096 | 21 | 2.2 · 10⁵ |
+| candidate | 4096 | 0.2 | ≤ 2F | 4096 | 16 | 3.3 · 10⁵ |
+| candidate | 4096 | 0.2 | ≤ 8F | 4096 | 5.5 | 1.1 · 10⁵ |
+| candidate | 8192 | 0.2 | ≤ 2F or 8F | 4096 | none: the centre alone (4δ) is 1.3 qslack | – |
+| candidate | 8192 | 0.2 | ≤ 2F | 1024 | 15.6 | 6.4 · 10⁵ |
+| candidate | 8192 | 0.2 | ≤ 8F | 1024 | 5.3 | 2.2 · 10⁵ |
+| candidate, qslack × 100 | 2048 | 0.2 | ≤ 2F | 4096 | 6900 | 7.1 · 10⁷ |
+| ceiling, **estimated** (not proved), qslack 2⁻²⁰ | 2048 | 0.2 | ≤ 2F | – | ≈ 5000 | ≈ 5 · 10⁷ |
+| ceiling, **estimated**, qslack × 100 | 2048 | 0.2 | ≤ 2F | – | ≈ 5 · 10⁵ | ≈ 5 · 10⁹ |
+
+At F 2048 / w ≤ 2F / P 4096 the shares at the largest S are 2ρ 0.34, 2κ 0.33, 4δ 0.32
+(the centre: X = F · 11 P / (4 N) + K' ≈ 1.2 · 10⁸ pixels off-screen). P bounds where a splat
+may be, not its size; a `Tame` box with a smaller P/N (or an off-screen cull) frees that third.
+
+### The ceiling (estimated, not proved)
+
+**The √(A + C) amplification is inherent to an f64 axis.** The code stores the conic as an f64
+axis (ax, ay) and two weights. Rounding (ax, ay) alone turns the axis by up to about 2⁻⁵³. For the
+conic q = L (d · a)² + C (d × a)², a turn δθ changes q by up to δθ (C − L)/√(L C) ≈ δθ √(λ₁/λ₂)
+relative, at the d where tan φ = √(L / C). Such d have q ≥ 1, so `QNear`'s 1 + distance does
+not absorb it. With λ₂ ≥ 0.3 (the dilation) and λ₁ ≈ A + C ≈ 2 (S |j|)², every f64 axis carries
+a relative error of order 2⁻⁵³ √((A + C)/0.3). No proof constant removes the √. Storing the
+inverse covariance entries in f64 instead is worse (λ₁/λ₂, not its square root). The rows' share is linear in S |j| too:
+the f64 rotate-then-scale chain errs by a few ulps of S |j| per coordinate, and the dilation
+turns that into a relative error ≈ 2 |Δ| / √0.3.
+
+**Estimate.** Worst-case honest constants: the axis' angle within about 4 ulps (eigenvector from
+a, b, c at about 3 ulps of W, then the normalisation); each row coordinate within about 6 ulps of
+S |j|₁ (unseen 3, unturn 2–3, scale 1, with j's own error). Then the conic's share is
+η ≈ (4 √6 · 6 (1 + G) + 2 · 4 · 2.58 √(1 + G²)) 2⁻⁵³ S Z. At G = 1.3 that is ≈ 170 · 2⁻⁵³ S Z.
+- **At qslack 2⁻²⁰: S F / N ≲ 5 · 10⁷**, a factor 2–3 either way for the ulp counts. Proved
+  today: 1.0 · 10⁶ at bench P, 6.4 · 10⁵ at P 4096. That is 50–80× below the estimate. The slack
+  is about 20× in each of ρ and κ, spread over 3–4× losses in each step's constant:
+  - the trace's 2⁻⁵⁰ against a real 2⁻⁵¹·⁴;
+  - `ratio_faithful`'s 2⁻⁵⁰ against 2⁻⁵²;
+  - the Estimate checker's worst-case sizes in `unturn` (entries of size 5 where they are ≤ 1);
+  - √6 for six worst-case coordinates.
+- **At qslack 100× larger (≈ 10⁻⁴): S F / N ≲ 5 · 10⁹** estimated (linear), and 7 · 10⁷ proved
+  with today's constants (M ≤ 2³⁹ is not reached). Past about 10¹⁰ the code's own range
+  bounds (A + C ≤ 1.09 · 10²⁰ in `code_axis`, |fx k| ≤ 6 · 10⁵) would need restating.
+- The bench scenes need S F / N ≈ 3.2 · 10⁴ (saint-germain) and 1.8 · 10⁴ (hornedlizard).
+
 ## Round 13 (20:42–22:03): `form_of_magnitudes` proved; goal still open (**goals 1**)
 
 **`form_of_magnitudes`** (`proofs/Weights.antt`, end of `mod _`): `QNear splat s px py` for the
@@ -1814,3 +1953,4 @@ bounds, 2–3 days. About 1–2 weeks in all.
 - Round 11, form: 19:11 `form_given`, `centre_share`; 19:12 `form_of_bounds` (all proved, used by no answer). Goals 1 (`form`).
 - Round 12, form from magnitudes (from 19:14 UTC, on merged-12): 19:21 `centre_of_magnitudes`; 19:30 `gram_perturb`, `pd2`, `inverse_perturb`, `form_of_magnitudes_given_conic`; 19:32 `axis_turn`; 19:34 `conic_compose`; 19:39 `rows_share`, `eigen_compose`; 19:41 the blocker (`Axis`' 2⁻²⁸) and the table of choices written up; 19:44 `eigen_split` dropped (round 8's `eigen_distance` is it); 19:46 `axis_share`; 19:47 `conic_of_parts`; 19:50 `form_of_parts` (negative-tested); 20:28 saint-germain renders done, old = new; 20:36 128 × 128 saint-germain and bicycle: old = new = oracle. Goals 1 (`form`).
 - Round 13, form_of_magnitudes (from 20:42 UTC, on merged-13): 20:49 `Axis` at real size (2⁻⁴⁰ conjunct, proved); 20:50 `j_tight`; 20:53 `row_tight`; 20:56 `rows_of_magnitudes`; 21:00 `form_of_magnitudes_given_eigen`, `gram_facts`, `distance_of`, `real_inverse`; 21:11 `axis_gap`, `axis_share_gap`, `axis_tilt`; 21:14 `axis_share_tilt`; 21:17 `root_close`, `sqrt_near`; 21:21 `unit_cross`; 21:23 `conic_of_tilt`; 21:26 `cross_tight`, `gram_det`; 21:30 `det_close`; 21:34 `weights_close`; 21:36 `form_of_tilt`; 21:40 `fallback_small`; 21:43 `code_axis`; 21:48 `kappa_ok`, `tau_ok`; 21:50 `code_weights`; 21:52 `row_mag`, `gram_of_magnitudes`; 21:56 `unit_eigen`; 22:00 **`form_of_magnitudes`** (negative-tested); 22:01 box computed (`box.py`), 22:02 these notes. Goals 1 (`form`).
+- Round 14, widening the box (from 22:09 UTC, on merged-14): 22:09–22:13 Part 1 (one application of `form_of_magnitudes` closes `form` under a scratch `requires`; reverted); 22:17 `Axis` 2⁻⁴³ conjunct for a unit q; 22:22 `row_tight3`, `rows_of_magnitudes2`; 22:24 `row_norm_S`, `gram_of_magnitudes2`; 22:35 `root_close2`, `code_axis2`, `kappa_ok2`, `tau_ok2`, `form_of_magnitudes2` (saint-germain 4.5×); 22:41 `limit_close2`, `j_tight2`, `rows_of_magnitudes3`, `form_of_magnitudes3` (6.8×); 22:49 `Unseen` 2⁻⁵¹ and `Unturned` 3 · 2⁻⁴⁹ conjuncts; 22:51 `Axis` 3 · 2⁻⁴⁸ conjunct; 22:53 `row_tight4`, `rows_of_magnitudes4`, `form_of_magnitudes4` (15×); 22:59 `axis_tilt2`, `axis_share_tilt2`, `conic_of_tilt2`, `form_of_tilt2`, `kappa_ok3`, `tau_ok3`, `form_of_magnitudes5` (30×); 23:02 Part 1 redone at saint-germain's numbers with `form_of_magnitudes5` (closes; S = 200 fails; reverted); 23:10 table, ceiling, these notes. Goals 1 (`form`).

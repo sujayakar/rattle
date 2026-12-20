@@ -43,7 +43,10 @@ from Rattle.plain.specs.Refines use IsRow
 from reals.Field.Size use ≤±_of_abs-≤
 from Rattle.model.types use Vector
 from Rattle.facts.specs.Exists use projects
-from Rattle.facts.specs.Box use turn_moves, turn_size
+from Rattle.facts.specs.Box use turn_moves, turn_size, turn_norm, frame_norm
+from Rattle.lemmas.specs.Reals use by_squares
+from reals.Solver.Order use abs-square, abs_nonneg
+from Rattle.lemmas.specs.Prelude use square, ℝ_algebra
 from Rattle.lemmas.specs.Prelude use ◌✕◌
 from Rattle.model.specs.Space use vec
 from Rattle.model.specs.Splat use unseen, unturn
@@ -95,6 +98,14 @@ self_exact {a} {c} is fit h =
     step c is (rule {size = sz} {error = 𝟘} λ (_ : Unit).
       subst (λ b. Near sz 𝟘 b (real a)) (sym (widened a fit))
         (Near-canonical a (Near-self sz a h (own_size (real a)))))
+
+-- A widened f32 as its own estimate, of a size it is known to be within.
+abbrev pub wide_sized : {a c : Float} → IsRounded binary64 a c → T (fits binary32 a) → IsFinite a
+    → (sz : ℝ) → real a ≤± sz → Estimate c (real a)
+wide_sized {a} {c} is fit h sz hs =
+    step c is (rule {size = sz} {error = 𝟘} λ (_ : Unit).
+      subst (λ b. Near sz 𝟘 b (real a)) (sym (widened a fit))
+        (Near-canonical a (Near-self sz a h hs)))
 
 -- Sums and products of f64s, without the casts' roundings.
 abbrev pub sum64 : {a b c : Float} {x y : ℝ} → IsSum binary64 a b c → T (fits binary64 a)
@@ -476,7 +487,67 @@ mod _ where
             (product64 known.mul-9.ensures.value known.cast-9.range.0 r.v-z.0
               (wide_exact known.cast-9.ensures.value r.camera-ahead-z.0 tame.12.2) ez))
           (linear (small & ax & ay & az) (reify atom)) in
-      ((hx.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.1), (hz.0, abs-≤ _ _ hz.1.1))
+      -- tighter, for the camera's near-unit rows (each entry within 1.001) and each v.i of size
+      -- |v.i| + 2⁻⁶⁰: within 2⁻⁵¹ S
+      let c = known.args.camera.now in
+      let e = λ (a b d : Float) (hs : real a * real a + real b * real b + real d * real d ≤ 𝟙 + 𝟙 / 1024).
+        let h : real a ≤± whole 1001 / 1000 =
+          by_squares (linear tt (reify atom), linear (hs & square (real b) & square (real d)) (reify atom)) in
+        h in
+      let nr : real c.right.x * real c.right.x + real c.right.y * real c.right.y + real c.right.z * real c.right.z
+          ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tame.13) (reify atom) in
+      let nd : real c.down.x * real c.down.x + real c.down.y * real c.down.y + real c.down.z * real c.down.z
+          ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tame.14) (reify atom) in
+      let na : real c.ahead.x * real c.ahead.x + real c.ahead.y * real c.ahead.y + real c.ahead.z * real c.ahead.z
+          ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tame.15) (reify atom) in
+      let nr2 : real c.right.y * real c.right.y + real c.right.x * real c.right.x + real c.right.z * real c.right.z ≤ 𝟙 + 𝟙 / 1024 = linear nr (reify atom) in
+      let nr3 : real c.right.z * real c.right.z + real c.right.x * real c.right.x + real c.right.y * real c.right.y ≤ 𝟙 + 𝟙 / 1024 = linear nr (reify atom) in
+      let nd2 : real c.down.y * real c.down.y + real c.down.x * real c.down.x + real c.down.z * real c.down.z ≤ 𝟙 + 𝟙 / 1024 = linear nd (reify atom) in
+      let nd3 : real c.down.z * real c.down.z + real c.down.x * real c.down.x + real c.down.y * real c.down.y ≤ 𝟙 + 𝟙 / 1024 = linear nd (reify atom) in
+      let na2 : real c.ahead.y * real c.ahead.y + real c.ahead.x * real c.ahead.x + real c.ahead.z * real c.ahead.z ≤ 𝟙 + 𝟙 / 1024 = linear na (reify atom) in
+      let na3 : real c.ahead.z * real c.ahead.z + real c.ahead.x * real c.ahead.x + real c.ahead.y * real c.ahead.y ≤ 𝟙 + 𝟙 / 1024 = linear na (reify atom) in
+      let s1 = whole {R = ℝ} 1001 / 1000 in
+      let ex' = given {size = abs (real v.x) + bit 60} {error = 𝟘} (Near-self _ v.x fx (own_size (real v.x))) in
+      let ey' = given {size = abs (real v.y) + bit 60} {error = 𝟘} (Near-self _ v.y fy (own_size (real v.y))) in
+      let ez' = given {size = abs (real v.z) + bit 60} {error = 𝟘} (Near-self _ v.z fz (own_size (real v.z))) in
+      let gx =
+        check {size = whole 2 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 2251799813685248}
+          (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value known.cast.range.0 r.v-x.0
+                (wide_sized known.cast.ensures.value r.camera-right-x.0 tame.10.0.0 s1 (e _ _ _ nr)) ex')
+              (product64 known.mul-2.ensures.value known.cast-2.range.0 r.v-y.0
+                (wide_sized known.cast-2.ensures.value r.camera-down-x.0 tame.11.0.0 s1 (e _ _ _ nd)) ey'))
+            (product64 known.mul-3.ensures.value known.cast-3.range.0 r.v-z.0
+              (wide_sized known.cast-3.ensures.value r.camera-ahead-x.0 tame.12.0.0 s1 (e _ _ _ na)) ez'))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let gy =
+        check {size = whole 2 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 2251799813685248}
+          (sum64 known.add-4.ensures.value known.add-3.range.0 known.mul-6.range.0
+            (sum64 known.add-3.ensures.value known.mul-4.range.0 known.mul-5.range.0
+              (product64 known.mul-4.ensures.value known.cast-4.range.0 r.v-x.0
+                (wide_sized known.cast-4.ensures.value r.camera-right-y.0 tame.10.1.0 s1 (e _ _ _ nr2)) ex')
+              (product64 known.mul-5.ensures.value known.cast-5.range.0 r.v-y.0
+                (wide_sized known.cast-5.ensures.value r.camera-down-y.0 tame.11.1.0 s1 (e _ _ _ nd2)) ey'))
+            (product64 known.mul-6.ensures.value known.cast-6.range.0 r.v-z.0
+              (wide_sized known.cast-6.ensures.value r.camera-ahead-y.0 tame.12.1.0 s1 (e _ _ _ na2)) ez'))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let gz =
+        check {size = whole 2 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 2251799813685248}
+          (sum64 known.add-6.ensures.value known.add-5.range.0 known.mul-9.range.0
+            (sum64 known.add-5.ensures.value known.mul-7.range.0 known.mul-8.range.0
+              (product64 known.mul-7.ensures.value known.cast-7.range.0 r.v-x.0
+                (wide_sized known.cast-7.ensures.value r.camera-right-z.0 tame.10.2.0 s1 (e _ _ _ nr3)) ex')
+              (product64 known.mul-8.ensures.value known.cast-8.range.0 r.v-y.0
+                (wide_sized known.cast-8.ensures.value r.camera-down-z.0 tame.11.2.0 s1 (e _ _ _ nd3)) ey'))
+            (product64 known.mul-9.ensures.value known.cast-9.range.0 r.v-z.0
+              (wide_sized known.cast-9.ensures.value r.camera-ahead-z.0 tame.12.2.0 s1 (e _ _ _ na3)) ez'))
+          (linear (small & ax & ay & az) (reify atom)) in
+      ((hx.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.1), (hz.0, abs-≤ _ _ hz.1.1),
+       (abs-≤ _ _ gx.1.1, abs-≤ _ _ gy.1.1, abs-≤ _ _ gz.1.1))
 
   -- Rot(q)ᵀ v, each coordinate within 2⁻⁴⁴ (|v.x| + |v.y| + |v.z| + 1): the matrix's entries are
   -- within 17 and found within 65 ulps, and each v.i is its own estimate of size |v.i| + 1.
@@ -587,7 +658,107 @@ mod _ where
               (product64 known.mul-35.ensures.value known.mul-18.range.0 r.v-y.0 s₃ ey))
             (product64 known.mul-36.ensures.value known.sub-6.range.0 r.v-z.0 t₃ ez))
           (linear (small & ax & ay & az) (reify atom)) in
-      ((hx.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.1), (hz.0, abs-≤ _ _ hz.1.1))
+      let qq = known.args.q in
+      ((hx.0, abs-≤ _ _ hx.1.1), (hy.0, abs-≤ _ _ hy.1.1), (hz.0, abs-≤ _ _ hz.1.1),
+       λ (nq : real qq.w * real qq.w + real qq.x * real qq.x + real qq.y * real qq.y + real qq.z * real qq.z - 𝟙 ≤± 𝟙 / 1024).
+          let qn : real qq.w * real qq.w + real qq.x * real qq.x + real qq.y * real qq.y + real qq.z * real qq.z ≤ 𝟙 + 𝟙 / 1024 =
+            linear nq (reify atom) in
+          let sq = square (real qq.w) & square (real qq.x) & square (real qq.y) & square (real qq.z) in
+          let s1 = whole {R = ℝ} 1001 / 1000 in
+          let bw : real qq.w ≤± s1 = by_squares (linear tt (reify atom), linear (qn & sq) (reify atom)) in
+          let bx : real qq.x ≤± s1 = by_squares (linear tt (reify atom), linear (qn & sq) (reify atom)) in
+          let by : real qq.y ≤± s1 = by_squares (linear tt (reify atom), linear (qn & sq) (reify atom)) in
+          let bz : real qq.z ≤± s1 = by_squares (linear tt (reify atom), linear (qn & sq) (reify atom)) in
+          let ex' = given {size = abs (real v.x) + bit 60} {error = 𝟘} (Near-self _ v.x fx (own_size (real v.x))) in
+          let ey' = given {size = abs (real v.y) + bit 60} {error = 𝟘} (Near-self _ v.y fy (own_size (real v.y))) in
+          let ez' = given {size = abs (real v.z) + bit 60} {error = 𝟘} (Near-self _ v.z fz (own_size (real v.z))) in
+          let w = wide_sized known.cast.ensures.value r.q-w.0 q.0.0 s1 bw in
+          let x = wide_sized known.cast-2.ensures.value r.q-x.0 q.1.0 s1 bx in
+          let y = wide_sized known.cast-3.ensures.value r.q-y.0 q.2.0 s1 by in
+          let z = wide_sized known.cast-4.ensures.value r.q-z.0 q.3.0 s1 bz in
+          let c = known.cast.range.0 in
+          let c₂ = known.cast-2.range.0 in
+          let c₃ = known.cast-3.range.0 in
+          let c₄ = known.cast-4.range.0 in
+          -- first = (1 - 2 (y y + z z), 2 (x y - w z), 2 (x z + w y))
+          let f₁ =
+            difference64 known.sub.ensures.value tt known.mul-3.range.0 e1
+              (product64 known.mul-3.ensures.value tt known.add.range.0 e2
+                (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+                  (product64 known.mul.ensures.value c₃ c₃ y y)
+                  (product64 known.mul-2.ensures.value c₄ c₄ z z))) in
+          let f₂ =
+            product64 known.mul-6.ensures.value tt known.sub-2.range.0 e2
+              (difference64 known.sub-2.ensures.value known.mul-4.range.0 known.mul-5.range.0
+                (product64 known.mul-4.ensures.value c₂ c₃ x y)
+                (product64 known.mul-5.ensures.value c c₄ w z)) in
+          let f₃ =
+            product64 known.mul-9.ensures.value tt known.add-2.range.0 e2
+              (sum64 known.add-2.ensures.value known.mul-7.range.0 known.mul-8.range.0
+                (product64 known.mul-7.ensures.value c₂ c₄ x z)
+                (product64 known.mul-8.ensures.value c c₃ w y)) in
+          -- second = (2 (x y + w z), 1 - 2 (x x + z z), 2 (y z - w x))
+          let s₁ =
+            product64 known.mul-12.ensures.value tt known.add-3.range.0 e2
+              (sum64 known.add-3.ensures.value known.mul-10.range.0 known.mul-11.range.0
+                (product64 known.mul-10.ensures.value c₂ c₃ x y)
+                (product64 known.mul-11.ensures.value c c₄ w z)) in
+          let s₂ =
+            difference64 known.sub-3.ensures.value tt known.mul-15.range.0 e1
+              (product64 known.mul-15.ensures.value tt known.add-4.range.0 e2
+                (sum64 known.add-4.ensures.value known.mul-13.range.0 known.mul-14.range.0
+                  (product64 known.mul-13.ensures.value c₂ c₂ x x)
+                  (product64 known.mul-14.ensures.value c₄ c₄ z z))) in
+          let s₃ =
+            product64 known.mul-18.ensures.value tt known.sub-4.range.0 e2
+              (difference64 known.sub-4.ensures.value known.mul-16.range.0 known.mul-17.range.0
+                (product64 known.mul-16.ensures.value c₃ c₄ y z)
+                (product64 known.mul-17.ensures.value c c₂ w x)) in
+          -- third = (2 (x z - w y), 2 (y z + w x), 1 - 2 (x x + y y))
+          let t₁ =
+            product64 known.mul-21.ensures.value tt known.sub-5.range.0 e2
+              (difference64 known.sub-5.ensures.value known.mul-19.range.0 known.mul-20.range.0
+                (product64 known.mul-19.ensures.value c₂ c₄ x z)
+                (product64 known.mul-20.ensures.value c c₃ w y)) in
+          let t₂ =
+            product64 known.mul-24.ensures.value tt known.add-5.range.0 e2
+              (sum64 known.add-5.ensures.value known.mul-22.range.0 known.mul-23.range.0
+                (product64 known.mul-22.ensures.value c₃ c₄ y z)
+                (product64 known.mul-23.ensures.value c c₂ w x)) in
+          let t₃ =
+            difference64 known.sub-6.ensures.value tt known.mul-27.range.0 e1
+              (product64 known.mul-27.ensures.value tt known.add-6.range.0 e2
+                (sum64 known.add-6.ensures.value known.mul-25.range.0 known.mul-26.range.0
+                  (product64 known.mul-25.ensures.value c₂ c₂ x x)
+                  (product64 known.mul-26.ensures.value c₃ c₃ y y))) in
+          let gx =
+            check {size = whole 64 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+              {error = whole 3 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 562949953421312}
+              (sum64 known.add-8.ensures.value known.add-7.range.0 known.mul-30.range.0
+                (sum64 known.add-7.ensures.value known.mul-28.range.0 known.mul-29.range.0
+                  (product64 known.mul-28.ensures.value known.sub.range.0 r.v-x.0 f₁ ex')
+                  (product64 known.mul-29.ensures.value known.mul-12.range.0 r.v-y.0 s₁ ey'))
+                (product64 known.mul-30.ensures.value known.mul-21.range.0 r.v-z.0 t₁ ez'))
+              (linear (small & ax & ay & az) (reify atom)) in
+          let gy =
+            check {size = whole 64 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+              {error = whole 3 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 562949953421312}
+              (sum64 known.add-10.ensures.value known.add-9.range.0 known.mul-33.range.0
+                (sum64 known.add-9.ensures.value known.mul-31.range.0 known.mul-32.range.0
+                  (product64 known.mul-31.ensures.value known.mul-6.range.0 r.v-x.0 f₂ ex')
+                  (product64 known.mul-32.ensures.value known.sub-3.range.0 r.v-y.0 s₂ ey'))
+                (product64 known.mul-33.ensures.value known.mul-24.range.0 r.v-z.0 t₂ ez'))
+              (linear (small & ax & ay & az) (reify atom)) in
+          let gz =
+            check {size = whole 64 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+              {error = whole 3 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 562949953421312}
+              (sum64 known.add-12.ensures.value known.add-11.range.0 known.mul-36.range.0
+                (sum64 known.add-11.ensures.value known.mul-34.range.0 known.mul-35.range.0
+                  (product64 known.mul-34.ensures.value known.mul-9.range.0 r.v-x.0 f₃ ex')
+                  (product64 known.mul-35.ensures.value known.mul-18.range.0 r.v-y.0 s₃ ey'))
+                (product64 known.mul-36.ensures.value known.sub-6.range.0 r.v-z.0 t₃ ez'))
+              (linear (small & ax & ay & az) (reify atom)) in
+          (abs-≤ _ _ gx.1.1, abs-≤ _ _ gy.1.1, abs-≤ _ _ gz.1.1))
 
   -- A row of J R M: `unseen`'s error (2⁻⁴⁸ S) moves the exact `unturn` by at most 51 times it,
   -- `unturn`'s own error is 2⁻⁴⁴ of its input's size (at most 7 S), and the scale (within 4096)
@@ -695,4 +866,142 @@ mod _ where
         , (cz.0, abs-≤ _ _ (linear (cz.1.1 & ≤±-mul _ _ _ _ sz moves.2 & vx & vy & vz & ajx & ajy & ajz) (reify atom))) )
       , ( abs-≤ _ _ (linear (tx.1.1 & mvx & qx & σx0 ✕ S1) (reify atom))
         , abs-≤ _ _ (linear (ty.1.1 & mvy & qy & σy0 ✕ S1) (reify atom))
-        , abs-≤ _ _ (linear (tz.1.1 & mvz & qz & σz0 ✕ S1) (reify atom)) ) )
+        , abs-≤ _ _ (linear (tz.1.1 & mvz & qz & σz0 ✕ S1) (reify atom)) )
+      , λ nq.
+          -- the input to `unturn` is at most 1.74 S in all (a near-orthonormal frame)
+          let jv = vec (real j.x) (real j.y) (real j.z) in
+          let w = unseen known.args.camera.now jv in
+          let Fr = frame_norm (vector known.args.camera.now.right) (vector known.args.camera.now.down)
+            (vector known.args.camera.now.ahead) jv
+            (≤±_of_abs-≤ _ _ tame.13) (≤±_of_abs-≤ _ _ tame.14) (≤±_of_abs-≤ _ _ tame.15)
+            (≤±_of_abs-≤ _ _ tame.16) (≤±_of_abs-≤ _ _ tame.17) (≤±_of_abs-≤ _ _ tame.18) in
+          let am = λ (s t : ℝ). square (abs s - abs t) & of_≡ (abs-square ℝ_algebra s) & of_≡ (abs-square ℝ_algebra t) in
+          let pa = λ (s t : ℝ). abs_nonneg ℝ_algebra s ✕ abs_nonneg ℝ_algebra t in
+          let jj : jv · jv ≤ (S - 𝟙) * (S - 𝟙) =
+            linear (of_≡ (abs-square ℝ_algebra (real j.x)) & of_≡ (abs-square ℝ_algebra (real j.y))
+              & of_≡ (abs-square ℝ_algebra (real j.z)) & pa (real j.x) (real j.y) & pa (real j.x) (real j.z)
+              & pa (real j.y) (real j.z)) (reify atom) in
+          let S0' : 𝟘 ≤ S - 𝟙 = linear (ajx & ajy & ajz) (reify atom) in
+          let w1 = abs w.x + abs w.y + abs w.z in
+          let ww : w1 * w1 ≤ whole 17347 / 10000 * (S - 𝟙) * (whole 17347 / 10000 * (S - 𝟙)) =
+            linear (am w.x w.y & am w.x w.z & am w.y w.z & Fr & jj & square (S - 𝟙)) (reify atom) in
+          let wb : w1 ≤± whole 17347 / 10000 * (S - 𝟙) = by_squares (linear S0' (reify atom), ww) in
+          let e = S / 281474976710656 in
+          let avx : abs (real v.x) ≤ abs w.x + e = abs-≤ _ _ (linear (ex & ≤±-abs w.x) (reify atom)) in
+          let avy : abs (real v.y) ≤ abs w.y + e = abs-≤ _ _ (linear (ey & ≤±-abs w.y) (reify atom)) in
+          let avz : abs (real v.z) ≤ abs w.z + e = abs-≤ _ _ (linear (ez & ≤±-abs w.z) (reify atom)) in
+          let s2' : S₂ ≤ whole 174 / 100 * S = linear (wb & avx & avy & avz & S1) (reify atom) in
+          -- `unseen`'s error moved by a near-rotation
+          let dv = vec (real v.x - w.x) (real v.y - w.y) (real v.z - w.z) in
+          let N = turn_norm q dv nq in
+          let u = unturn q dv in
+          let sq = λ (t : ℝ) (h : t ≤± e).
+            let p : 𝟘 ≤ e - t = linear h (reify atom) in
+            let m : 𝟘 ≤ e + t = linear h (reify atom) in
+            p ✕ m in
+          let dd : dv · dv ≤ whole 3 * (e * e) = linear (sq _ ex & sq _ ey & sq _ ez) (reify atom) in
+          let e0 : 𝟘 ≤ e = linear S1 (reify atom) in
+          let uu : u · u ≤ whole 1737 / 1000 * e * (whole 1737 / 1000 * e) =
+            linear (N & dd & square e) (reify atom) in
+          let ub = λ (t : ℝ) (h : t * t ≤ whole 1737 / 1000 * e * (whole 1737 / 1000 * e)). by_squares (linear e0 (reify atom), h) in
+          let u1 = ub u.x (linear (uu & square u.y & square u.z) (reify atom)) in
+          let u2 = ub u.y (linear (uu & square u.x & square u.z) (reify atom)) in
+          let u3 = ub u.z (linear (uu & square u.x & square u.y) (reify atom)) in
+          let rx' : σxs * S₂ ≤ σxs * (whole 174 / 100 * S) = linear (σx0 ✕ s2') (reify atom) in
+          let ry' : σys * S₂ ≤ σys * (whole 174 / 100 * S) = linear (σy0 ✕ s2') (reify atom) in
+          let rz' : σzs * S₂ ≤ σzs * (whole 174 / 100 * S) = linear (σz0 ✕ s2') (reify atom) in
+          ( abs-≤ _ _ (linear (tx.1.1 & ≤±-mul _ _ _ _ bx u1 & rx' & σx0 ✕ S1) (reify atom))
+          , abs-≤ _ _ (linear (ty.1.1 & ≤±-mul _ _ _ _ by u2 & ry' & σy0 ✕ S1) (reify atom))
+          , abs-≤ _ _ (linear (tz.1.1 & ≤±-mul _ _ _ _ bz u3 & rz' & σz0 ✕ S1) (reify atom)) )
+      , λ nq.
+          -- the input to `unturn` is at most 1.74 S in all (a near-orthonormal frame)
+          let jv = vec (real j.x) (real j.y) (real j.z) in
+          let w = unseen known.args.camera.now jv in
+          let Fr = frame_norm (vector known.args.camera.now.right) (vector known.args.camera.now.down)
+            (vector known.args.camera.now.ahead) jv
+            (≤±_of_abs-≤ _ _ tame.13) (≤±_of_abs-≤ _ _ tame.14) (≤±_of_abs-≤ _ _ tame.15)
+            (≤±_of_abs-≤ _ _ tame.16) (≤±_of_abs-≤ _ _ tame.17) (≤±_of_abs-≤ _ _ tame.18) in
+          let am = λ (s t : ℝ). square (abs s - abs t) & of_≡ (abs-square ℝ_algebra s) & of_≡ (abs-square ℝ_algebra t) in
+          let pa = λ (s t : ℝ). abs_nonneg ℝ_algebra s ✕ abs_nonneg ℝ_algebra t in
+          let jj : jv · jv ≤ (S - 𝟙) * (S - 𝟙) =
+            linear (of_≡ (abs-square ℝ_algebra (real j.x)) & of_≡ (abs-square ℝ_algebra (real j.y))
+              & of_≡ (abs-square ℝ_algebra (real j.z)) & pa (real j.x) (real j.y) & pa (real j.x) (real j.z)
+              & pa (real j.y) (real j.z)) (reify atom) in
+          let S0' : 𝟘 ≤ S - 𝟙 = linear (ajx & ajy & ajz) (reify atom) in
+          let w1 = abs w.x + abs w.y + abs w.z in
+          let ww : w1 * w1 ≤ whole 17347 / 10000 * (S - 𝟙) * (whole 17347 / 10000 * (S - 𝟙)) =
+            linear (am w.x w.y & am w.x w.z & am w.y w.z & Fr & jj & square (S - 𝟙)) (reify atom) in
+          let wb : w1 ≤± whole 17347 / 10000 * (S - 𝟙) = by_squares (linear S0' (reify atom), ww) in
+          let e = S / 281474976710656 in
+          let avx : abs (real v.x) ≤ abs w.x + e = abs-≤ _ _ (linear (ex & ≤±-abs w.x) (reify atom)) in
+          let avy : abs (real v.y) ≤ abs w.y + e = abs-≤ _ _ (linear (ey & ≤±-abs w.y) (reify atom)) in
+          let avz : abs (real v.z) ≤ abs w.z + e = abs-≤ _ _ (linear (ez & ≤±-abs w.z) (reify atom)) in
+          let s2' : S₂ ≤ whole 174 / 100 * S = linear (wb & avx & avy & avz & S1) (reify atom) in
+          -- `unturn`'s own error for a unit q (3 · 2⁻⁴⁹ S₂), on a turned vector at most 1.01 |v|₁
+          let vv = vec (real v.x) (real v.y) (real v.z) in
+          let Nv = turn_norm q vv nq in
+          let tv = unturn q vv in
+          let v1 = abs (real v.x) + abs (real v.y) + abs (real v.z) in
+          let vvb : vv · vv ≤ v1 * v1 =
+            linear (of_≡ (abs-square ℝ_algebra (real v.x)) & of_≡ (abs-square ℝ_algebra (real v.y))
+              & of_≡ (abs-square ℝ_algebra (real v.z)) & pa (real v.x) (real v.y) & pa (real v.x) (real v.z)
+              & pa (real v.y) (real v.z)) (reify atom) in
+          let v10 : 𝟘 ≤ whole 101 / 100 * v1 = linear (ux & uy & uz) (reify atom) in
+          let tb = λ (t : ℝ) (h : t * t ≤ tv · tv).
+            let r : t ≤± whole 101 / 100 * v1 =
+              by_squares (v10, linear (h & Nv & vvb & square v1) (reify atom)) in
+            r in
+          let g1 = tb tv.x (linear (square tv.y & square tv.z) (reify atom)) in
+          let g2 = tb tv.y (linear (square tv.x & square tv.z) (reify atom)) in
+          let g3 = tb tv.z (linear (square tv.x & square tv.y) (reify atom)) in
+          let tn = tu.3 nq in
+          let et4 = λ (a : Float) (x : ℝ) (fin : IsFinite a) (close : abs (real a - x) ≤ whole 3 * S₂ / 562949953421312)
+              (big : x ≤± whole 101 / 100 * v1).
+            given {size = whole 2 * S₂} {error = whole 3 * S₂ / 562949953421312}
+              (fin, (linear (big & ux & uy & uz) (reify atom), ≤±_of_abs-≤ _ _ close)) in
+          let tight4 = λ (a c t' : Float) (x : ℝ) (σf : Float)
+              (is : IsRounded binary64 σf c) (fit : T (fits binary32 σf)) (hs : Within 4096 σf)
+              (fc : T (fits binary64 c)) (ft : T (fits binary64 t'))
+              (pr : IsProduct binary64 t' c a) (fin : IsFinite t') (close : abs (real t' - x) ≤ whole 3 * S₂ / 562949953421312)
+              (big : x ≤± whole 101 / 100 * v1).
+            let σs = abs (real σf) + b in
+            let σ0 : 𝟘 ≤ σs = linear (≤±-abs (real σf)) (reify atom) in
+            let σb : σs ≤ whole 4097 = linear hs.1 (reify atom) in
+            let p1 : σs ≤ σs * S₂ = linear (σ0 ✕ s21) (reify atom) in
+            let p2 : σs * S₂ ≤ whole 4097 * S₂ = linear (σb ✕ s21 & σb) (reify atom) in
+            let p3 : b ≤ σs = linear (≤±-abs (real σf)) (reify atom) in
+            check {size = whole 2 * S₂ * σs} {error = σs * S₂ * (whole 3 / 562949953421312 + whole 3 / 9007199254740992)}
+              (product64 pr ft fc (et4 _ _ fin close big) (self_exact is fit hs.0))
+              (linear (p1 & p2 & p3 & s2b & s21 & σ0 & ux & uy & uz) (reify atom)) in
+          let t4x = tight4 _ _ _ _ _ known.cast.ensures.value r.scale-x.0 sc.0 known.cast.range.0
+            known.unturn-t.range-x.0 known.mul.ensures.value tu.0.0 tn.0 g1 in
+          let t4y = tight4 _ _ _ _ _ known.cast-2.ensures.value r.scale-y.0 sc.1 known.cast-2.range.0
+            known.unturn-t.range-y.0 known.mul-2.ensures.value tu.1.0 tn.1 g2 in
+          let t4z = tight4 _ _ _ _ _ known.cast-3.ensures.value r.scale-z.0 sc.2 known.cast-3.range.0
+            known.unturn-t.range-z.0 known.mul-3.ensures.value tu.2.0 tn.2 g3 in
+          -- `unseen`'s 2⁻⁵¹ S moved by a near-rotation
+          let e' = S / 2251799813685248 in
+          let fx' = ≤±_of_abs-≤ _ _ un.3.0 in
+          let fy' = ≤±_of_abs-≤ _ _ un.3.1 in
+          let fz' = ≤±_of_abs-≤ _ _ un.3.2 in
+          let dv = vec (real v.x - w.x) (real v.y - w.y) (real v.z - w.z) in
+          let N = turn_norm q dv nq in
+          let u = unturn q dv in
+          let sq = λ (t : ℝ) (h : t ≤± e').
+            let p : 𝟘 ≤ e' - t = linear h (reify atom) in
+            let m : 𝟘 ≤ e' + t = linear h (reify atom) in
+            p ✕ m in
+          let dd : dv · dv ≤ whole 3 * (e' * e') = linear (sq _ fx' & sq _ fy' & sq _ fz') (reify atom) in
+          let e0 : 𝟘 ≤ e' = linear S1 (reify atom) in
+          let uu : u · u ≤ whole 1737 / 1000 * e' * (whole 1737 / 1000 * e') =
+            linear (N & dd & square e') (reify atom) in
+          let ub = λ (t : ℝ) (h : t * t ≤ whole 1737 / 1000 * e' * (whole 1737 / 1000 * e')). by_squares (linear e0 (reify atom), h) in
+          let u1 = ub u.x (linear (uu & square u.y & square u.z) (reify atom)) in
+          let u2 = ub u.y (linear (uu & square u.x & square u.z) (reify atom)) in
+          let u3 = ub u.z (linear (uu & square u.x & square u.y) (reify atom)) in
+          let rx' : σxs * S₂ ≤ σxs * (whole 174 / 100 * S) = linear (σx0 ✕ s2') (reify atom) in
+          let ry' : σys * S₂ ≤ σys * (whole 174 / 100 * S) = linear (σy0 ✕ s2') (reify atom) in
+          let rz' : σzs * S₂ ≤ σzs * (whole 174 / 100 * S) = linear (σz0 ✕ s2') (reify atom) in
+          ( abs-≤ _ _ (linear (t4x.1.1 & ≤±-mul _ _ _ _ bx u1 & rx' & σx0 ✕ S1) (reify atom))
+          , abs-≤ _ _ (linear (t4y.1.1 & ≤±-mul _ _ _ _ by u2 & ry' & σy0 ✕ S1) (reify atom))
+          , abs-≤ _ _ (linear (t4z.1.1 & ≤±-mul _ _ _ _ bz u3 & rz' & σz0 ✕ S1) (reify atom)) ) )
