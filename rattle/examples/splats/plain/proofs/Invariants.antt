@@ -9,6 +9,7 @@ from Rattle.model.specs.Tame use Dim, TameGaussian
 from Rattle.model.types use Gaussian, Rgb
 use Rattle.plain.crate.given
 from Rattle.plain.crate.proofs.Loops use Everyᴰ, Pending
+from Rattle.plain.crate.proofs.Shades use ShadeLoop
 from Rattle.plain.specs.Refines use ceiling, indices, ε
 from Rattle.plain.crate.proofs.Splats use Fact, KeyAt
 from Rattle.plain.types use project-Splat
@@ -31,6 +32,12 @@ from std.List use Mem
 abbrev pub tame-tame_gaussian {𝓁} : given.tame-tame_gaussian-given {𝓁, _}
 tame-tame_gaussian = record {
   loop-c = λ now. Pending Dim now.g.now.sh now.c-iterator;
+}
+
+-- The colour so far, against the first k harmonics weighed (`Colour`).
+abbrev pub project-shade {𝓁} : given.project-shade-given {𝓁, _}
+project-shade = record {
+  loop-k = λ now. ShadeLoop now.args.d.x now.args.d.y now.args.d.z now.sh.now now.h now.k now.raw.x now.raw.y now.raw.z;
 }
 
 abbrev pub tame-check {𝓁} : given.tame-check-given {𝓁, _}

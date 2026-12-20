@@ -1,0 +1,211 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `harmonics` as plain finds them: each of the sixteen within 2⁻⁴⁰ of the spec's, by the rounding
+-- checker, for a direction within 2 in each coordinate (one tree per entry, written out from the
+-- code's steps by a script), and `shade`'s loop, which weighs them in one at a time.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shading ⦃this_target : ThisTarget⦄ where
+use Rattle.plain.crate.needs
+from Rattle.lemmas.specs.Prelude use
+    abs-≤, atom, binary64, follows, linear, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≤±◌, ◌≤◌, ◌-◌, ◌+◌, neg
+from Rattle.model.specs.Space use whole, 𝟙, ◌/◌
+from Rattle.lemmas.specs.Estimate use Estimate, check, literal, negated
+from Rattle.lemmas.specs.Near use Near
+from RattleIeee.Bits use of_bits
+from RattleSep.Proofs.Ieee.Class use fits
+from Rattle.plain.crate.proofs.Tame use own
+from Rattle.plain.crate.proofs.Project use product64, difference64
+from Rattle.plain.crate.proofs.Tame use zero64_value
+from Rattle.plain.crate.proofs.Shades use Part
+from Rattle.plain.crate.proofs.Colour use
+    estimates_at, get_map, part_step, weigh_step, square_le, near_estimates, harmonics_move, near_trans,
+    take_weigh_moves, each_dim, channel_close
+from reals.Field.Size use ≤±_of_abs-≤
+from native.List use take
+from Rattle.model.specs.Splat use weigh
+from Rattle.plain.crate.proofs.Loops use memᴰ_at
+from Rattle.lemmas.specs.Prelude use of_≡, whole_mono, sym
+from Rattle.model.specs.Tame use Dim
+from Rattle.model.specs.Splat use harmonics
+from Rattle.lemmas.specs.Reals use bit
+from RattleFloats.Rounds use real
+from std.List use map
+from std.Path use subst, ap
+from Prim.Native.Nat use suc
+use Prim.Native.Nat as Nat
+from RattleLanguage.Target use address_space
+from std.Path use ◌≡◌
+
+mod _ where
+  unfolding follows
+
+  pub project-harmonics-returns {𝓁} : needs.project-harmonics-returns-goal {𝓁}
+  unfolding fits
+  project-harmonics-returns known hx hy hz =
+      let r = known.ranges in
+      let d = known.args.d in
+      let X = own d.x hx in
+      let Y = own d.y hy in
+      let Z = own d.z hz in
+      let L_c0 : Estimate (of_bits binary64 4598753387914369901) (whole 28209479177387814 / 100000000000000000) = literal binary64 (whole 28209479177387814 / 100000000000000000) in
+      let L_c1 : Estimate (of_bits binary64 4602473500280059034) (whole 4886025119029199 / 10000000000000000) = literal binary64 (whole 4886025119029199 / 10000000000000000) in
+      let L_c2 : Estimate (of_bits binary64 4607599219877545620) (whole 10925484305920792 / 10000000000000000) = literal binary64 (whole 10925484305920792 / 10000000000000000) in
+      let L_c2z : Estimate (of_bits binary64 4599353209260894107) (whole 31539156525252005 / 100000000000000000) = literal binary64 (whole 31539156525252005 / 100000000000000000) in
+      let L_c2d : Estimate (of_bits binary64 4603095620250175124) (whole 5462742152960396 / 10000000000000000) = literal binary64 (whole 5462742152960396 / 10000000000000000) in
+      let L_c3a : Estimate (of_bits binary64 4603489859728728379) (whole 5900435899266435 / 10000000000000000) = literal binary64 (whole 5900435899266435 / 10000000000000000) in
+      let L_c3b : Estimate (of_bits binary64 4613691497107991853) (whole 2890611442640554 / 1000000000000000) = literal binary64 (whole 2890611442640554 / 1000000000000000) in
+      let L_c3c : Estimate (of_bits binary64 4601905025086543594) (whole 4570457994644658 / 10000000000000000) = literal binary64 (whole 4570457994644658 / 10000000000000000) in
+      let L_c3d : Estimate (of_bits binary64 4600394167087491248) (whole 3731763325901154 / 10000000000000000) = literal binary64 (whole 3731763325901154 / 10000000000000000) in
+      let L_c3e : Estimate (of_bits binary64 4609187897480621357) (whole 1445305721320277 / 1000000000000000) = literal binary64 (whole 1445305721320277 / 1000000000000000) in
+      let L_two : Estimate (of_bits binary64 4611686018427387904) (whole 2) = literal binary64 (whole 2) in
+      let L_three : Estimate (of_bits binary64 4613937818241073152) (whole 3) = literal binary64 (whole 3) in
+      let L_four : Estimate (of_bits binary64 4616189618054758400) (whole 4) = literal binary64 (whole 4) in
+      let S_mul = product64 {a = d.x} {b = d.x} known.mul.ensures.value r.d-x.0 r.d-x.0 X X in
+      let S_mul_2 = product64 {a = d.y} {b = d.y} known.mul-2.ensures.value r.d-y.0 r.d-y.0 Y Y in
+      let S_mul_3 = product64 {a = d.z} {b = d.z} known.mul-3.ensures.value r.d-z.0 r.d-z.0 Z Z in
+      let S_mul_4 = product64 {a = of_bits binary64 4602473500280059034} {b = d.y} known.mul-4.ensures.value tt r.d-y.0 L_c1 Y in
+      let S_mul_5 = product64 {a = of_bits binary64 4602473500280059034} {b = d.z} known.mul-5.ensures.value tt r.d-z.0 L_c1 Z in
+      let S_mul_6 = product64 {a = of_bits binary64 4602473500280059034} {b = d.x} known.mul-6.ensures.value tt r.d-x.0 L_c1 X in
+      let S_mul_7 = product64 {a = of_bits binary64 4607599219877545620} {b = d.x} known.mul-7.ensures.value tt r.d-x.0 L_c2 X in
+      let S_mul_8 = product64 {a = known.mul-7.result} {b = d.y} known.mul-8.ensures.value known.mul-7.range.0 r.d-y.0 S_mul_7 Y in
+      let S_mul_9 = product64 {a = of_bits binary64 4607599219877545620} {b = d.y} known.mul-9.ensures.value tt r.d-y.0 L_c2 Y in
+      let S_mul_10 = product64 {a = known.mul-9.result} {b = d.z} known.mul-10.ensures.value known.mul-9.range.0 r.d-z.0 S_mul_9 Z in
+      let S_mul_11 = product64 {a = of_bits binary64 4611686018427387904} {b = known.mul-3.result} known.mul-11.ensures.value tt known.mul-3.range.0 L_two S_mul_3 in
+      let S_sub = difference64 {a = known.mul-11.result} {b = known.mul.result} known.sub.ensures.value known.mul-11.range.0 known.mul.range.0 S_mul_11 S_mul in
+      let S_sub_2 = difference64 {a = known.sub.result} {b = known.mul-2.result} known.sub-2.ensures.value known.sub.range.0 known.mul-2.range.0 S_sub S_mul_2 in
+      let S_mul_12 = product64 {a = of_bits binary64 4599353209260894107} {b = known.sub-2.result} known.mul-12.ensures.value tt known.sub-2.range.0 L_c2z S_sub_2 in
+      let S_mul_13 = product64 {a = of_bits binary64 4607599219877545620} {b = d.x} known.mul-13.ensures.value tt r.d-x.0 L_c2 X in
+      let S_mul_14 = product64 {a = known.mul-13.result} {b = d.z} known.mul-14.ensures.value known.mul-13.range.0 r.d-z.0 S_mul_13 Z in
+      let S_sub_3 = difference64 {a = known.mul.result} {b = known.mul-2.result} known.sub-3.ensures.value known.mul.range.0 known.mul-2.range.0 S_mul S_mul_2 in
+      let S_mul_15 = product64 {a = of_bits binary64 4603095620250175124} {b = known.sub-3.result} known.mul-15.ensures.value tt known.sub-3.range.0 L_c2d S_sub_3 in
+      let S_mul_16 = product64 {a = of_bits binary64 4603489859728728379} {b = d.y} known.mul-16.ensures.value tt r.d-y.0 L_c3a Y in
+      let S_mul_17 = product64 {a = of_bits binary64 4613937818241073152} {b = known.mul.result} known.mul-17.ensures.value tt known.mul.range.0 L_three S_mul in
+      let S_sub_4 = difference64 {a = known.mul-17.result} {b = known.mul-2.result} known.sub-4.ensures.value known.mul-17.range.0 known.mul-2.range.0 S_mul_17 S_mul_2 in
+      let S_mul_18 = product64 {a = known.mul-16.result} {b = known.sub-4.result} known.mul-18.ensures.value known.mul-16.range.0 known.sub-4.range.0 S_mul_16 S_sub_4 in
+      let S_mul_19 = product64 {a = of_bits binary64 4613691497107991853} {b = d.x} known.mul-19.ensures.value tt r.d-x.0 L_c3b X in
+      let S_mul_20 = product64 {a = known.mul-19.result} {b = d.y} known.mul-20.ensures.value known.mul-19.range.0 r.d-y.0 S_mul_19 Y in
+      let S_mul_21 = product64 {a = known.mul-20.result} {b = d.z} known.mul-21.ensures.value known.mul-20.range.0 r.d-z.0 S_mul_20 Z in
+      let S_mul_22 = product64 {a = of_bits binary64 4601905025086543594} {b = d.y} known.mul-22.ensures.value tt r.d-y.0 L_c3c Y in
+      let S_mul_23 = product64 {a = of_bits binary64 4616189618054758400} {b = known.mul-3.result} known.mul-23.ensures.value tt known.mul-3.range.0 L_four S_mul_3 in
+      let S_sub_5 = difference64 {a = known.mul-23.result} {b = known.mul.result} known.sub-5.ensures.value known.mul-23.range.0 known.mul.range.0 S_mul_23 S_mul in
+      let S_sub_6 = difference64 {a = known.sub-5.result} {b = known.mul-2.result} known.sub-6.ensures.value known.sub-5.range.0 known.mul-2.range.0 S_sub_5 S_mul_2 in
+      let S_mul_24 = product64 {a = known.mul-22.result} {b = known.sub-6.result} known.mul-24.ensures.value known.mul-22.range.0 known.sub-6.range.0 S_mul_22 S_sub_6 in
+      let S_mul_25 = product64 {a = of_bits binary64 4600394167087491248} {b = d.z} known.mul-25.ensures.value tt r.d-z.0 L_c3d Z in
+      let S_mul_26 = product64 {a = of_bits binary64 4611686018427387904} {b = known.mul-3.result} known.mul-26.ensures.value tt known.mul-3.range.0 L_two S_mul_3 in
+      let S_mul_27 = product64 {a = of_bits binary64 4613937818241073152} {b = known.mul.result} known.mul-27.ensures.value tt known.mul.range.0 L_three S_mul in
+      let S_sub_7 = difference64 {a = known.mul-26.result} {b = known.mul-27.result} known.sub-7.ensures.value known.mul-26.range.0 known.mul-27.range.0 S_mul_26 S_mul_27 in
+      let S_mul_28 = product64 {a = of_bits binary64 4613937818241073152} {b = known.mul-2.result} known.mul-28.ensures.value tt known.mul-2.range.0 L_three S_mul_2 in
+      let S_sub_8 = difference64 {a = known.sub-7.result} {b = known.mul-28.result} known.sub-8.ensures.value known.sub-7.range.0 known.mul-28.range.0 S_sub_7 S_mul_28 in
+      let S_mul_29 = product64 {a = known.mul-25.result} {b = known.sub-8.result} known.mul-29.ensures.value known.mul-25.range.0 known.sub-8.range.0 S_mul_25 S_sub_8 in
+      let S_mul_30 = product64 {a = of_bits binary64 4601905025086543594} {b = d.x} known.mul-30.ensures.value tt r.d-x.0 L_c3c X in
+      let S_mul_31 = product64 {a = of_bits binary64 4616189618054758400} {b = known.mul-3.result} known.mul-31.ensures.value tt known.mul-3.range.0 L_four S_mul_3 in
+      let S_sub_9 = difference64 {a = known.mul-31.result} {b = known.mul.result} known.sub-9.ensures.value known.mul-31.range.0 known.mul.range.0 S_mul_31 S_mul in
+      let S_sub_10 = difference64 {a = known.sub-9.result} {b = known.mul-2.result} known.sub-10.ensures.value known.sub-9.range.0 known.mul-2.range.0 S_sub_9 S_mul_2 in
+      let S_mul_32 = product64 {a = known.mul-30.result} {b = known.sub-10.result} known.mul-32.ensures.value known.mul-30.range.0 known.sub-10.range.0 S_mul_30 S_sub_10 in
+      let S_mul_33 = product64 {a = of_bits binary64 4609187897480621357} {b = d.z} known.mul-33.ensures.value tt r.d-z.0 L_c3e Z in
+      let S_sub_11 = difference64 {a = known.mul.result} {b = known.mul-2.result} known.sub-11.ensures.value known.mul.range.0 known.mul-2.range.0 S_mul S_mul_2 in
+      let S_mul_34 = product64 {a = known.mul-33.result} {b = known.sub-11.result} known.mul-34.ensures.value known.mul-33.range.0 known.sub-11.range.0 S_mul_33 S_sub_11 in
+      let S_mul_35 = product64 {a = of_bits binary64 4603489859728728379} {b = d.x} known.mul-35.ensures.value tt r.d-x.0 L_c3a X in
+      let S_mul_36 = product64 {a = of_bits binary64 4613937818241073152} {b = known.mul-2.result} known.mul-36.ensures.value tt known.mul-2.range.0 L_three S_mul_2 in
+      let S_sub_12 = difference64 {a = known.mul.result} {b = known.mul-36.result} known.sub-12.ensures.value known.mul.range.0 known.mul-36.range.0 S_mul S_mul_36 in
+      let S_mul_37 = product64 {a = known.mul-35.result} {b = known.sub-12.result} known.mul-37.ensures.value known.mul-35.range.0 known.sub-12.range.0 S_mul_35 S_sub_12 in
+      let n0 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (L_c0) (linear tt (reify atom)) in
+      let n1 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_4) (linear tt (reify atom)) in
+      let n2 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_5) (linear tt (reify atom)) in
+      let n3 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_6) (linear tt (reify atom)) in
+      let n4 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_8) (linear tt (reify atom)) in
+      let n5 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_10) (linear tt (reify atom)) in
+      let n6 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_12) (linear tt (reify atom)) in
+      let n7 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_14) (linear tt (reify atom)) in
+      let n8 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_15) (linear tt (reify atom)) in
+      let n9 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_18) (linear tt (reify atom)) in
+      let n10 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_21) (linear tt (reify atom)) in
+      let n11 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_24) (linear tt (reify atom)) in
+      let n12 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_29) (linear tt (reify atom)) in
+      let n13 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_32) (linear tt (reify atom)) in
+      let n14 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (S_mul_34) (linear tt (reify atom)) in
+      let n15 : Near (whole 64) (𝟙 / 1099511627776) _ _ = check (negated binary64 S_mul_37) (linear tt (reify atom)) in
+      ((n0.0, abs-≤ _ _ (linear n0.1.1 (reify atom)), abs-≤ _ _ n0.1.0), ((n1.0, abs-≤ _ _ (linear n1.1.1 (reify atom)), abs-≤ _ _ n1.1.0), ((n2.0, abs-≤ _ _ (linear n2.1.1 (reify atom)), abs-≤ _ _ n2.1.0), ((n3.0, abs-≤ _ _ (linear n3.1.1 (reify atom)), abs-≤ _ _ n3.1.0), ((n4.0, abs-≤ _ _ (linear n4.1.1 (reify atom)), abs-≤ _ _ n4.1.0), ((n5.0, abs-≤ _ _ (linear n5.1.1 (reify atom)), abs-≤ _ _ n5.1.0), ((n6.0, abs-≤ _ _ (linear n6.1.1 (reify atom)), abs-≤ _ _ n6.1.0), ((n7.0, abs-≤ _ _ (linear n7.1.1 (reify atom)), abs-≤ _ _ n7.1.0), ((n8.0, abs-≤ _ _ (linear n8.1.1 (reify atom)), abs-≤ _ _ n8.1.0), ((n9.0, abs-≤ _ _ (linear n9.1.1 (reify atom)), abs-≤ _ _ n9.1.0), ((n10.0, abs-≤ _ _ (linear n10.1.1 (reify atom)), abs-≤ _ _ n10.1.0), ((n11.0, abs-≤ _ _ (linear n11.1.1 (reify atom)), abs-≤ _ _ n11.1.0), ((n12.0, abs-≤ _ _ (linear n12.1.1 (reify atom)), abs-≤ _ _ n12.1.0), ((n13.0, abs-≤ _ _ (linear n13.1.1 (reify atom)), abs-≤ _ _ n13.1.0), ((n14.0, abs-≤ _ _ (linear n14.1.1 (reify atom)), abs-≤ _ _ n14.1.0), ((n15.0, abs-≤ _ _ (linear n15.1.1 (reify atom)), abs-≤ _ _ n15.1.0), linear tt (reify atom)))))))))))))))))
+
+  -- `shade`'s loop starts from nothing weighed.
+  pub project-shade-loop-k-init {𝓁} : needs.project-shade-loop-k-init-goal {𝓁}
+  project-shade-loop-k-init known hx hy hz dims =
+      let z = zero64_value in
+      let p : Part (of_bits binary64 0) 𝟘 0 = (tt, linear (of_≡ z) (reify atom), linear tt (reify atom)) in
+      (p, p, p)
+
+  -- and weighs in one more harmonic each time round.
+  pub project-shade-loop-k-preserved {𝓁} : needs.project-shade-loop-k-preserved-goal {𝓁}
+  project-shade-loop-k-preserved known =
+      let k = known.loop-k.k in
+      let lt16 : k Nat.< 16 = known.check_bound.ensures.value in
+      let ek : (k Nat.+ 1) Nat.% 18446744073709551616 ≡ suc k = omega in
+      rw (known.wide_words.address_space, ek) (λ hx hy hz dims.
+        let inv = known.loop-k.invariant hx hy hz dims in
+        let h = known.harmonics-h.result in
+        let sh = known.args.sh.now in
+        let H = known.harmonics-h.ensures.value hx hy hz in
+        let d = known.args.d in
+        let hk = estimates_at (𝟙 / 1099511627776) (harmonics (real d.x) (real d.y) (real d.z)) h k H
+          known.element-h.is in
+        let hb : real known.element-h.value ≤± whole 64 + bit 40 = linear hk.1 (reify atom) in
+        let c = known.element-sh.value in
+        let cd : Dim c = dims c ∣ memᴰ_at _ k known.element-sh.is ∣₁ in
+        let small : whole {R = ℝ} k ≤ whole 15 = whole_mono ℝ k 15 omega in
+        let step = weigh_step k (map real h) sh (get_map real h k known.element-h.is) known.element-sh.is in
+        let px = part_step k _ small inv.0 known.cast.ensures.value known.ranges-c.c-red.0 cd.0 known.cast.range.0
+          hk.0 hb known.ranges-h.value.0 known.times.ensures.value.0 known.times.range-x.0
+          known.ranges-loop-k.raw-x.0 known.plus-raw.ensures.value.0 in
+        let py = part_step k _ small inv.1 known.cast-2.ensures.value known.ranges-c.c-green.0 cd.1 known.cast-2.range.0
+          hk.0 hb known.ranges-h.value.0 known.times.ensures.value.1 known.times.range-y.0
+          known.ranges-loop-k.raw-y.0 known.plus-raw.ensures.value.1 in
+        let pz = part_step k _ small inv.2 known.cast-3.ensures.value known.ranges-c.c-blue.0 cd.2 known.cast-3.range.0
+          hk.0 hb known.ranges-h.value.0 known.times.ensures.value.2 known.times.range-z.0
+          known.ranges-loop-k.raw-z.0 known.plus-raw.ensures.value.2 in
+        (subst (λ v. Part known.plus-raw.result.x v (suc k)) (sym step.0) px,
+         subst (λ v. Part known.plus-raw.result.y v (suc k)) (sym step.1) py,
+         subst (λ v. Part known.plus-raw.result.z v (suc k)) (sym step.2) pz))
+
+  -- What `shade` gives: each channel within 2⁻¹⁶ of the spec's from any unit D within 2⁻³⁹ of d.
+  pub project-shade-returns {𝓁} : needs.project-shade-returns-goal {𝓁}
+  project-shade-returns known deg hx hy hz dims D hDx hDy hDz nx ny nz =
+      let k = known.loop-k.k in
+      let degree = known.args.degree in
+      let n = (degree Nat.+ 1) Nat.* (degree Nat.+ 1) in
+      let em : known.min.result ≡ degree = grind in
+      let eb : known.bands.result ≡ degree Nat.+ 1 = omega in
+      let ebb : known.bands.result Nat.* known.bands.result ≡ n = ap (λ b. b Nat.* b) eb in
+      let ek : k ≡ n = omega in
+      let few : n Nat.≤ 16 = square_le degree deg in
+      let small : whole {R = ℝ} n ≤ whole 16 = whole_mono ℝ n 16 few in
+      let inv = known.loop-k.invariant hx hy hz dims in
+      let h = known.harmonics-h.result in
+      let sh = known.args.sh.now in
+      let d = known.args.d in
+      let H = known.harmonics-h.ensures.value hx hy hz in
+      let ne = near_estimates (𝟙 / 1099511627776) (harmonics (real d.x) (real d.y) (real d.z)) (h) H in
+      let dx : real d.x - D.x ≤± bit 39 = linear (≤±_of_abs-≤ _ _ nx) (reify atom) in
+      let dy : real d.y - D.y ≤± bit 39 = linear (≤±_of_abs-≤ _ _ ny) (reify atom) in
+      let dz : real d.z - D.z ≤± bit 39 = linear (≤±_of_abs-≤ _ _ nz) (reify atom) in
+      let hm = harmonics_move D.x D.y D.z (real d.x) (real d.y) (real d.z) (bit 39)
+        (≤±_of_abs-≤ _ _ hDx) (≤±_of_abs-≤ _ _ hDy) (≤±_of_abs-≤ _ _ hDz) dx dy dz (linear tt (reify atom)) in
+      let nt = near_trans (whole 32 * bit 39) (𝟙 / 1099511627776) (harmonics D.x D.y D.z)
+        (harmonics (real d.x) (real d.y) (real d.z)) (map real h) hm ne in
+      let e = whole 32 * bit 39 + 𝟙 / 1099511627776 in
+      let e0 : 𝟘 ≤ e = linear tt (reify atom) in
+      let C0 : 𝟘 ≤ whole {R = ℝ} 4096 = linear tt (reify atom) in
+      let tw = take_weigh_moves e (whole 4096) e0 C0 n (harmonics D.x D.y D.z) (map real h) sh nt
+        (each_dim sh dims) in
+      let W = weigh (take n (map real h)) sh in
+      let S = weigh (take n (harmonics D.x D.y D.z)) sh in
+      let parts = subst (λ j. Part known.loop-k.raw.x (weigh (take j (map real h)) sh).x j
+          × Part known.loop-k.raw.y (weigh (take j (map real h)) sh).y j
+          × Part known.loop-k.raw.z (weigh (take j (map real h)) sh).z j) ek inv in
+      (channel_close n W.x S.x small parts.0 (linear tw.0 (reify atom)) known.ranges-loop-k.raw-x.0
+         known.add.ensures.value known.max.ensures.value,
+       channel_close n W.y S.y small parts.1 (linear tw.1 (reify atom)) known.ranges-loop-k.raw-y.0
+         known.add-2.ensures.value known.max-2.ensures.value,
+       channel_close n W.z S.z small parts.2 (linear tw.2 (reify atom)) known.ranges-loop-k.raw-z.0
+         known.add-3.ensures.value known.max-3.ensures.value)

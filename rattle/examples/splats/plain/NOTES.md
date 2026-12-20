@@ -3,7 +3,136 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## fast's `render` is false for a tame input: a far-off needle crossing the picture (round 9, 15:20)
+
+**fast, not plain.** A side-on needle whose centre is 4.1 · 10⁷ pixels left of the picture and
+2.7 · 10⁷ below it, crossing the picture. fast leaves it out of the pixels it crosses and draws the
+background: **8** at (48, 8), where the spec allows 113–116 at 1/1000 (114–115 at 1/1000000), and
+8 at (49, 8) where 46–48 is allowed. plain gives 114 and 47. The scene is `far` in
+`bench/tools/cex.py` (`cex.py check DEMO fast` reports 2 misses, `cex.py check DEMO plain` 0). The
+background is positive and the colour 0.79, so fast's `render` takes no fallback: it is not wild,
+not crowded, and has no negative background, and the demo's `fast` mode runs the same stages.
+
+Input (all f32, bit-exact; found by `/home/user/splat-work/proof-scratch/round9/fasttest.py fast 2`,
+scene 32, files `round9/ft/fast_2_32.splt`, `.cams`):
+
+- camera: 64 × 64, fx = fy = 0x462B50FC (10964.246), cx = 0x42074A2A (33.822426),
+  cy = 0x4174356B (15.263041); right = (0xBF7712A0, 0xBE8607DA, 0), down = (0x3E8607DA, 0xBF7712A0,
+  0), ahead = (0, 0, 1) (a turn of 195° about z); shift = (0xC428C5D3, 0x43DEE1CC, 0) =
+  (-675.091, 445.764, 0); background 0x3D04FFEE (0.0324706) in all three channels. `check`
+  accepts it.
+- one Gaussian, degree 0: pos = (0x44400F67, 0xC37D7EB2, 0x3EBA8599) = (768.2407, -253.4949,
+  0.3643005), scale = (0x4533A8DB, 0, 0) = (2874.55, 0, 0), rot = (0x3F7CC19A, 0, 0, 0xBE227E83),
+  opacity 0x3F3B3197 (0.73123), sh₀ = 0x3F842D6A (1.03264) in all three channels (colour 0.7913).
+
+The spec's centre is x = -4.0636 · 10⁷, y = 2.6832 · 10⁷; at (48, 8) its q is 0.575012, α 0.548.
+
+**Cause.** `fast/src/raster.rt`, `draw_all`, chooses the vectors (8 lanes of a row) a splat
+reaches by f32 arithmetic: `centre = (splat.x - fx0) as f32`, `s = splat.s as f32`, `dy` as f32,
+`line = centre + s · dy`. Here `x - x0` and `s · dy` are each about 4 · 10⁷, whose f32 ulp is 4, so
+the f32 line in row 8 is -4.0 where the f64 one is -0.505; the region is 3.2 pixels wide on each
+side of the line there, so vector 0 (columns 48–55) is judged out of reach (4.0² > span 10.0)
+although it is not (0.505²). The row's own f64 arithmetic in the `far ≥ 256` branch is right, but
+it only draws vectors the f32 selection kept. (FACT vectors in `fast/NOTES.md` says an error there
+can only drop lanes at q ≈ reach; that holds only where the f32 line is good to 2⁻¹³ pixel, which is
+FACT rows' condition far < 256.) The same cause gives the other misses of the run (checked with
+`round9/diag/sel.py` in scenes 22, 63 and 67), e.g. scene 63 (centre 1.1 · 10⁸ off, 38 where 75–77
+is allowed, f32 line -8.0 against -1.67) and scene 67, the nearest (centre 9.1 · 10⁶ off, 17 where
+20–22 is allowed, f32 line 3.0 against 4.16 on a half-width of 4.9).
+
+**Smallest fix** (not made; fast/ is not mine to edit): in `draw_all`, find each row's `line`
+for the selection in f64, as the far branch draws it:
+`line[k] = ((splat.x - fx0) + splat.s * ((first + 8 j + k) as f64 + fy0 - splat.y)) as f32`, or
+equally take the f64 route for the selection whenever `far ≥ 256` (compute `far` first). The span
+`t = reach - dy² ic` in f32 is fine: dy's f32 error is 2 in 2.7 · 10⁷, a relative 10⁻⁷ of dy² ic.
+`Tame`, the tolerance and the contracts are unchanged.
+
+**Searched.** fast: 150 far needles (`fasttest.py fast 2 150`: centre distance L = 10^U(4, 9.3)
+pixels, fx 8192–65536, depth 0.2 + U(0.001, 0.3), colour 0.5–3, background 0–0.3, opacity
+0.3–1): by scene 89, misses in 9 scenes (2 to 123 pixels each), with L from 9.7 · 10⁶ to
+1.7 · 10⁹; none at L below 9.7 · 10⁶, where the f32 ulp of the centre is 1 or less. plain, same family at 1/1000000 (`fasttest.py plain 3 80`): 0 misses in 80 scenes.
+plain, the coordinator's amplified family (side-on needles, scale up to 4096, depth 0.2 + 10⁻⁴…10⁻²,
+fx 32768–65536, centre 2³⁰–2³¹ off, large colour against a negative background, α mid-range;
+`round9/needle_q.py`, `align.py`): no miss. The score is the α error over the error that would
+move a byte, `Δα / (ε + 1/(510 gain))`, a miss above 1. Best 0.275 (Δα = 3.3 · 10⁻⁷ at q = 1.84,
+seed 21 climb); aligning the five roundings of the centre across a needle (`align.py`, 2 · 12
+bases · 6000 jiggles) reached an error of 2.5 · 10⁻⁷ = 2⁻²¹·⁹ across, about 45 % of the
+fully aligned bound, but a score of only 0.063. A miss for plain needs Δα above about 1.18 · 10⁻⁶.
+
+## `pixel` cannot be proved from `Shadows` as stated (round 9, 15:24)
+
+`Shadows` says nothing of `ax`, `ay`, `along` or `across` one by one, only of `form`, which is
+unchanged when the axis is scaled by t and both weights by 1/t². So a splat can meet every clause
+of `Shadows` and still make `blend`'s floats overflow. Witness
+(`/home/user/splat-work/proof-scratch/round9/pixel/scaled.py`): the spec's splat of a scale-0
+Gaussian (covariance 0.3 I) centred at (32, 32), and the float splat with x = y = 32, ax = 2⁵²⁰,
+ay = 0, along = across = the f64 of 2⁻¹⁰⁴⁰ / 0.3 (subnormal, a relative 2⁻³⁷·³ off), the opacity,
+depth and colours exact, and tiles covering the picture. `form` is then the spec's distance times
+(1 − 5.8 · 10⁻¹²) at every real point, so `form` (QNear at 2⁻²⁰, 6 · 10⁻⁶ of its bound), `x`, `y`,
+`skips` and the rest all hold. At (33, 32) `blend` finds along = 2⁵²⁰, along² = inf, q = inf,
+α = 0, and skips the splat; the spec's q is 3.33 and α = 0.189, which the strict rules require it to
+draw. So `blend-pixel`'s goal is false from its `requires`, whatever the error budget; `project`
+never makes such a splat, but `pixel` sees only `Shadows`.
+
+What would close the gap (a change to `Refines.antt`'s `Shadows`, for the coordinator to decide;
+`project` would then have to ensure it, which f64 does):
+
+- `axis`: `ax`, `ay` finite and nearly a unit vector, e.g. `near (𝟙 / 1125899906842624) 𝟙 (real ax *
+  real ax + real ay * real ay)` (2⁻⁵⁰; f64's ex/norm, ey/norm with norm = √(ex² + ey²) is within
+  about 3 · 2⁻⁵³, and the fallback (1, 0) is exact);
+- `weights`: `along` and `across` finite, positive and at most 4 (f64 gives along = 1/long ≤ 1/0.3
+  and across = long/det ≈ 1/λ₂ ≤ (1/0.3)(1 + 2⁻²⁰), λ₂ ≥ 0.3).
+
+With these, |dx|, |dy| ≤ 2³³ (`Centre` and Tame's |x| < 2³²) keep every step of `blend`'s q below
+2⁷⁰, and its rounding is relative: about 2 u |d| in `aside` (dx, dy and the two products; |ax dy| +
+|ay dx| ≤ |d| for a unit axis), which moves α by at most about 2 · 10⁻⁷ at `qslack` = 2⁻²⁰ for the
+worst needle (σ√(λmax/λmin) ≤ 2.45 · 10⁹), so 0.6065 qslack + 2 · 10⁻⁷ + exp and opacity ≈ 7.9 · 10⁻⁷
+< ε. The rest of the plan for `pixel` is as in "Proof plan" below, with one correction: the bounds
+on `left` and `light` cannot be absolute constants carried through the loop, as the number of
+splats drawn is unbounded; `light`'s rounding needs a potential in T (each sum rounds by at most
+min(u C, C α T), whose total is about u C ln(1/u) but is unbounded by any count-free linear bound),
+e.g. a ghost sum D with D ≤ 4 (256 u)^(3/4) C T^(1/4), proved with T^(1/4) = √√T.
+
+## What `Tame` would need for `form` (round 9, for the user to decide)
+
+`qslack` is 2⁻²⁰ again (`Refines.antt`, round 9), the most `pixel` can take ("Round 9: `qslack`"
+below). At 2⁻²⁰ **`project`'s `form` clause is false under today's `Tame`**: the round-8 round splat
+whose centre is 2.29 · 10⁹ pixels off misses it by **1.30 times** ("Round 8, last part"). No miss of
+`render` itself has been found for plain (round 9: best 0.275 of a miss). So `form` stays open,
+honestly unprovable as stated; `Tame` is unchanged. What would make it true, with a factor of
+safety, if the user chooses to narrow `Tame`:
+
+- **Two shares.** `form`'s error over `qslack (1 + q)` has a centre share and a conic share.
+  - Centre: f64 loses at most 5 · 2⁻⁵³ |x| per axis (round-8 recount), which is **1.47 · 10⁻⁹ |x|**
+    of the bound at 2⁻²⁰ with x and y together, |x| the centre's distance in pixels. Today
+    |x| ≤ fx · (√3 · 4096 + 4096) / 0.2 = 65536 · 55 950 = 3.67 · 10⁹, so the count is 5.4 (1.30
+    found). The bound is |x| ≤ fx (|pos| √3 + |shift|) / near, near = 0.2.
+  - Conic (a, b, c, the axis, along, across): not bounded by any proof yet. Found 0.81 of the
+    bound (round 6, end-on needle at fx 65536, scale 4096, depth 0.2); the round-6 count gives
+    up to 3. It comes from relative roundings of J's rows, so it scales roughly as
+    scale · fx / near (an estimate, not proved).
+- **Bounds that give about a factor 4 by the counts** (all other `Tame` bounds as today):
+  - **fx, fy ≤ 2048**: |x| ≤ 1.15 · 10⁸, centre count 0.17; conic 3/32 = 0.09 by count, 0.03 found.
+    Sum of counts 0.26.
+  - or **near plane at 1 and fx, fy ≤ 8192**: |x| ≤ 9.2 · 10⁷, centre 0.14; conic 3 · (1/8) / 5 =
+    0.08. Sum 0.21.
+  - or, keeping fx ≤ 65536: |pos| (per coordinate) and |shift| ≤ 128 make the centre 0.17, but leave
+    the conic at today's 0.81 found / 3 counted, so `form` would still not be safe; scale ≤ 128
+    as well brings the conic to about 0.1 by count.
+  - The centre share alone at a factor 4 needs |x| ≤ 1.7 · 10⁸, i.e. fx (|pos| √3 + |shift|) ≤
+    3.4 · 10⁷ at near 0.2 (fx ≲ 3000 at today's 4096 bounds).
+- Either way the proof of the conic share is still to be written (round 8, items 2 and 3), and the
+  numbers above for it are estimates.
+
 ## `render`'s contract is false for a tame input: the end-on needle (round 2, 11:20)
+
+**Status (round 8, 14:50): no longer a counterexample for plain.** Since m is found by a
+compensated sum ("Exact m" below), the current binary gives **242** at (34, 31) and (34, 32),
+which the spec allows (241–242); `cex.py check plain` passes it. So `render` is not known false
+for plain, and `blend-pixel` is open, not known unprovable. The needle no longer breaks `form`,
+but another input does: `form` is false at 2⁻²⁰ for a round splat whose centre is 2.29 · 10⁹
+pixels off the picture, where `pixel` never reads it ("Round 8, last part"). This section is kept
+as the record of why m is exact.
 
 A needle 4096 long that points almost straight at the camera, just past the near plane, with
 fx = 65536. Its image is a small spot whose width along x, `a₁ₓ = 4096 · fx · k · u`, is
@@ -273,8 +402,8 @@ are closed and are not counted below.
 | `arrange` | 16 | 0 | a, b | two loop invariants, the sort, `Order` from the bit order of f64s |
 | `blend-develop` | 1 | 0 | c | `as_byte`/`by_margin` of the ray tracer |
 | `render` | 1 | 0 | a, **d** | proved from `arrange`'s and `pixel`'s contracts; see the caveat |
-| `blend-pixel` | 1 | 1 | b, c | **cannot be proved**: `render`'s contract is false (end-on needle, top of this file) |
-| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` open; `form` open and **false** (end-on needle); round 2 added proved contracts on `unseen`, `unturn`, `axis` |
+| `blend-pixel` | 1 | 1 | b, c | open; was thought unprovable (end-on needle), but with exact m the needle is drawn as the spec allows (top of this file) |
+| `project-project` | 2 | 1 → 4 → 3 | b, c | `culled` proved (contracts on `row`, `seen`); `kept` split into 9 clauses (stage 5): `index`, `front`, `exists`, `depth`, `opacity` proved; `centre` restated and proved (stage 6); `colour`, `skips` proved (round 8); `form` open, false at 2⁻²⁰ (a far-off round splat, round 8) and restated at 2⁻¹⁷; round 2 added proved contracts on `unseen`, `unturn`, `axis` |
 
 **Now (round 2, 13:00): 4 open goals**, `blend-pixel` and `project-project`'s `colour`, `form`,
 `skips`. Of these, `blend-pixel` cannot be proved (`render` is false) and `form` is false; `colour`
@@ -696,6 +825,230 @@ and E ≈ 0.008; then margin 9 needs only `M − err ≥ 0.16`, and by this coun
 **the margin of 30 is not needed once step 1 is done the relative way**; it stays at 30 until
 that proof checks, as asked.
 
+## Round 8 (13:39–15:15): `skips` proved; margin 9
+
+**3 goals open** (`blend-pixel`; `project`'s `colour`, `form`). `skips` is proved
+(`project-project-returns-clause-skips` in `plain/proofs/Skips.antt`), and the margin is now 9
+(`radius = 4.125 √(a + c) + 9`): synth_small 0–4 byte-identical to margin 30, within 1 level of
+`refsplat --double --ideal`; `cex.py check plain` 0 misses.
+
+The four steps of Round 7, as done:
+1. `limit_close` (13 W / (20 fx) within 2⁻⁴⁵, between 2⁻²⁰ and 5.2) and `j_close` (fx k' within
+   2⁻²⁹, (fx k') c' within 2⁻²³ of the spec's), with k and u through `ratio_faithful` (which now
+   takes the spec's m.z ≥ 1/8: it can sit a hair below 0.2 where the float is above it) and the
+   clamp through `Is-clamp`, `negated_value` and `clamp_relative`.
+2. `row_moves3` (`facts`' `Box`: a row moving in all three coordinates of j, which covers both
+   rows and the code's 0) and `row_close`: each coordinate of a row of J R M within 1/32 of the
+   spec's (`Axis`'s 2⁻²⁸ (|j| + 1) ≤ 0.015 for |j| ≤ 4·10⁶, and 4096 · 251/250 · 3 · 2⁻²⁰).
+3. `row_size` (each coordinate of the spec's row at most 2⁴¹), so |w| ≤ 2⁴⁵ for `row_trace`; |x|
+   ≤ 2⁴⁰ from the centre clause and |u| ≤ 229392.
+4. The answer: `row_trace` twice and one sum give `15/16 trace ≤ t (1 − 2⁻⁴⁸)`; `radius_floor`
+   (now with the margin μ as a parameter, 1 ≤ μ ≤ 64); `left_box`/`right_box` for the four
+   `Skips` cases; `0 < inverse` by `pos_of_mul-pos` and `determinant_floor`; then
+   `skip_from_rows` with E = 1/32, err = 2, M = 9 − 2⁻⁴⁰ − 2⁻¹⁰, and 1/300 < 1/255 + ε.
+
+The intermediate floats' finiteness comes out of each rounding lemma, so the lemmas take only
+`fits` (from the ranges) for them, and `Good` for floats known finite beforehand.
+
+### Round 8, second half (13:55–15:15): `colour` proved
+
+**2 goals open** (`blend-pixel`; `project`'s `form`). `colour` is proved
+(`project-project-returns-clause-colour` in `plain/proofs/Hues.antt`, 14:30). New contracts (all proved; the code is unchanged, synth_small 0–4
+byte-identical and within 1 level of refsplat, `cex.py check plain` 0 misses):
+
+- `V3::dot` ensures `Dotted` (the five IEEE steps), `V3::times` `Scaled`, `V3::plus` `Summed`
+  (`Refines.antt`). The default tactic proves these.
+- `harmonics` ensures, for `Within 2` coordinates, `Harmonics d.x d.y d.z result`: the sixteen
+  floats each within 2⁻⁴⁰ of `spec.harmonics (real d.x) (real d.y) (real d.z)`, which are each at
+  most 64 (`Estimates`). Proof: `Shading.antt`, one rounding-checker tree per entry
+  (`product64`/`difference64`/`negated`/`literal`; the decimal constants of the spec go in as
+  `literal binary64 (whole N / 10^k)` against the float `of_bits`), each met by
+  `check … (linear tt …)`. The trees were written out by
+  `/home/user/splat-work/proof-scratch/round8/gen_shading.py` (the file has since gained the
+  `shade` answers by hand, so regenerate only the harmonics part).
+- `shade` ensures, for degree ≤ 3, `Within 2` coordinates and `Dim` colours, `Shaded degree
+  d.x d.y d.z sh result…`: for **any** D with |D.i| ≤ 1 and |real d.i − D.i| ≤ 2⁻³⁹, each channel
+  is a `Hue` (within 2⁻¹⁶) of `shade degree D sh`. Loop invariant `ShadeLoop` (`Shades.antt`):
+  each channel of `raw` is within k 2⁻³⁰ of `weigh (take k (map real h)) sh`, which is at most
+  k · 266240. Step: `part_step` (checker tree for raw + (c as f64) h), `weigh_step`. End:
+  `near_estimates` + `harmonics_move` + `near_trans` + `take_weigh_moves` give the exact weighing
+  of the float harmonics within 2⁻¹⁷ of the spec's from D (16 · 4096 · (32 · 2⁻³⁹ + 2⁻⁴⁰)), and
+  `channel_close` adds the half and the max (2⁻²⁵ + 2⁻¹⁷ ≤ 2⁻¹⁶).
+
+Real lemmas in `Colour.antt`: `two_moves`, `three_moves`, `harmonics_move` (the spec's harmonics
+move ≤ 32δ for a unit direction moved δ ≤ 1 per coordinate), `Near` (lists), `weigh_moves`,
+`take_weigh_moves`, `floor_moves`, `floor_moves2`, `shade_moves` (whole spec colour moves
+≤ 512 C δ), `each_dim`, `unit_close`, `weigh_step`, `near_estimates`, `estimates_at`,
+`near_trans`, `get_map`, `part_step`, `channel_close`, `square_le`, `gram_full`, `unit_bounds`.
+
+**How `colour` was assembled** (`Hues.antt`): `toward_error` per coordinate (the `Unseen`
+error and Rᵀ of M's `Faithful` error, E = (|m|₁ + 1)(2⁻⁴⁸ + 2⁻⁵¹)); `toward_square` (E² ≤ 2⁻⁸⁹
+|Rᵀ m|², through (|m|₁ + 1)² ≤ 4 |m|₁² + 4/3, |m|₁² ≤ 3 |m|², 1 ≤ 64 m.z² and `gram_full`; this is
+tight, so do not loosen it); |Rᵀ m|² ≥ 2⁻⁷; `square_dot` (`Skips.antt`) for s = t · t (which is
+why `Dotted` gives the fits of its four intermediates); `root_relative`, `inverse_of`,
+`quotient_relative`, `product_relative` for ρ, q, κ and d'; then `unit_close` per coordinate
+(2⁻³⁹) and `shade`'s contract with D = the spec's d, whose |d.i| ≤ 1 come from `unit_bounds`.
+
+### Round 8, last part (14:31–15:15): `form` (still open)
+
+**`Shadows.form` is false at `qslack` = 2⁻²⁰ (14:51; `render` is not affected).** A tame input:
+identity camera with shift (4096, 0, 0), fx = fy = f32 `477616e3` (63254.89), cx = f32 `401ad0ad`,
+cy = 32, 64 × 64; one Gaussian, degree 0, pos = (7362.0845 − 4096, 0, f32 `3e4f2c51`) (m.x =
+f32 `45e610ad`, m.z ≈ 0.2023), scale 0, rot (1, 0, 0, 0), opacity 1. Its splat is round
+(Σ = 0.3 I, along = across = 10/3) with its centre 2.29 · 10⁹ pixels off: u's rounding, fx u's and
++ cx's line up and x is off by 6.80 · 10⁻⁷ = 2⁻²⁰·⁵. At the real point (x_spec − √0.3, y_spec) the
+spec's q is 1 and plain's form 1.0000025: |form − q| = 2.48 · 10⁻⁶ against `qslack (1 + q)` =
+1.91 · 10⁻⁶, **1.30 times the bound** (0.33 at 2⁻¹⁸). Exact check:
+`/home/user/splat-work/proof-scratch/round8/form/formcex.py` (the study's oracle and replica);
+search: `centre3.py` (fx not a power of two lets the product round too; with fx = 65536 the worst
+is 0.913, as `centre.py` found). The point is 2.29 · 10⁹ pixels from the picture, so `pixel`
+never reads `form` there: restricting `form` to the picture (option 1 below) removes it, and so
+does `qslack` = 2⁻¹⁸ for this input. With a turned camera (m rounded too), x and y together, a
+random search (`centre4.py`, 2 × 300 000) found 0.27 of the bound at 2⁻¹⁸; but the worst-case
+count of item 1 below (what a proof can use) gives 1.3 times it at 2⁻¹⁸ and 0.65 at 2⁻¹⁷. So
+**`qslack` = 2⁻¹⁸ is not provable by a worst-case count for far-off centres**; the choice is
+between restricting `form` to the picture and 2⁻¹⁷. But restricting alone does not remove the
+centre's share: a side-on needle whose centre is 2³¹ pixels off along a diagonal still crosses
+the picture, and there the centre's error across the needle counts just as for the round splat
+(Q is 1/0.3 across), so the same worst-case count applies (`sideon2.py`, fx not a power of two,
+2 × 3000 scenes: 0.34 of the bound at 2⁻²⁰ by random search). **By a worst-case count, 2⁻¹⁷ is
+the smallest power of two that `form` can be proved at**, whether or not it is restricted.
+**Restated (14:53): `qslack` = 2⁻¹⁷** (`Refines.antt`), as the coordinator allowed for the smallest
+provable power of two; the input above is at 0.16 of it. `pixel` must then put the α error
+(up to 1.22 · 2⁻¹⁸ > ε) into `Approx`'s 1/1024, as planned in the `form` paragraph of Round 6.
+Recounted step by step (14:55), the centre loses at most 5 · 2⁻⁵³ |x| per axis (m.x and m.z
+faithful, the quotient, fx u, + cx; − 1/2 is exact this far out), 2⁻¹⁸·⁷ at |x| < 2³², so x and y
+together use **0.79 of `qslack (1 + q)` at 2⁻¹⁷**, leaving about 0.2 for the conic, whose
+worst case by the round-6 count is about 3/8 of it at 2⁻¹⁷. If a proof's sum of worst cases does
+not fit, 2⁻¹⁶ (centre 0.4, conic 0.19) is the next choice and the largest `pixel` can take at the
+1/255 threshold. `centre_close` (2⁻⁴⁶) is far looser than this; so it was redone (14:56):
+`ratio_tight` (u from faithful m within (3 · 2⁻⁵³ + 2⁻⁶⁹) |u| + 2⁻⁶⁹: m.x, m.z and the quotient,
+against `ratio_faithful`'s 2⁻⁵⁰) and `centre_tight` (x within (6 · 2⁻⁵³ + 2⁻⁶⁰)(fx |u| + |cx|) +
+2⁻⁴⁹; it counts − 1/2 as a sixth rounding). With six, 2⁻¹⁸·⁴ per axis at |x| < 2³², x and y
+together use 0.95 of 2⁻¹⁷. But − 1/2 is exact for 1 ≤ |x| < 2⁵² (x is a multiple of its ulp,
+which is at most 1/2 there, and so is x − 1/2, in a binade no higher), so a proof that shows this
+is back to five, 0.79 of 2⁻¹⁷. Either way **2⁻¹⁷ leaves the conic about 0.2 or less**; 2⁻¹⁶
+(centre 0.4–0.48) is the safe choice if the conic's worst case (about 3/8 of 2⁻¹⁷) is counted on
+top. Left at 2⁻¹⁷ for the coordinator to confirm or move to 2⁻¹⁶.
+
+**Round 9: `qslack` back to 2⁻²⁰.** The coordinator did not confirm 2⁻¹⁷: what `form` loses goes
+into α as about α · qslack (1 + q) / 2 ≤ 0.6065 qslack (α ≤ e^(−q/2), at q = 1), and anything
+above ε must come out of `Approx`'s 1/1024 on the light, multiplied by (colour − what is behind),
+with colours up to 4096 · Σ|Yₖ| ≈ 17 240 and backgrounds down to −4096, so 1/1024 covers only a
+few 10⁻⁸ of excess in α (1/1024 / 21 337 = 4.6 · 10⁻⁸). `pixel`'s own budget: it finds q from the splat's fields
+(`blend`'s dx, dy, along, aside and the two weighted squares), which by a tight count moves α by at
+most 2.83 · 10⁻⁷ (the worst is a far-off needle at q = 1, where |d| ≤ √Q √λmax; 2.5 · 10⁻⁷ reached
+by `round9/align.py`). So `pixel` needs **0.6065 · qslack + 2.83 · 10⁻⁷ + exp's rounding ≤ ε**, i.e.
+qslack ≤ about 1.22 · 10⁻⁶ = 1.28 · 2⁻²⁰. **`qslack` = 2⁻²⁰** (9.54 · 10⁻⁷): 5.79 · 10⁻⁷ + 2.83 ·
+10⁻⁷ = 8.62 · 10⁻⁷, leaving 1.4 · 10⁻⁷ of ε for exp and the ceiling, and no excess in `Approx`. Your
+estimate (5.8 · 10⁻⁷ at 2⁻²⁰, 4.6 · 10⁻⁶ at 2⁻¹⁷) is right. `form` is false at 2⁻²⁰ (above), and
+the section "What `Tame` would need for `form`" at the top gives the bounds that would fix it.
+`pixel`'s own share needs tighter lemmas than `pair_close`'s 2⁻⁵¹ (|u v| + |u' v'|), which alone
+can take 0.57–1.1 ε for a needle.
+
+For `pixel` (not started otherwise): `weighted_squares` (`blend`'s q = along² · along + aside² ·
+across from its own floats along, aside: five roundings of terms of one sign, within 2⁻⁵¹ plus 16
+tiny) and `pair_close` (along and aside, u v ± u' v', within 2⁻⁵¹ (|u v| + |u' v'|) plus the tiny
+amount), and `q_close` composing them with `shift_near`: blend's q within (1 + 2⁻⁵¹)(ε (1 + Q) +
+ε²) + 2⁻⁵¹ Q + 16 tiny of `form`'s Q, for an ε that bounds the along/aside errors in the conic.
+What `pixel` still needs of q: dx, dy (x − s.x, which may cancel) to get ε, then `form` (given by `Shadows`), exp, α, and the loop invariant `Shown`.
+
+**Still 2 goals open** (`blend-pixel`; `project`'s `form`, false at 2⁻²⁰, above; stated at 2⁻¹⁷ in round 8, back at 2⁻²⁰ in round 9). Proved: `centre_close`
+(`plain/proofs/Forms.antt`): the centre as plain finds it, `fx u' + cx − 1/2` with the float
+ratio u' within 2⁻⁴⁸ (1 + |u|) (which `j_close`'s proof already derives as `ue`), is within
+2⁻⁴⁶ (fx |u| + |cx| + 1) + 2⁻³¹ of the spec's x (`product_relative`, `sum_relative`,
+`difference_relative`). The same lemma serves y.
+Also `shift_near`: a form L s² + C t² (L, C ≥ 0) whose argument moves by (σ, τ) with
+L σ² + C τ² ≤ ε² moves by at most ε (1 + q) + ε² (Cauchy–Schwarz by Lagrange's identity, and
+2√q ≤ 1 + q): the centre's share of `QNear`, once ε is known from `centre_close` and the conic.
+And `weights_near`: `along` and `across` each within a relative η move the form by a relative η.
+And the exact algebra: `eigen_form` (for a unit eigenvector e of [[a, b], [b, c]] with eigenvalue
+l₁ and l₁ + l₂ = a + c, l₂ (d · e)² + l₁ (d × e)² = c dx² − 2 b dx dy + a dy²) and
+`eigen_distance` (with l₁ l₂ = ac − b² and the inverses as weights, the eigen form is the spec's
+`inverse · (c dx² − 2 b dx dy + a dy²)`, i.e. `distance`'s shape): with e, `long` = l₁ and
+`det` = l₁ l₂ exact, `form` is `distance`. What remains is how far plain's floats are from these.
+`long_eigen` shows the code's choice is such a pair in exact arithmetic: with half = (a − c)/2 and
+root² = half² + b², `long` = (a + c)/2 + root has eigenvectors (half + root, b) and (b, root − half)
+(the two branches) and long · ((a + c)/2 − root) = ac − b²; `lagrange_det` is the code's
+determinant (|a₁ × a₂|² + 0.3 (|a₁|² + |a₂|²) + 0.09 = ac − b²).
+`axis_distance` puts them together: an eigenvector scaled by k = 1/|e| (the code's `1/norm`)
+with weights 1/l₁ and 1/l₂ (the code's `along = 1/long` and `across = long/det`, as det = l₁ l₂)
+gives the spec's distance exactly. So in real arithmetic plain's `form` is `distance`; the
+remaining work is all rounding (items 2 and 3 above), plus the round splat (b = 0, a = c), where
+norm = 0 and the code takes (1, 0), which is also an eigenvector there.
+First rounding step done: `row_trace_tight` (a and c as the code sums them, within a relative
+2⁻⁵⁰ of the floats' x² + y² + z² + 0.3) and `dot_close` (b = a₁ · a₂ as `Dotted` finds it, within
+2⁻⁵¹ (|a₁|² + |a₂|²) plus the tiny amount, absolute as b may cancel). `V3::cross` now ensures
+`Crossed` (`Refines.antt`: each coordinate a difference of two IEEE products; the default tactic
+proves it; code unchanged, synth_small 0–4 byte-identical and within 1 level of refsplat, `cex.py
+check plain` 0 misses), and `cross_close` gives each of its coordinates within 2⁻⁵² of the four
+squares plus the tiny amount. **The determinant is only relatively good to about 2⁻²².** For
+large, nearly parallel rows (a disk of scale 4096 seen edge-on at depth 0.2: |a₁|, |a₂| ≈ 2³¹,
+angle ≈ 2⁻³¹, so |a₁ × a₂|² ≈ 0.3 (|a₁|² + |a₂|²)), each cross coordinate loses 2⁻⁵³ |a₁| |a₂| ≈ 2⁹
+against a value near 2³¹, and f64's det is off by a relative 2⁻²¹·⁹
+(`/home/user/splat-work/proof-scratch/round8/form/det.py 3 20000 31 -31`; 2⁻²⁵ at angle 2⁻³⁶).
+So `across = long/det` is off by about 2⁻²², which spends a quarter of `qslack (1 + q)` at 2⁻²⁰
+on its own; a proof needs `cross_close` against √det, not against |a₁|² + |a₂|², i.e. the bound
+2 |X| e + e² with |X| ≤ √det and e ≤ 2⁻⁵² (|a₁|² + |a₂|²) ≤ 2⁻⁵² · det / 0.3. (`square_moves`
+is that bound for one square.) `ratio_moves_relative`: L/D with L and D each within a relative η, η' (η' ≤ 1/2)
+is within 2 (η + η') of L/D, for `along = 1/long` and `across = long/det`. `long_moves`: long =
+(a + c)/2 + root within a relative η + 2 η_r when a, c are within η and root within η_r (a + c);
+`root_moves`: root = |(half, b)| moves by at most 2e when half and b move by e (Cauchy–Schwarz).
+`unit_moves`: (ex, ey)/norm moves by at most 3e/norm' per coordinate when ex, ey move by e.
+**These generic bounds are not yet tight enough for item 3.** With a, b, c within about 2⁻⁵⁰ (a + c)
+(`row_trace_tight`, `dot_close`), half and b move by e ≈ 2⁻⁵⁰ (a + c), root by 2e (`root_moves`),
+ex = half + root by 3e, and the unit axis by 9e/norm ≈ 2⁻⁴⁷ (norm ≥ root ≈ (a + c)/2 for a
+needle). Item 3 needs θ ≲ 2⁻⁵⁰·⁶ at `qslack` 2⁻²⁰ (2⁻⁴⁷·⁶ at 2⁻¹⁷, now the statement, where these bounds
+are short by only about 1.5). The true θ is about 2⁻⁵²
+(for a side-on needle a, b, c are A₁² + 0.3, A₁A₂, A₂² + 0.3, each off by a relative 2⁻⁵³, and the
+axis (A₁, A₂)/|A| moves by about that), so a proof must count the roundings at their real sizes
+(b relative to |b|, not to a + c; the direction's error from a − c and b, not from each
+coordinate), not with these triangle-inequality bounds.
+`round_axis` settles the code's fallback: norm = 0 in the branch half ≥ 0 means half = root =
+b = 0, so a = c and (1, 0) is an eigenvector for long (the other branch always has norm > 0). Next would be the
+determinant (the cross product's
+squares are of one sign, so `lagrange_det` keeps det relative too), then `half`, `root`, `long`.
+
+What `form` needs, and why it is not a short proof:
+
+1. **The centre alone eats most of 2⁻²⁰ when the centre is far off the picture.** `QNear` is
+   stated for every real (px, py). For a round splat (Σ = 0.3 I, e.g. scale 0) the worst point
+   is at √0.3 from the centre, where `|Δq| / (1 + q) = |Δcentre| / √0.3 = 1.826 |Δcentre|`. At
+   |x| near 2³¹ (|m.x| up to ~11 000, m.z just above 0.2, fx = 65536) f64 loses about 2⁻²¹ in x
+   (a random search over rotated cameras with faithful m, x and y together,
+   `/home/user/splat-work/proof-scratch/round8/form/centre2.py`, found 4.85 · 10⁻⁷ = 2⁻²⁰·⁹⁸,
+   i.e. **0.93 of `qslack (1 + q)` at 2⁻²⁰**; 0.23 at 2⁻¹⁸). No counterexample, but a proof
+   cannot afford that: what `centre_close` gives at |x| ≈ 2³² is 2⁻¹⁴, and even a tight count
+   (x's three roundings, u's, m's faithful 2⁻⁵³) is about 2⁻¹⁹·⁵, which with x and y together is
+   1.3 times the bound at 2⁻¹⁸. Two ways out, both a decision on `Refines.antt`:
+   - restrict `form` to the pixels of the picture, as `skips` already is (`px < width`, `py <
+     height`, or |px|, |py| ≤ 2²⁰): `pixel` reads it only there, and a centre 2³¹ away then has
+     q ≥ 2⁶⁰, so `|Δq| / (1 + q) ≤ 2 |Δcentre| / |d|` is tiny; or
+   - let `QNear` carry a term in the centre, `qslack (1 + q) + δ (|x| + |y|) √q`-style.
+2. **`Axis` is 11 bits too loose.** `form` needs the rows of J R M within about 2⁻⁴⁰ |j| (a₁
+   near 1 for a needle end-on, |j| ≈ 3 · 10⁵, so 2⁻²¹ absolute, which is what f64 really
+   loses: the 0.81 of the bound found in round 6). `Axis` promises 2⁻²⁸ (|j| + 1), from
+   `unseen`'s 2⁻⁴⁸ and `unturn`'s 2⁻⁴⁴ (both on the 1-norm, plus 1) times 4096 and a factor of
+   51. They would have to be restated per coordinate, relative to the products' sizes (as
+   `Dotted` is), and reproved; then a, b, c relative to the conic, the eigen form (`half`,
+   `root`, `long`, the branch on `half ≥ 0`, `norm`, ax/ay), `along = 1/long`, `across =
+   long/det`, and q's two squares, with the needle (λ up to 10¹⁸) needing every step relative.
+   This is the bulk of the work; by the round-6 count it may be false at 2⁻²⁰ by up to 3, so
+   restate `qslack` as 2⁻¹⁸ before starting (cheap downstream, see the `form` paragraph above);
+now done at 2⁻¹⁷ (above).
+
+3. **The axis must be known to about 2⁻⁵¹ even with (1).** A side-on needle (scale 4096 at depth
+   0.2, λ_max ≈ 1.8 · 10¹⁸) whose centre is 10⁹ pixels off along its axis still crosses the
+   picture, and there a turn of (ax, ay) by θ moves `across` by θ |d| ≈ 10⁹ θ, so q by about
+   2 · 0.55 · 10⁹ θ / 0.3: below 2⁻²⁰ (1 + q) only for θ ≲ 2⁻⁵¹. f64 does meet it: a search over
+   such needles at random angles (`/home/user/splat-work/proof-scratch/round8/form/sideon.py`,
+   2 × 2000 scenes, `form` exact on the replica's floats) found at most **0.30** of the bound.
+   So a proof has to carry the direction of the long axis to within a few ulps, through
+   `axis`, a, b, c, `half`, `root`, the branch and `norm`; `weights_near` and `shift_near` are
+   the last steps it would use.
+
+`pixel` was not started: it reads `form`, so it waits on (1).
+
 ## The spec and the contracts: what is false
 
 ### 1. `render` is false: the reference's tile range cuts pixels within 3σ (counterexample)
@@ -967,5 +1320,16 @@ bounds, 2–3 days. About 1–2 weeks in all.
   `quotient_relative`, `root_relative`; 14:05 `row_trace`; 14:08 `radius_floor`; 14:12 `left_box`,
   `right_box`; 14:41 `ratio_faithful`; 14:51 `inverse_of`, `negated_value`. Full `.dev`: still 4 goals open. `facts` build 4 s per
   edit, `--only project-tile` (which checks the `Skips` module) 3 s.
+- Round 8 (from 13:39 UTC, on base-8): 13:41 `limit_close`, `j_close`; 13:43 `row_moves3`,
+  `row_close`; 13:44 `row_size`; 13:51 `skips` proved (3 goals open); 13:54 margin 9, pictures
+  byte-identical, `cex.py` 0 misses.
+- Round 8, colour: 14:00 `harmonics_move`, `weigh_moves`, `shade_moves`; 14:04 `unit_close`;
+  14:10 `dot`/`times`/`harmonics` contracts and the harmonics trees; 14:17 `shade`'s loop
+  invariant; 14:19 `shade`'s contract proved; 14:21 `gram_full`, `unit_bounds`; 14:23
+  `toward_error`, `toward_square`; 14:30 `colour` proved (2 goals open).
 - Check times now (cached logic and libraries): full `.dev` 6–9 s; `--only PREFIX` 2–3 s;
   `bazel build //examples/splats/plain` with `proved = False` under 1 s (it checks no proofs).
+- Round 8, form: 14:36 `centre_close`; 14:37 `shift_near`; 14:39 side-on needle search (0.30), `weights_near`; 14:40 `eigen_form`, `eigen_distance`; 14:41 `long_eigen`, `lagrange_det`, `axis_distance`; 14:42 `row_trace_tight`; 14:43 `dot_close`; 14:45 `cross` contract (pictures byte-identical, cex 0 misses); 14:45 `cross_close`; 14:46 det search (2⁻²² relative for an edge-on disk), `square_moves`; 14:47 `ratio_moves_relative`, `long_moves`; 14:48 `root_moves`, `unit_moves`; 14:49 `round_axis`; 14:51 `form` false at 2⁻²⁰ (far-off round splat, 1.30 of the bound); 14:52 searches `centre4.py`, `sideon2.py`; 14:53 `qslack` restated as 2⁻¹⁷; 14:55 centre recount (0.79 of 2⁻¹⁷); 14:56 `ratio_tight`, `centre_tight`; 14:57 `weighted_squares`; 14:58 `pair_close`, `q_close`; centre-error search (0.93 of the bound at 2⁻²⁰, far-off centres). Still 2 goals open.
+- Round 9 (from 15:02 UTC, on merged-9): 15:05 `needle_q.py` plain search (best 0.275 of a miss); 15:08 `align.py` (0.063); 15:10 `fasttest.py` fast and plain; 15:14 fast misses in 3 far needles, plain 0 in 80; 15:20 cause (f32 vector selection in fast's `draw_all`), `far` added to `cex.py`, written up. Still 2 goals open.
+- Round 9, qslack: 15:17 `qslack` back to 2⁻²⁰ (nothing proved read its value); 15:17 full `.dev`: exactly 2 goals (`blend-pixel`, `project-project` returns-clause-form); 15:19 section "What `Tame` would need for `form`".
+- Round 9, pixel: 15:20 read `pixel`, `blend`, `Blending`, exp's contract, plan (relative `left`, potential for `light`); 15:22 `Shadows` does not bound ax, ay, along, across: witness `round9/pixel/scaled.py` (q = inf where the spec's α is 0.189), so `blend-pixel` is false from its `requires`; 15:24 written up with the clauses that would close it. Still 2 goals open.

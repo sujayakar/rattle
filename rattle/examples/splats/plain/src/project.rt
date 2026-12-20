@@ -8,8 +8,9 @@
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
-ghost { from Rattle.model.specs.Tame use Small, TameCamera, TameGaussian, Within };
-ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Centred, IsShifted, Split, Close, Coordinates, Culled, Faint, Hue, IsRow, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis };
+ghost { from Rattle.model.specs.Tame use Dim, Small, TameCamera, TameGaussian, Within };
+ghost { from std.List use Mem };
+ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Centred, IsShifted, Split, Close, Coordinates, Crossed, Culled, Dotted, Faint, Harmonics, Hue, IsRow, Scaled, Shaded, Summed, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis };
 
 /// A Gaussian as the picture sees it.
 #[derive(Clone, Copy)]
@@ -50,15 +51,30 @@ struct V3 {
 }
 
 impl V3 {
-    fn dot(self, v: V3) -> f64 {
+    fn dot<level l>(self, v: V3) -> f64
+    where
+        l >= 1,
+        logic l
+        ensures { Dotted self.x self.y self.z v.x v.y v.z result }
+    {
         self.x * v.x + self.y * v.y + self.z * v.z
     }
 
-    fn plus(self, v: V3) -> V3 {
+    fn plus<level l>(self, v: V3) -> V3
+    where
+        l >= 1,
+        logic l
+        ensures { Summed self.x self.y self.z v.x v.y v.z result.x result.y result.z }
+    {
         V3 { x: self.x + v.x, y: self.y + v.y, z: self.z + v.z }
     }
 
-    fn times(self, k: f64) -> V3 {
+    fn times<level l>(self, k: f64) -> V3
+    where
+        l >= 1,
+        logic l
+        ensures { Scaled self.x self.y self.z k result.x result.y result.z }
+    {
         V3 { x: self.x * k, y: self.y * k, z: self.z * k }
     }
 
@@ -66,7 +82,12 @@ impl V3 {
         V3 { x: self.x * v.x, y: self.y * v.y, z: self.z * v.z }
     }
 
-    fn cross(self, v: V3) -> V3 {
+    fn cross<level l>(self, v: V3) -> V3
+    where
+        l >= 1,
+        logic l
+        ensures { Crossed self.x self.y self.z v.x v.y v.z result.x result.y result.z }
+    {
         V3 {
             x: self.y * v.z - self.z * v.y,
             y: self.z * v.x - self.x * v.z,
@@ -196,7 +217,12 @@ where
     V3 { x: t.x * scale.x as f64, y: t.y * scale.y as f64, z: t.z * scale.z as f64 }
 }
 
-fn harmonics(d: V3) -> [f64; 16] {
+fn harmonics<level l>(d: V3) -> [f64; 16]
+where
+    l >= 1,
+    logic l
+    ensures { Within 2 d.x → Within 2 d.y → Within 2 d.z → Harmonics d.x d.y d.z result }
+{
     const C0: f64 = 0.28209479177387814;
     const C1: f64 = 0.4886025119029199;
     const C2: f64 = 1.0925484305920792;
@@ -230,7 +256,15 @@ fn harmonics(d: V3) -> [f64; 16] {
 }
 
 /// The colour from the unit direction d, with the harmonics up to the degree.
-fn shade(degree: u32, d: V3, sh: &[Rgb; 16]) -> V3 {
+fn shade<level l>(degree: u32, d: V3, sh: &[Rgb; 16]) -> V3
+where
+    l >= 1,
+    logic l
+    ensures {
+        degree ≤ 3 → Within 2 d.x → Within 2 d.y → Within 2 d.z → ((c : _) → Mem c sh.now → Dim c)
+        → Shaded degree d.x d.y d.z sh.now result.x result.y result.z
+    }
+{
     let h = harmonics(d);
     let bands = degree.min(3) as usize + 1;
     let mut raw = V3 { x: 0.0, y: 0.0, z: 0.0 };
@@ -333,11 +367,11 @@ where
     // of the covariance (facts' `far_q`), and α ≤ e^(-q/2) ≤ e^-6 < 1/300 where q ≥ 12
     // (`faint_twelve`), it is enough that radius² ≥ 12 (a + c) (`box_skip`). The rest is for
     // rounding: 4.125 instead of √12 lets a + c be off by 4/3 relatively (the trace of a needle
-    // reaches 10¹⁹, where an absolute error would be hopeless), and 30 pixels let the centre be
-    // off by 2 (`Centre`) and the rows of J R M by about 1.4 each, as an end-on needle's are
-    // through the clamp's u when m is known only to 2⁻³⁵ (`radius_twelve`, `rows_trace`;
-    // plain/NOTES.md). The tiles this adds hold only pixels where α < 1/255, which `pixel` skips.
-    let radius = 4.125 * (a + c).sqrt() + 30.0;
+    // reaches 10¹⁹, where an absolute error would be hopeless), and 9 pixels let the centre be
+    // off by 2 (`Centre`) and the rows of J R M by 1/32 each (plain's `Skips` proofs: m is
+    // faithful, so k and u, and with them an end-on needle's clamp, are known to a relative
+    // 2⁻⁴⁶). The tiles this adds hold only pixels where α < 1/255, which `pixel` skips.
+    let radius = 4.125 * (a + c).sqrt() + 9.0;
     let (columns, rows) = ((camera.width + TILE - 1) / TILE, (camera.height + TILE - 1) / TILE);
     let tiles = TILE as f64;
 

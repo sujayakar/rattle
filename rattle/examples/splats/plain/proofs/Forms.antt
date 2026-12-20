@@ -1,0 +1,621 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Toward `project`'s `form`: the float steps, as relative bounds (plain/NOTES.md, Round 8, form).
+from RattleGenerated.Prelude use ThisTarget
+mod Forms ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsSum
+from Rattle.lemmas.specs.Prelude use
+    abs-≤, atom, binary64, follows, linear, of_≡, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≡◌, ◌≤±◌, ◌≤◌,
+    ◌-◌, ◌+◌, ≤±-abs, ≤±-mul, ap
+from Rattle.model.specs.Space use abs, whole, 𝟙, ◌/◌
+from reals.Field.Size use ≤±_of_abs-≤
+from RattleFloats.Rounds use real
+from RattleIeee.Float use Float
+from RattleFloats.Proofs.ErrorFree use Good
+from reals.Rational.Dec use T
+from RattleSep.Proofs.Ieee.Class use fits
+from Rattle.facts.specs.Sums use difference_relative, product_relative, sum_relative
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.lemmas.specs.Floats use tiny
+from Prim.Native.Nat use ◌^◌
+from RattleFloats.Value use IsFinite
+from Rattle.lemmas.specs.Prelude use square, ◌✕◌, multiple, to_≡
+from Rattle.lemmas.specs.Reals use by_squares
+from Rattle.plain.specs.Refines use Dotted
+from Rattle.lemmas.specs.Prelude use ≤±_cancel, ℝ_algebra, sym, ◌∙◌, ◌≺◌
+from reals.Solver.Order use abs-mul, abs_of_nonneg
+from Rattle.core.specs.Numbers.F64.Operators use IsQuotient
+from Rattle.facts.specs.Sums use quotient_relative
+
+-- The centre as plain finds it, fx u + cx - 1/2 with u' the float ratio: within a relative 2⁻⁴⁶
+-- of the spec's terms, plus 2⁻³¹ (the ratio's own 2⁻⁴⁸ (1 + |u|), times fx ≤ 2¹⁶). Near the
+-- picture this is far below 2⁻²⁰; at a centre 2³² pixels off, half an ulp of x is 2⁻²¹ already.
+pub centre_close : (f u' p c s h x : Float) (fx u cx : ℝ)
+    → Good f → Good u' → T (fits binary64 p) → Good c → T (fits binary64 s) → Good h
+    → real f ≡ fx → 𝟘 ≤ fx → fx ≤ whole 65536 → abs u ≤ whole 229392
+    → real u' - u ≤± bit 48 * (𝟙 + abs u)
+    → real c ≡ cx → abs cx ≤ whole 1048576 → real h ≡ whole 1 / 2
+    → IsProduct binary64 f u' p → IsSum binary64 p c s → IsDifference binary64 s h x
+    → IsFinite x × (real x - (fx * u + cx - whole 1 / 2) ≤± bit 46 * (fx * abs u + abs cx + 𝟙) + bit 31)
+unfolding follows
+centre_close f u' p c s h x fx u cx F U fp C fs H hf sf most bu ue hc bc hh ip is ix =
+    let self : fx ≤± fx = linear sf (reify atom) in
+    let fb : fx ≤± whole 65536 = linear (sf & most) (reify atom) in
+    let ub : u ≤± whole 229392 = ≤±_of_abs-≤ _ _ bu in
+    let au = ≤±-abs u in
+    let d1 = ≤±-mul _ _ _ _ self ue in
+    let m1 = ≤±-mul _ _ _ _ self au in
+    let m2 = ≤±-mul _ _ _ _ fb ub in
+    let aub : abs u ≤± whole 229392 = linear (bu & au) (reify atom) in
+    let m3 = ≤±-mul _ _ _ _ fb aub in
+    let eF : real f * real u' ≡ fx * real u' = ap (λ z. z * real u') hf in
+    let ap1 : abs (real f * real u') ≤ fx * abs u + bit 48 * fx * (𝟙 + abs u) =
+      abs-≤ _ _ (linear (of_≡ eF & d1 & m1) (reify atom)) in
+    let bp1 : abs (real f * real u') ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (of_≡ eF & d1 & m2 & m3 & fb & bu) (reify atom)) in
+    let hp = product_relative f u' p F U ip bp1 in
+    let P : Good p = (hp.0, fp) in
+    let dp : real p - fx * u ≤± bit 48 * fx * (𝟙 + abs u) + bit 53 * (fx * abs u + bit 48 * fx * (𝟙 + abs u)) + bit 60 =
+      linear (hp.1 & ap1 & of_≡ eF & d1) (reify atom) in
+    let ac = ≤±-abs cx in
+    let apc : abs (real p + real c) ≤ whole 2 * (fx * abs u) + abs cx + 𝟙 =
+      abs-≤ _ _ (linear (dp & m1 & of_≡ hc & ac & m2 & m3 & fb & bu) (reify atom)) in
+    let bpc : abs (real p + real c) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (dp & m2 & m3 & of_≡ hc & ac & bc & fb & bu) (reify atom)) in
+    let hs = sum_relative p c s P C is bpc in
+    let S : Good s = (hs.0, fs) in
+    let ds : real s - (fx * u + cx) ≤± bit 47 * (fx * abs u + abs cx) + bit 31 =
+      linear (hs.1 & apc & dp & of_≡ hc & m1 & fb & bu & ac) (reify atom) in
+    let ash : abs (real s - real h) ≤ whole 2 * (fx * abs u + abs cx) + 𝟙 =
+      abs-≤ _ _ (linear (ds & m1 & of_≡ hh & ac & fb & bu) (reify atom)) in
+    let bsh : abs (real s - real h) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (ds & m2 & m3 & of_≡ hh & ac & bc & fb & bu) (reify atom)) in
+    let hx = difference_relative s h x S H ix bsh in
+    (hx.0, linear (hx.1 & ash & ds & of_≡ hh & m1 & ac & fb & bu) (reify atom))
+
+-- Moving the centre: a quadratic form L s² + C t² (L, C ≥ 0) whose argument moves by (σ, τ)
+-- with L σ² + C τ² ≤ ε² changes by at most ε (1 + q) + ε², q being its value before (Cauchy and
+-- Schwarz: (L s σ + C t τ)² ≤ q (L σ² + C τ²), by Lagrange's identity; and 2 √q ≤ 1 + q).
+pub shift_near : (L C s t σ τ ε : ℝ) → 𝟘 ≤ L → 𝟘 ≤ C → 𝟘 ≤ ε
+    → L * σ * σ + C * τ * τ ≤ ε * ε
+    → (L * (s + σ) * (s + σ) + C * (t + τ) * (t + τ)) - (L * s * s + C * t * t)
+      ≤± ε * (𝟙 + (L * s * s + C * t * t)) + ε * ε
+unfolding follows
+shift_near L C s t σ τ ε Lp Cp ep small =
+    let q = L * s * s + C * t * t in
+    let e = L * σ * σ + C * τ * τ in
+    let w = L * s * σ + C * t * τ in
+    let lc : 𝟘 ≤ L * C = linear (Lp ✕ Cp) (reify atom) in
+    let cs : w * w ≤ q * e = linear (lc ✕ square (s * τ - t * σ)) (reify atom) in
+    let q0 : 𝟘 ≤ q = linear ((Lp ✕ square s) & (Cp ✕ square t)) (reify atom) in
+    let gap : 𝟘 ≤ ε * ε - e = linear small (reify atom) in
+    let qe : q * e ≤ q * (ε * ε) = linear (q0 ✕ gap) (reify atom) in
+    let w2 : (whole 2 * w) * (whole 2 * w) ≤ (ε * (𝟙 + q)) * (ε * (𝟙 + q)) =
+      linear (cs & qe & square (ε * (𝟙 - q))) (reify atom) in
+    let one : 𝟘 ≤ 𝟙 + q = linear q0 (reify atom) in
+    let pos : 𝟘 ≤ ε * (𝟙 + q) = linear (ep ✕ one) (reify atom) in
+    let bw : whole 2 * w ≤± ε * (𝟙 + q) = by_squares (pos, w2) in
+    let e0 : 𝟘 ≤ e = linear ((Lp ✕ square σ) & (Cp ✕ square τ)) (reify atom) in
+    linear (bw & e0 & small) (reify atom)
+
+-- The form's two weights each within a relative η: the form is within a relative η.
+pub weights_near : (L L' C C' s t η : ℝ) → L' - L ≤± η * L → C' - C ≤± η * C
+    → (L' * s * s + C' * t * t) - (L * s * s + C * t * t) ≤± η * (L * s * s + C * t * t)
+unfolding follows
+weights_near L L' C C' s t η hL hC =
+    let ss : s * s ≤± s * s = linear (square s) (reify atom) in
+    let tt' : t * t ≤± t * t = linear (square t) (reify atom) in
+    let ml = ≤±-mul _ _ _ _ hL ss in
+    let mc = ≤±-mul _ _ _ _ hC tt' in
+    linear (ml & mc) (reify atom)
+
+-- The eigen form is the conic: for a unit eigenvector e = (ex, ey) of [[a, b], [b, c]] with
+-- eigenvalue l₁, and l₂ the other (l₁ + l₂ = a + c), l₂ (d · e)² + l₁ (d × e)² is the adjugate's
+-- form c dx² - 2 b dx dy + a dy², which is det Σ times dᵀ Σ⁻¹ d.
+pub eigen_form : (a b c ex ey l₁ l₂ dx dy : ℝ) → ex * ex + ey * ey ≡ 𝟙
+    → a * ex + b * ey ≡ l₁ * ex → b * ex + c * ey ≡ l₁ * ey → l₁ + l₂ ≡ a + c
+    → l₂ * (dx * ex + dy * ey) * (dx * ex + dy * ey) + l₁ * (dy * ex - dx * ey) * (dy * ex - dx * ey)
+      ≡ c * dx * dx - whole 2 * b * dx * dy + a * dy * dy
+unfolding follows
+eigen_form a b c ex ey l₁ l₂ dx dy unit e₁ e₂ tr =
+    let ha : a ≡ l₁ * ex * ex + l₂ * ey * ey =
+      to_≡ (linear (multiple a (of_≡ unit) & multiple ex (of_≡ e₁) & multiple ey (of_≡ e₂)
+        & multiple (ey * ey) (of_≡ tr)) (reify atom)) in
+    let hb : b ≡ (l₁ - l₂) * ex * ey =
+      to_≡ (linear (multiple b (of_≡ unit) & multiple ey (of_≡ e₁) & multiple ex (of_≡ e₂)
+        & multiple (ex * ey) (of_≡ tr)) (reify atom)) in
+    let hc : c ≡ l₁ * ey * ey + l₂ * ex * ex =
+      to_≡ (linear (multiple c (of_≡ unit) & multiple ex (of_≡ e₁) & multiple ey (of_≡ e₂)
+        & multiple (ex * ex) (of_≡ tr)) (reify atom)) in
+    to_≡ (linear (multiple (dy * dy) (of_≡ ha) & multiple (dx * dy) (of_≡ hb) & multiple (dx * dx) (of_≡ hc)
+      & multiple (l₂ * dx * dx + l₁ * dy * dy) (of_≡ unit) & multiple (l₂ * dy * dy + l₁ * dx * dx) (of_≡ unit))
+      (reify atom))
+
+-- With the eigenvalues' inverses as weights, the eigen form is the spec's distance shape,
+-- inverse · (c dx² - 2 b dx dy + a dy²): what plain's `along` and `across` stand for.
+pub eigen_distance : (a b c ex ey l₁ l₂ i₁ i₂ inverse dx dy : ℝ) → ex * ex + ey * ey ≡ 𝟙
+    → a * ex + b * ey ≡ l₁ * ex → b * ex + c * ey ≡ l₁ * ey → l₁ + l₂ ≡ a + c
+    → l₁ * l₂ ≡ a * c - b * b → inverse * (a * c - b * b) ≡ 𝟙 → i₁ * l₁ ≡ 𝟙 → i₂ * l₂ ≡ 𝟙
+    → i₁ * (dx * ex + dy * ey) * (dx * ex + dy * ey) + i₂ * (dy * ex - dx * ey) * (dy * ex - dx * ey)
+      ≡ inverse * (c * dx * dx - whole 2 * b * dx * dy + a * dy * dy)
+unfolding follows
+eigen_distance a b c ex ey l₁ l₂ i₁ i₂ inverse dx dy unit e₁ e₂ tr det inv h₁ h₂ =
+    let S = dx * ex + dy * ey in
+    let T = dy * ex - dx * ey in
+    let f = eigen_form a b c ex ey l₁ l₂ dx dy unit e₁ e₂ tr in
+    let ii : i₁ * i₂ ≡ inverse =
+      to_≡ (linear (multiple (i₁ * i₂) (of_≡ inv) & multiple (inverse * i₂ * l₂) (of_≡ h₁) & multiple inverse (of_≡ h₂)
+        & multiple (inverse * i₁ * i₂) (of_≡ det)) (reify atom)) in
+    to_≡ (linear (multiple (i₁ * i₂) (of_≡ f) & multiple (inverse - i₁ * i₂) (of_≡ ii)
+      & multiple (i₁ * S * S) (of_≡ h₂) & multiple (i₂ * T * T) (of_≡ h₁)
+      & multiple (c * dx * dx - whole 2 * b * dx * dy + a * dy * dy) (of_≡ ii))
+      (reify atom))
+
+-- The code's long axis, in exact arithmetic: with half = (a - c) / 2 and root² = half² + b²,
+-- long = (a + c) / 2 + root has the eigenvectors (half + root, b) and (b, root - half), and
+-- long · ((a + c) / 2 - root) = a c - b².
+pub long_eigen : (a b c h r : ℝ) → whole 2 * h ≡ a - c → r * r ≡ h * h + b * b
+    → (a * (h + r) + b * b ≡ (whole 1 / 2 * (a + c) + r) * (h + r))
+      × (b * (h + r) + c * b ≡ (whole 1 / 2 * (a + c) + r) * b)
+      × (a * b + b * (r - h) ≡ (whole 1 / 2 * (a + c) + r) * b)
+      × (b * b + c * (r - h) ≡ (whole 1 / 2 * (a + c) + r) * (r - h))
+      × ((whole 1 / 2 * (a + c) + r) * (whole 1 / 2 * (a + c) - r) ≡ a * c - b * b)
+unfolding follows
+long_eigen a b c h r hh rr =
+    (to_≡ (linear (multiple h (of_≡ hh) & multiple r (of_≡ hh) & of_≡ rr) (reify atom)),
+     to_≡ (linear (multiple b (of_≡ hh)) (reify atom)),
+     to_≡ (linear (multiple b (of_≡ hh)) (reify atom)),
+     to_≡ (linear (multiple h (of_≡ hh) & multiple r (of_≡ hh) & of_≡ rr) (reify atom)),
+     to_≡ (linear (multiple (a - c) (of_≡ hh) & multiple h (of_≡ hh) & of_≡ rr) (reify atom)))
+
+-- The code's determinant, by Lagrange's identity: with a = |p|² + 3/10, c = |q|² + 3/10 and
+-- b = p · q, a c - b² = |p × q|² + 3/10 (|p|² + |q|²) + 9/100, a sum of terms of one sign.
+pub lagrange_det : (p₁ p₂ p₃ q₁ q₂ q₃ : ℝ)
+    → (p₁ * p₁ + p₂ * p₂ + p₃ * p₃ + whole 3 / 10) * (q₁ * q₁ + q₂ * q₂ + q₃ * q₃ + whole 3 / 10)
+        - (p₁ * q₁ + p₂ * q₂ + p₃ * q₃) * (p₁ * q₁ + p₂ * q₂ + p₃ * q₃)
+      ≡ (p₂ * q₃ - p₃ * q₂) * (p₂ * q₃ - p₃ * q₂) + (p₃ * q₁ - p₁ * q₃) * (p₃ * q₁ - p₁ * q₃)
+        + (p₁ * q₂ - p₂ * q₁) * (p₁ * q₂ - p₂ * q₁)
+        + whole 3 / 10 * ((p₁ * p₁ + p₂ * p₂ + p₃ * p₃) + (q₁ * q₁ + q₂ * q₂ + q₃ * q₃)) + whole 9 / 100
+unfolding follows
+lagrange_det p₁ p₂ p₃ q₁ q₂ q₃ = to_≡ (linear tt (reify atom))
+
+-- An eigenvector (ex, ey) scaled by k = 1/|e|, as the code scales it by 1/norm: the form with the
+-- eigenvalues' inverses is the spec's distance shape.
+pub axis_distance : (a b c ex ey N k l₁ l₂ i₁ i₂ inverse dx dy : ℝ)
+    → N * N ≡ ex * ex + ey * ey → k * N ≡ 𝟙
+    → a * ex + b * ey ≡ l₁ * ex → b * ex + c * ey ≡ l₁ * ey → l₁ + l₂ ≡ a + c
+    → l₁ * l₂ ≡ a * c - b * b → inverse * (a * c - b * b) ≡ 𝟙 → i₁ * l₁ ≡ 𝟙 → i₂ * l₂ ≡ 𝟙
+    → i₁ * (dx * (ex * k) + dy * (ey * k)) * (dx * (ex * k) + dy * (ey * k))
+        + i₂ * (dy * (ex * k) - dx * (ey * k)) * (dy * (ex * k) - dx * (ey * k))
+      ≡ inverse * (c * dx * dx - whole 2 * b * dx * dy + a * dy * dy)
+unfolding follows
+axis_distance a b c ex ey N k l₁ l₂ i₁ i₂ inverse dx dy hN hk e₁ e₂ tr det inv h₁ h₂ =
+    let unit : (ex * k) * (ex * k) + (ey * k) * (ey * k) ≡ 𝟙 =
+      to_≡ (linear (multiple (k * k) (of_≡ hN) & multiple (k * N) (of_≡ hk) & of_≡ hk) (reify atom)) in
+    let f₁ : a * (ex * k) + b * (ey * k) ≡ l₁ * (ex * k) = to_≡ (linear (multiple k (of_≡ e₁)) (reify atom)) in
+    let f₂ : b * (ex * k) + c * (ey * k) ≡ l₁ * (ey * k) = to_≡ (linear (multiple k (of_≡ e₂)) (reify atom)) in
+    eigen_distance a b c (ex * k) (ey * k) l₁ l₂ i₁ i₂ inverse dx dy unit f₁ f₂ tr det inv h₁ h₂
+
+
+-- `row_trace` as a relative bound against the floats' own sum, for `form`: within 2⁻⁵⁰ of
+-- x² + y² + z² + c (four roundings of terms of one sign; c's 0.3 swamps underflow).
+pub row_trace_tight : (x y z p q s r t c a : Float)
+    → Good x → Good y → Good z → T (fits binary64 p) → T (fits binary64 q) → T (fits binary64 s)
+    → T (fits binary64 r) → T (fits binary64 t) → Good c
+    → abs (real x) ≤ whole 35184372088832 → abs (real y) ≤ whole 35184372088832
+    → abs (real z) ≤ whole 35184372088832
+    → IsProduct binary64 x x p → IsProduct binary64 y y q → IsSum binary64 p q s
+    → IsProduct binary64 z z r → IsSum binary64 s r t → IsSum binary64 t c a
+    → whole 299 / 1000 ≤ real c → real c ≤ whole 301 / 1000
+    → IsFinite a × (real a - (real x * real x + real y * real y + real z * real z + real c)
+      ≤± bit 50 * (real x * real x + real y * real y + real z * real z + real c))
+unfolding follows
+row_trace_tight x y z p q s r t c a X Y Z fP fQ fS fR fT C bx by bz ip iq is ir it ia low high =
+    let sq : (u : Float) → abs (real u) ≤ whole 35184372088832
+        → (abs (real u * real u) ≤ whole (2 ^ 100)) × (abs (real u * real u) ≤ real u * real u)
+          × (real u * real u ≤ whole 1237940039285380274899124224) =
+      λ u b.
+        let h = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ b) (≤±_of_abs-≤ _ _ b) in
+        (abs-≤ _ _ (linear (h & square (real u)) (reify atom)),
+         abs-≤ _ _ (linear (square (real u)) (reify atom)), linear h (reify atom)) in
+    let (sx₀, ax, sx) = sq x bx in
+    let (sy₀, ay, sy) = sq y by in
+    let (sz₀, az, sz) = sq z bz in
+    let hp = product_relative x x p X X ip sx₀ in
+    let hq = product_relative y y q Y Y iq sy₀ in
+    let hr = product_relative z z r Z Z ir sz₀ in
+    let ux = square (real x) in
+    let uy = square (real y) in
+    let uz = square (real z) in
+    let bs : abs (real p + real q) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hp.1 & hq.1 & ax & ay & ux & uy & sx & sy ) (reify atom)) in
+    let ps : abs (real p + real q) ≤ (𝟙 + bit 52) * (real x * real x + real y * real y) + tiny =
+      abs-≤ _ _ (linear (hp.1 & hq.1 & ax & ay & ux & uy & sx & sy) (reify atom)) in
+    let P : Good p = (hp.0, fP) in
+    let Q : Good q = (hq.0, fQ) in
+    let R : Good r = (hr.0, fR) in
+    let hs = sum_relative p q s P Q is bs in
+    let S : Good s = (hs.0, fS) in
+    let bt : abs (real s + real r) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz) (reify atom)) in
+    let pt : abs (real s + real r) ≤ (𝟙 + bit 51) * (real x * real x + real y * real y + real z * real z) + tiny =
+      abs-≤ _ _ (linear (hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz) (reify atom)) in
+    let ht = sum_relative s r t S R it bt in
+    let T : Good t = (ht.0, fT) in
+    let ba : abs (real t + real c) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (ht.1 & pt & hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz & low & high) (reify atom)) in
+    let pa : abs (real t + real c) ≤ (𝟙 + bit 50) * (real x * real x + real y * real y + real z * real z) + whole 1 / 2 =
+      abs-≤ _ _ (linear (ht.1 & pt & hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & sx & sy & sz & low & high) (reify atom)) in
+    let ha = sum_relative t c a T C ia ba in
+    let all = ha.1 & pa & ht.1 & pt & hs.1 & ps & hp.1 & hq.1 & hr.1 & ax & ay & az & ux & uy & uz & low & high in
+    (ha.0, linear all (reify atom))
+
+
+-- A dot product as `V3::dot` finds it (`Dotted`), for b = a₁ · a₂: within 2⁻⁵¹ of the sum of the
+-- squares (so of a + c), plus the tiny amount; it may cancel, so only this absolute form holds.
+pub dot_close : (x y z x' y' z' s : Float)
+    → Good x → Good y → Good z → Good x' → Good y' → Good z' → T (fits binary64 s)
+    → abs (real x) ≤ whole 35184372088832 → abs (real y) ≤ whole 35184372088832
+    → abs (real z) ≤ whole 35184372088832 → abs (real x') ≤ whole 35184372088832
+    → abs (real y') ≤ whole 35184372088832 → abs (real z') ≤ whole 35184372088832
+    → Dotted x y z x' y' z' s
+    → IsFinite s × (real s - (real x * real x' + real y * real y' + real z * real z')
+      ≤± bit 51 * (real x * real x + real y * real y + real z * real z
+        + real x' * real x' + real y' * real y' + real z' * real z') + tiny)
+unfolding follows
+dot_close x y z x' y' z' s X Y Z X' Y' Z' fs bx by bz bx' by' bz' (p, q, t, r, ip, iq, it, ir, is, fp, fq, ft, fr) =
+    let pr : (u v : Float) → abs (real u) ≤ whole 35184372088832 → abs (real v) ≤ whole 35184372088832
+        → (abs (real u * real v) ≤ whole (2 ^ 100))
+          × (abs (real u * real v) ≤ (real u * real u + real v * real v) / 2)
+          × (abs (real u * real v) ≤ whole 1237940039285380274899124224) =
+      λ u v bu bv.
+        let h = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ bu) (≤±_of_abs-≤ _ _ bv) in
+        let uv : real u * real v ≤± (real u * real u + real v * real v) / 2 =
+          linear (square (real u - real v) & square (real u + real v)) (reify atom) in
+        (abs-≤ _ _ (linear h (reify atom)), abs-≤ _ _ uv, abs-≤ _ _ (linear h (reify atom))) in
+    let (p₀, ap, sp) = pr x x' bx bx' in
+    let (q₀, aq, sq) = pr y y' by by' in
+    let (r₀, ar, sr) = pr z z' bz bz' in
+    let hp = product_relative x x' p X X' ip p₀ in
+    let hq = product_relative y y' q Y Y' iq q₀ in
+    let hr = product_relative z z' r Z Z' ir r₀ in
+    let ux = square (real x) in
+    let uy = square (real y) in
+    let uz = square (real z) in
+    let ux' = square (real x') in
+    let uy' = square (real y') in
+    let uz' = square (real z') in
+    let P : Good p = (hp.0, fp) in
+    let Q : Good q = (hq.0, fq) in
+    let R : Good r = (hr.0, fr) in
+    let pq = hp.1 & hq.1 & ap & aq & sp & sq & ≤±-abs (real x * real x') & ≤±-abs (real y * real y') in
+    let bt : abs (real p + real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear pq (reify atom)) in
+    let at : abs (real p + real q) ≤ (𝟙 + bit 52) * ((real x * real x + real x' * real x' + real y * real y + real y' * real y') / 2) + tiny =
+      abs-≤ _ _ (linear (pq & ux & uy & ux' & uy') (reify atom)) in
+    let nt : abs (real p + real q) ≤ whole 2476000000000000000000000000 = abs-≤ _ _ (linear pq (reify atom)) in
+    let ht = sum_relative p q t P Q it bt in
+    let T' : Good t = (ht.0, ft) in
+    let tr = ht.1 & at & nt & pq & hr.1 & ar & sr & ≤±-abs (real z * real z') & ux & uy & uz & ux' & uy' & uz' in
+    let bs : abs (real t + real r) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear tr (reify atom)) in
+    let sz : abs (real t + real r) ≤ (𝟙 + bit 51) * ((real x * real x + real x' * real x' + real y * real y
+        + real y' * real y' + real z * real z + real z' * real z') / 2) + tiny =
+      abs-≤ _ _ (linear tr (reify atom)) in
+    let hs = sum_relative t r s T' R is bs in
+    (hs.0, linear (hs.1 & sz & tr) (reify atom))
+
+-- One coordinate of `Crossed`, u v - u' v' as IEEE rounds it: within 2⁻⁵² of the four squares,
+-- plus the tiny amount (absolute, as it may cancel).
+pub cross_close : (u v u' v' p q r : Float)
+    → Good u → Good v → Good u' → Good v' → T (fits binary64 p) → T (fits binary64 q)
+    → abs (real u) ≤ whole 35184372088832 → abs (real v) ≤ whole 35184372088832
+    → abs (real u') ≤ whole 35184372088832 → abs (real v') ≤ whole 35184372088832
+    → IsProduct binary64 u v p → IsProduct binary64 u' v' q → IsDifference binary64 p q r
+    → IsFinite r × (real r - (real u * real v - real u' * real v')
+      ≤± bit 52 * (real u * real u + real v * real v + real u' * real u' + real v' * real v') + tiny)
+unfolding follows
+cross_close u v u' v' p q r U V U' V' fp fq bu bv bu' bv' ip iq ir =
+    let pr : (s t : Float) → abs (real s) ≤ whole 35184372088832 → abs (real t) ≤ whole 35184372088832
+        → (abs (real s * real t) ≤ whole (2 ^ 100))
+          × (abs (real s * real t) ≤ (real s * real s + real t * real t) / 2)
+          × (abs (real s * real t) ≤ whole 1237940039285380274899124224) =
+      λ s t bs bt.
+        let h = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ bs) (≤±_of_abs-≤ _ _ bt) in
+        let st : real s * real t ≤± (real s * real s + real t * real t) / 2 =
+          linear (square (real s - real t) & square (real s + real t)) (reify atom) in
+        (abs-≤ _ _ (linear h (reify atom)), abs-≤ _ _ st, abs-≤ _ _ (linear h (reify atom))) in
+    let (p₀, ap, np) = pr u v bu bv in
+    let (q₀, aq, nq) = pr u' v' bu' bv' in
+    let hp = product_relative u v p U V ip p₀ in
+    let hq = product_relative u' v' q U' V' iq q₀ in
+    let P : Good p = (hp.0, fp) in
+    let Q : Good q = (hq.0, fq) in
+    let pq = hp.1 & hq.1 & ap & aq & np & nq & ≤±-abs (real u * real v) & ≤±-abs (real u' * real v') in
+    let bd : abs (real p - real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear pq (reify atom)) in
+    let ad : abs (real p - real q) ≤ (𝟙 + bit 52) * ((real u * real u + real v * real v + real u' * real u' + real v' * real v') / 2) + tiny =
+      abs-≤ _ _ (linear (pq & square (real u) & square (real v) & square (real u') & square (real v')) (reify atom)) in
+    let hr = difference_relative p q r P Q ir bd in
+    (hr.0, linear (hr.1 & ad & pq) (reify atom))
+
+-- A square moves by at most 2 |x| e + e² when x moves by e: for the cross product's squares in
+-- the determinant, where only this (with |x| ≤ √det) keeps the error relative to det.
+pub square_moves : (x x' e : ℝ) → x' - x ≤± e → x' * x' - x * x ≤± whole 2 * abs x * e + e * e
+unfolding follows
+square_moves x x' e d =
+    let ax = ≤±-abs x in
+    let s : x' + x ≤± whole 2 * abs x + e = linear (d & ax) (reify atom) in
+    let m = ≤±-mul _ _ _ _ d s in
+    linear m (reify atom)
+
+-- A ratio of two quantities each within a relative error (the denominator's at most 1/2), as
+-- `across = long / det`: within twice the sum, relatively. i and i' are the denominators' inverses.
+pub ratio_moves_relative : (L L' D D' i i' η η' : ℝ) → 𝟘 ≤ L → 𝟘 ≤ i → 𝟘 ≤ i' → 𝟘 ≤ η → 𝟘 ≤ η'
+    → η' ≤ whole 1 / 2 → i * D ≡ 𝟙 → i' * D' ≡ 𝟙
+    → L' - L ≤± η * L → D' - D ≤± η' * D
+    → L' * i' - L * i ≤± whole 2 * (η + η') * (L * i)
+unfolding follows
+ratio_moves_relative L L' D D' i i' η η' sL si si' sη sη' half hi hi' dL dD =
+    let ii : i' * i ≤± i' * i = linear (si' ✕ si) (reify atom) in
+    let m₁ = ≤±-mul _ _ _ _ ii dD in
+    let di : i' - i ≤± η' * i' =
+      linear (m₁ & multiple i' (of_≡ hi) & multiple i (of_≡ hi') & multiple (i' * η') (of_≡ hi)) (reify atom) in
+    let gap : 𝟘 ≤ whole 1 / 2 - η' = linear half (reify atom) in
+    let two : i' ≤ whole 2 * i = linear (di & (gap ✕ si')) (reify atom) in
+    let jj : i' ≤± i' = linear si' (reify atom) in
+    let ll : L ≤± L = linear sL (reify atom) in
+    let m₂ = ≤±-mul _ _ _ _ jj dL in
+    let m₃ = ≤±-mul _ _ _ _ ll di in
+    let sum : 𝟘 ≤ η + η' = linear (sη & sη') (reify atom) in
+    let room : 𝟘 ≤ whole 2 * i - i' = linear two (reify atom) in
+    linear (m₂ & m₃ & ((sum ✕ sL) ✕ room)) (reify atom)
+
+-- long = (a + c) / 2 + root, of terms of one sign: a and c within a relative η and root within
+-- η_r (a + c) make long within a relative η + 2 η_r.
+pub long_moves : (a a' c c' r r' η η' : ℝ) → 𝟘 ≤ a → 𝟘 ≤ c → 𝟘 ≤ r → 𝟘 ≤ η → 𝟘 ≤ η'
+    → a' - a ≤± η * a → c' - c ≤± η * c → r' - r ≤± η' * (a + c)
+    → (whole 1 / 2 * (a' + c') + r') - (whole 1 / 2 * (a + c) + r)
+      ≤± (η + whole 2 * η') * (whole 1 / 2 * (a + c) + r)
+unfolding follows
+long_moves a a' c c' r r' η η' sa sc sr sη sη' da dc dr =
+    let sum : 𝟘 ≤ η + whole 2 * η' = linear (sη & sη') (reify atom) in
+    linear (da & dc & dr & (sum ✕ sr)) (reify atom)
+
+-- root = |(half, b)| moves by at most 2 e when half and b each move by e (the triangle
+-- inequality, through Cauchy and Schwarz).
+pub root_moves : (h h' b b' r r' e : ℝ) → 𝟘 ≤ r → 𝟘 ≤ r' → r * r ≡ h * h + b * b
+    → r' * r' ≡ h' * h' + b' * b' → 𝟘 ≤ e → h' - h ≤± e → b' - b ≤± e
+    → r' - r ≤± whole 2 * e
+unfolding follows
+root_moves h h' b b' r r' e sr sr' hr hr' se dh db =
+    let cs₀ : (h' * h + b' * b) * (h' * h + b' * b) ≤ (r' * r) * (r' * r) =
+      linear (multiple (r * r) (of_≡ hr') & multiple (h' * h' + b' * b') (of_≡ hr) & square (h' * b - b' * h))
+        (reify atom) in
+    let pr : 𝟘 ≤ r' * r = linear (sr' ✕ sr) (reify atom) in
+    let cs : h' * h + b' * b ≤± r' * r = by_squares (pr, cs₀) in
+    let mh = ≤±-mul _ _ _ _ dh dh in
+    let mb = ≤±-mul _ _ _ _ db db in
+    let sq : (r' - r) * (r' - r) ≤ (whole 2 * e) * (whole 2 * e) =
+      linear (of_≡ hr & of_≡ hr' & cs & mh & mb) (reify atom) in
+    let two : 𝟘 ≤ whole 2 * e = linear se (reify atom) in
+    by_squares (two, sq)
+
+-- The long axis normalised, (ex, ey) / norm: when ex and ey move by e, each coordinate of the
+-- unit vector moves by at most 3 e / norm' (k, k' the inverses of the norms).
+pub unit_moves : (x x' y y' n n' k k' e : ℝ) → 𝟘 ≤ n → 𝟘 ≤ n' → n * n ≡ x * x + y * y
+    → n' * n' ≡ x' * x' + y' * y' → k * n ≡ 𝟙 → k' * n' ≡ 𝟙 → 𝟘 ≤ k → 𝟘 ≤ k' → 𝟘 ≤ e
+    → x' - x ≤± e → y' - y ≤± e
+    → x' * k' - x * k ≤± whole 3 * e * k'
+unfolding follows
+unit_moves x x' y y' n n' k k' e sn sn' hn hn' hk hk' sk sk' se dx dy =
+    let dn = root_moves x x' y y' n n' e sn sn' hn hn' se dx dy in
+    let xn : x ≤± n = by_squares (sn, linear (of_≡ hn & square y) (reify atom)) in
+    let kk : k * k' ≤± k * k' = linear (sk ✕ sk') (reify atom) in
+    let m₁ = ≤±-mul _ _ _ _ kk dn in
+    let dk : k' - k ≤± k * k' * (whole 2 * e) =
+      linear (m₁ & multiple k (of_≡ hk') & multiple k' (of_≡ hk)) (reify atom) in
+    let m₂ = ≤±-mul _ _ _ _ xn dk in
+    let jj : k' ≤± k' = linear sk' (reify atom) in
+    let m₃ = ≤±-mul _ _ _ _ jj dx in
+    linear (m₂ & m₃ & multiple (k' * whole 2 * e) (of_≡ hk)) (reify atom)
+
+-- The code's fallback axis (1, 0), taken when norm = 0: in the branch half ≥ 0 that means
+-- half + root = 0 and b = 0, so half = root = 0, a = c, and (1, 0) is an eigenvector for long.
+-- (In the other branch root - half ≥ -half > 0, so norm > 0 there.)
+pub round_axis : (a b c h r : ℝ) → whole 2 * h ≡ a - c → r * r ≡ h * h + b * b → 𝟘 ≤ h → 𝟘 ≤ r
+    → h + r ≡ 𝟘
+    → (b ≡ 𝟘) × (a * 𝟙 + b * 𝟘 ≡ (whole 1 / 2 * (a + c) + r) * 𝟙) × (b * 𝟙 + c * 𝟘 ≡ (whole 1 / 2 * (a + c) + r) * 𝟘)
+unfolding follows
+round_axis a b c h r hh rr sh sr z =
+    let h0 : h ≡ 𝟘 = to_≡ (linear (of_≡ z & sh & sr) (reify atom)) in
+    let r0 : r ≡ 𝟘 = to_≡ (linear (of_≡ z & sh & sr) (reify atom)) in
+    let zero : 𝟘 ≤ 𝟘 = linear tt (reify atom) in
+    let bb : b * b ≤ 𝟘 * 𝟘 =
+      linear (of_≡ rr & multiple h (of_≡ h0) & multiple r (of_≡ r0)) (reify atom) in
+    let b0 : b ≤± 𝟘 = by_squares (zero, bb) in
+    let hb : b ≡ 𝟘 = to_≡ (linear b0 (reify atom)) in
+    (hb, to_≡ (linear (of_≡ hh & of_≡ h0 & of_≡ r0) (reify atom)),
+     to_≡ (linear (of_≡ hb) (reify atom)))
+
+-- u = m.x / m.z as plain finds it, from m faithful (`Centred`): three roundings of 2⁻⁵³ each
+-- (m.x, m.z, the quotient), counted at their size, against `ratio_faithful`'s 2⁻⁵⁰.
+pub ratio_tight : (mx mz u' : Float) (X Z U κ : ℝ) → Good mx → Good mz
+    → real mx - X ≤± bit 53 * abs X + bit 78 → real mz - Z ≤± bit 53 * Z + bit 78
+    → whole 1 / 8 ≤ Z → whole 1 / 5 ≤ real mz → abs X ≤ whole 28674 → U * Z ≡ X
+    → 𝟘 ≤ κ → real mz * κ ≡ 𝟙 → IsQuotient binary64 mx mz u'
+    → IsFinite u' × (real u' - U ≤± (whole 3 * bit 53 + bit 69) * abs U + bit 69)
+unfolding follows
+ratio_tight mx mz u' X Z U κ Mx Mz hx hz low low' bX hU sκ hκ iu =
+    let pos : 𝟘 ≺ real mz = linear low' (reify atom) in
+    let fifth : 𝟘 ≤ real mz - whole 1 / 5 = linear low' (reify atom) in
+    let κb : κ ≤ whole 5 = linear ((fifth ✕ sκ) & of_≡ hκ) (reify atom) in
+    let kk : κ ≤± κ = linear sκ (reify atom) in
+    let ez = ≤±-mul _ _ _ _ hz kk in
+    let sZ : 𝟘 ≤ Z = linear low (reify atom) in
+    let zκ : 𝟘 ≤ Z * κ = linear (sZ ✕ sκ) (reify atom) in
+    let zk : Z * κ ≤ 𝟙 + bit 49 = linear (ez & of_≡ hκ & κb & zκ) (reify atom) in
+    let aU = ≤±-abs U in
+    let sU : 𝟘 ≤ abs U = linear aU (reify atom) in
+    let aX : abs X ≡ abs U * Z =
+      ap abs (sym hU) ∙ abs-mul ℝ_algebra U Z ∙ ap (λ w. abs U * w) (abs_of_nonneg ℝ_algebra Z sZ) in
+    let e₁ = ≤±-mul _ _ _ _ hx kk in
+    let e₂ = ≤±-mul _ _ _ _ aU ez in
+    let room : 𝟘 ≤ 𝟙 + bit 49 - Z * κ = linear zk (reify atom) in
+    let zu : 𝟘 ≤ abs U * (𝟙 + bit 49 - Z * κ) = linear (sU ✕ room) (reify atom) in
+    let five : 𝟘 ≤ whole 5 - κ = linear κb (reify atom) in
+    let back : real mx * κ - U ≡ (real mx - X) * κ - U * (real mz - Z) * κ =
+      to_≡ (linear (multiple κ (of_≡ hU) & multiple U (of_≡ hκ)) (reify atom)) in
+    let d : real mx * κ - U ≤± (bit 52 + bit 70) * abs U + bit 70 =
+      linear (of_≡ back & e₁ & e₂ & multiple κ (of_≡ aX) & zu & κb & sκ & sU & zκ & (sU ✕ five)) (reify atom) in
+    let bU : abs U ≤ whole 229392 =
+      abs-≤ _ _ (≤±_cancel Z U (whole 229392) (linear low (reify atom))
+        (linear (of_≡ hU & ≤±_of_abs-≤ _ _ bX & low) (reify atom))) in
+    let bq : abs (real mx * κ) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (d & aU & bU) (reify atom)) in
+    let aq : abs (real mx * κ) ≤ (𝟙 + bit 51) * abs U + bit 70 = abs-≤ _ _ (linear (d & aU) (reify atom)) in
+    let hq = quotient_relative mx mz u' Mx Mz iu pos κ hκ bq in
+    (hq.0, linear (hq.1 & aq & d & aU) (reify atom))
+
+-- The centre counted step by step: with u' from `ratio_tight`, fx u' + cx - 1/2 is within six
+-- roundings of 2⁻⁵³ of the spec's terms (m.x, m.z, u, fx u, + cx, - 1/2), plus 2⁻⁴⁹.
+pub centre_tight : (f u' p c s h x : Float) (fx U cx : ℝ)
+    → Good f → Good u' → T (fits binary64 p) → Good c → T (fits binary64 s) → Good h
+    → real f ≡ fx → 𝟘 ≤ fx → fx ≤ whole 65536 → abs U ≤ whole 229392
+    → real u' - U ≤± (whole 3 * bit 53 + bit 69) * abs U + bit 69
+    → real c ≡ cx → abs cx ≤ whole 65536 → real h ≡ whole 1 / 2
+    → IsProduct binary64 f u' p → IsSum binary64 p c s → IsDifference binary64 s h x
+    → IsFinite x × (real x - (fx * U + cx - whole 1 / 2)
+      ≤± (whole 6 * bit 53 + bit 60) * (fx * abs U + abs cx) + bit 49)
+unfolding follows
+centre_tight f u' p c s h x fx U cx F U' fp C fs H hf sf most bu ue hc bc hh ip is ix =
+    let self : fx ≤± fx = linear sf (reify atom) in
+    let fb : fx ≤± whole 65536 = linear (sf & most) (reify atom) in
+    let aU = ≤±-abs U in
+    let aub : abs U ≤± whole 229392 = linear (bu & aU) (reify atom) in
+    let d1 = ≤±-mul _ _ _ _ self ue in
+    let m1 = ≤±-mul _ _ _ _ self aU in
+    let m3 = ≤±-mul _ _ _ _ fb aub in
+    let eF : real f * real u' ≡ fx * real u' = ap (λ z. z * real u') hf in
+    let base = of_≡ eF & d1 & m1 & m3 & fb & bu & aU in
+    let bp1 : abs (real f * real u') ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
+    let ap1 : abs (real f * real u') ≤ (𝟙 + bit 50) * (fx * abs U) + bit 52 = abs-≤ _ _ (linear base (reify atom)) in
+    let hp = product_relative f u' p F U' ip bp1 in
+    let P : Good p = (hp.0, fp) in
+    let dp : real p - fx * U ≤± (whole 4 * bit 53 + bit 65) * (fx * abs U) + bit 51 =
+      linear (hp.1 & ap1 & base) (reify atom) in
+    let ac = ≤±-abs cx in
+    let cbase = dp & m1 & m3 & of_≡ hc & ac & bc & fb & bu & aU in
+    let bpc : abs (real p + real c) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear cbase (reify atom)) in
+    let apc : abs (real p + real c) ≤ (𝟙 + bit 50) * (fx * abs U) + abs cx + bit 50 =
+      abs-≤ _ _ (linear cbase (reify atom)) in
+    let hs = sum_relative p c s P C is bpc in
+    let S : Good s = (hs.0, fs) in
+    let ds : real s - (fx * U + cx) ≤± (whole 5 * bit 53 + bit 62) * (fx * abs U) + bit 53 * abs cx + bit 50 =
+      linear (hs.1 & apc & cbase) (reify atom) in
+    let sbase = ds & m1 & m3 & of_≡ hh & ac & bc & fb & bu & aU in
+    let bsh : abs (real s - real h) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear sbase (reify atom)) in
+    let ash : abs (real s - real h) ≤ (𝟙 + bit 50) * (fx * abs U) + abs cx + 𝟙 =
+      abs-≤ _ _ (linear sbase (reify atom)) in
+    let hx = difference_relative s h x S H ix bsh in
+    (hx.0, linear (hx.1 & ash & sbase) (reify atom))
+
+-- For `pixel`: q = along² · L + aside² · C as `blend` sums it, with L, C ≥ 0: five roundings of
+-- terms of one sign, so within 2⁻⁵¹ of the floats' own along² L + aside² C, plus 16 tiny.
+pub weighted_squares : (a b L C p r s t q : Float)
+    → Good a → Good b → Good L → Good C
+    → T (fits binary64 p) → T (fits binary64 r) → T (fits binary64 s) → T (fits binary64 t)
+    → abs (real a) ≤ whole 1099511627776 → abs (real b) ≤ whole 1099511627776
+    → 𝟘 ≤ real L → real L ≤ whole 4 → 𝟘 ≤ real C → real C ≤ whole 4
+    → IsProduct binary64 a a p → IsProduct binary64 p L r → IsProduct binary64 b b s
+    → IsProduct binary64 s C t → IsSum binary64 r t q
+    → IsFinite q × (real q - (real a * real a * real L + real b * real b * real C)
+      ≤± bit 51 * (real a * real a * real L + real b * real b * real C) + whole 16 * tiny)
+unfolding follows
+weighted_squares a b L C p r s t q A B L' C' fp fr fs ft ba bb sL tL sC tC ip ir is it iq =
+    let ua = square (real a) in
+    let ub = square (real b) in
+    let ha2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ ba) (≤±_of_abs-≤ _ _ ba) in
+    let hb2 = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ bb) (≤±_of_abs-≤ _ _ bb) in
+    let aa : abs (real a * real a) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear ha2 (reify atom)) in
+    let bb' : abs (real b * real b) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear hb2 (reify atom)) in
+    let sa : abs (real a * real a) ≤ real a * real a = abs-≤ _ _ (linear ua (reify atom)) in
+    let sb : abs (real b * real b) ≤ real b * real b = abs-≤ _ _ (linear ub (reify atom)) in
+    let hp = product_relative a a p A A ip aa in
+    let hs = product_relative b b s B B is bb' in
+    let P : Good p = (hp.0, fp) in
+    let S : Good s = (hs.0, fs) in
+    let dp : real p - real a * real a ≤± bit 53 * (real a * real a) + tiny = linear (hp.1 & sa & ua) (reify atom) in
+    let ds : real s - real b * real b ≤± bit 53 * (real b * real b) + tiny = linear (hs.1 & sb & ub) (reify atom) in
+    let ll : real L ≤± real L = linear sL (reify atom) in
+    let cc' : real C ≤± real C = linear sC (reify atom) in
+    let mp = ≤±-mul _ _ _ _ dp ll in
+    let ms = ≤±-mul _ _ _ _ ds cc' in
+    let aL : 𝟘 ≤ real a * real a * real L = linear (ua ✕ sL) (reify atom) in
+    let bC : 𝟘 ≤ real b * real b * real C = linear (ub ✕ sC) (reify atom) in
+    let four : 𝟘 ≤ whole 4 - real L = linear tL (reify atom) in
+    let fourC : 𝟘 ≤ whole 4 - real C = linear tC (reify atom) in
+    let aL4 : real a * real a * real L ≤ whole 4 * (real a * real a) = linear (ua ✕ four) (reify atom) in
+    let bC4 : real b * real b * real C ≤ whole 4 * (real b * real b) = linear (ub ✕ fourC) (reify atom) in
+    let pbase = mp & aL & aL4 & ha2 & ua & sL & tL in
+    let bpL : abs (real p * real L) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear pbase (reify atom)) in
+    let apL : abs (real p * real L) ≤ (𝟙 + bit 53) * (real a * real a * real L) + whole 4 * tiny =
+      abs-≤ _ _ (linear pbase (reify atom)) in
+    let hr = product_relative p L r P L' ir bpL in
+    let R : Good r = (hr.0, fr) in
+    let dr : real r - real a * real a * real L ≤± (bit 52 + bit 100) * (real a * real a * real L) + whole 5 * tiny =
+      linear (hr.1 & apL & pbase) (reify atom) in
+    let sbase = ms & bC & bC4 & hb2 & ub & sC & tC in
+    let bsC : abs (real s * real C) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear sbase (reify atom)) in
+    let asC : abs (real s * real C) ≤ (𝟙 + bit 53) * (real b * real b * real C) + whole 4 * tiny =
+      abs-≤ _ _ (linear sbase (reify atom)) in
+    let ht = product_relative s C t S C' it bsC in
+    let T' : Good t = (ht.0, ft) in
+    let dt : real t - real b * real b * real C ≤± (bit 52 + bit 100) * (real b * real b * real C) + whole 5 * tiny =
+      linear (ht.1 & asC & sbase) (reify atom) in
+    let qbase = dr & dt & aL & bC & aL4 & bC4 & ha2 & hb2 & ua & ub in
+    let brt : abs (real r + real t) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear qbase (reify atom)) in
+    let art : abs (real r + real t) ≤ (𝟙 + bit 51) * (real a * real a * real L + real b * real b * real C) + whole 10 * tiny =
+      abs-≤ _ _ (linear qbase (reify atom)) in
+    let hq = sum_relative r t q R T' iq brt in
+    (hq.0, linear (hq.1 & art & qbase) (reify atom))
+
+-- `blend`'s along and aside, u v ± u' v' as IEEE rounds them: within 2⁻⁵¹ of |u v| + |u' v'|,
+-- plus the tiny amount (absolute in the products' sizes, as they may cancel).
+pub pair_close : (u v u' v' p q r : Float)
+    → Good u → Good v → Good u' → Good v' → T (fits binary64 p) → T (fits binary64 q)
+    → abs (real u * real v) ≤ whole (2 ^ 90) → abs (real u' * real v') ≤ whole (2 ^ 90)
+    → IsProduct binary64 u v p → IsProduct binary64 u' v' q
+    → (IsSum binary64 p q r → IsFinite r × (real r - (real u * real v + real u' * real v')
+        ≤± bit 51 * (abs (real u * real v) + abs (real u' * real v')) + tiny))
+      × (IsDifference binary64 p q r → IsFinite r × (real r - (real u * real v - real u' * real v')
+        ≤± bit 51 * (abs (real u * real v) + abs (real u' * real v')) + tiny))
+unfolding follows
+pair_close u v u' v' p q r U V U' V' fp fq bp bq ip iq =
+    let p₀ : abs (real u * real v) ≤ whole (2 ^ 100) = linear bp (reify atom) in
+    let q₀ : abs (real u' * real v') ≤ whole (2 ^ 100) = linear bq (reify atom) in
+    let hp = product_relative u v p U V ip p₀ in
+    let hq = product_relative u' v' q U' V' iq q₀ in
+    let P : Good p = (hp.0, fp) in
+    let Q : Good q = (hq.0, fq) in
+    let base = hp.1 & hq.1 & bp & bq & ≤±-abs (real u * real v) & ≤±-abs (real u' * real v') in
+    let bs : abs (real p + real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
+    let as' : abs (real p + real q) ≤ (𝟙 + bit 53) * (abs (real u * real v) + abs (real u' * real v')) + tiny =
+      abs-≤ _ _ (linear base (reify atom)) in
+    let bd : abs (real p - real q) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear base (reify atom)) in
+    let ad : abs (real p - real q) ≤ (𝟙 + bit 53) * (abs (real u * real v) + abs (real u' * real v')) + tiny =
+      abs-≤ _ _ (linear base (reify atom)) in
+    ((λ is. let hr = sum_relative p q r P Q is bs in (hr.0, linear (hr.1 & as' & base) (reify atom))),
+     (λ id. let hr = difference_relative p q r P Q id bd in (hr.0, linear (hr.1 & ad & base) (reify atom))))
+
+-- For `pixel`: blend's q against `form` at the pixel, from `weighted_squares` (q against its own
+-- floats' squares) and `shift_near` (those floats against the exact along and aside).
+pub q_close : (q a b s t L C ε : ℝ) → 𝟘 ≤ L → 𝟘 ≤ C → 𝟘 ≤ ε
+    → L * (a - s) * (a - s) + C * (b - t) * (b - t) ≤ ε * ε
+    → q - (a * a * L + b * b * C) ≤± bit 51 * (a * a * L + b * b * C) + whole 16 * tiny
+    → q - (L * s * s + C * t * t)
+      ≤± (𝟙 + bit 51) * (ε * (𝟙 + (L * s * s + C * t * t)) + ε * ε) + bit 51 * (L * s * s + C * t * t)
+        + whole 16 * tiny
+unfolding follows
+q_close q a b s t L C ε sL sC se small hq =
+    let m = shift_near L C s t (a - s) (b - t) ε sL sC se small in
+    let same : L * (s + (a - s)) * (s + (a - s)) + C * (t + (b - t)) * (t + (b - t)) ≡ a * a * L + b * b * C =
+      to_≡ (linear tt (reify atom)) in
+    let q0 : 𝟘 ≤ L * s * s + C * t * t = linear ((sL ✕ square s) & (sC ✕ square t)) (reify atom) in
+    linear (m & of_≡ same & hq & q0 & se) (reify atom)

@@ -20,6 +20,11 @@ plain/NOTES.md, "Conditioning"), for both tolerances in use: 1/1000000 (plain) a
   dim     the needle of plain/NOTES.md's alpha error 3.0e-3 with background 0 and colour 2.28, so
           that fast's `render` itself (no fallback) draws it: with m as a plain f64 sum, fast
           gives 162 at (31, 32), where 159..161 is allowed at 1/1000.
+  far     a side-on needle (scale 2875) whose centre is 4.1e7 pixels left of the picture and
+          2.7e7 below it, crossing it; colour 0.79 on background 0.032, so fast's `render` itself
+          draws it. fast chooses the vectors a splat reaches by f32 arithmetic on the centre line
+          (raster.rt, `draw_all`): x - x0 and s dy are each 4e7, and their f32 sum is 3.5 pixels
+          off, so fast leaves out the vectors of (48, 8), alpha 0.55, and draws the background.
 
 usage:
   cex.py write DIR                     write DIR/NAME.splt and DIR/NAME.cams
@@ -85,6 +90,15 @@ SCENES = {
         ((0x3E4E5604, 0x45800000, 0x3E955C7E), (0x45800000, 0, 0), (0x3F800000, 0, 0, 0), 0x3F800000,
          [(0x408CE1DF, 0x408CE1DF, 0x408CE1DF)]),
         {(31, 32): {6: (160, 161), 3: (159, 161)}, (30, 32): {6: (13, 14), 3: (12, 15)}},
+    ),
+    "far": (
+        0,
+        (64, 64, (0x462B50FC, 0x462B50FC, 0x42074A2A, 0x4174356B),
+         ((0xBF7712A0, 0xBE8607DA, 0), (0x3E8607DA, 0xBF7712A0, 0), (0, 0, 0x3F800000)), (0xC428C5D3, 0x43DEE1CC, 0),
+         (0x3D04FFEE, 0x3D04FFEE, 0x3D04FFEE)),
+        ((0x44400F67, 0xC37D7EB2, 0x3EBA8599), (0x4533A8DB, 0, 0), (0x3F7CC19A, 0, 0, 0xBE227E83), 0x3F3B3197,
+         [(0x3F842D6A, 0x3F842D6A, 0x3F842D6A)]),
+        {(48, 8): {6: (114, 115), 3: (113, 116)}, (49, 8): {6: (46, 47), 3: (46, 48)}},
     ),
 }
 

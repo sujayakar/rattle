@@ -1,0 +1,512 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `project`'s `colour`: how far the spec's harmonics move when the direction moves a little.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Colour ⦃this_target : ThisTarget⦄ where
+from Rattle.lemmas.specs.Prelude use
+    atom, follows, linear, ℝ, ℝ_field, ℝ_algebra, 𝟘, ◌&◌, ◌*◌, ◌≤±◌, ◌≤◌, ◌-◌, ◌+◌, ≤±-mul, neg
+from Rattle.model.specs.Space use whole, 𝟙, ◌/◌
+from Rattle.model.specs.Splat use harmonics, weigh
+from Rattle.model.types use Rgb
+from native.List use length, take
+from Prim.Native.Nat use ℕ, suc, zero
+use Prim.Native.Nat as Nat
+from Rattle.model.specs.Splat use shade
+from Rattle.model.specs.Space use Vec, max
+from Rattle.lemmas.specs.Prelude use max-eq_left, max-eq_right
+from reals.Field.Size use ≤_cases, ≤±_stable
+from Rattle.lemmas.specs.Prelude use sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, abs, ≤±-abs, ≤_stable, ≤±_cancel, sym, ◌<◌, ◌≺◌
+from Rattle.model.specs.Space use ◌·◌, vec
+from Rattle.model.specs.Space use length as size
+from Rattle.lemmas.specs.Prelude use square
+from reals.Solver.Order use abs-mul, abs_of_nonneg
+from Rattle.lemmas.specs.Reals use bit, by_squares
+from Rattle.lemmas.specs.Prelude use abs-≤
+from std.Path use subst, ◌≡◌, ap, ◌∙◌
+from native.List use get_elem?
+from std.Option use some
+from std.List use map
+from RattleIeee.Float use Float
+from Rattle.plain.specs.Refines use Estimates
+from Rattle.plain.crate.proofs.Shades use Part, ShadeLoop
+from Rattle.core.specs.Numbers.F64.Operators use IsRounded, IsProduct, IsSum
+from RattleIeee.Float use binary32, binary64
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+from Rattle.lemmas.specs.Estimate use Estimate, check, given
+from Rattle.lemmas.specs.Near use Near-self
+use Rattle.lemmas.specs.Near as Checker
+from Rattle.plain.crate.proofs.Project use product64, sum64, wide_exact
+from Rattle.plain.crate.proofs.Develop use Is, Is-max
+from Rattle.plain.crate.proofs.Tame use zero64_value
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from RattleIeee.Bits use of_bits
+from Rattle.lemmas.specs.Estimate use literal
+from Rattle.model.specs.Space use near
+from std.Path use refl
+from RattleFloats.Value use IsFinite
+from Rattle.lemmas.specs.Prelude use to_≡
+from Rattle.facts.specs.Footprint use length_floor, length_ceiling
+from Rattle.facts.specs.Relative use relative_sqrt
+from RattleFloats.Rounds use real
+from Rattle.lemmas.specs.Prelude use whole_nonneg, ◌✕◌, of_≡, multiple
+from reals.Field.Size use whole-suc
+from std.List use List, Mem, Memᴰ, [], ◌∷◌
+use std.List.Memᴰ
+from std.Logic use ∥∥₁_map
+from std.Path use refl
+from Rattle.model.specs.Tame use Dim, Within
+from reals.Field.Size use ≤±_of_abs-≤
+
+-- A product of two numbers of at most 1 moves by at most 3δ when each moves by δ ≤ 1.
+pub two_moves : (a b a' b' δ : ℝ)
+    → a ≤± 𝟙 → b ≤± 𝟙 → a' - a ≤± δ → b' - b ≤± δ → δ ≤ 𝟙
+    → a' * b' - a * b ≤± whole 3 * δ
+unfolding follows
+two_moves a b a' b' δ ha hb da db small =
+    let b2 : b' ≤± whole 2 = linear (hb & db & small) (reify atom) in
+    let p = ≤±-mul _ _ _ _ da b2 in
+    let q = ≤±-mul _ _ _ _ ha db in
+    linear (p & q) (reify atom)
+
+-- The same for three: at most 7δ, as (1 + δ)³ - 1 ≤ 7δ.
+pub three_moves : (a b c a' b' c' δ : ℝ)
+    → a ≤± 𝟙 → b ≤± 𝟙 → c ≤± 𝟙 → a' - a ≤± δ → b' - b ≤± δ → c' - c ≤± δ → δ ≤ 𝟙
+    → a' * b' * c' - a * b * c ≤± whole 7 * δ
+unfolding follows
+three_moves a b c a' b' c' δ ha hb hc da db dc small =
+    let b2 : b' ≤± whole 2 = linear (hb & db & small) (reify atom) in
+    let c2 : c' ≤± whole 2 = linear (hc & dc & small) (reify atom) in
+    let bc = ≤±-mul _ _ _ _ b2 c2 in
+    let p = ≤±-mul _ _ _ _ da bc in
+    let ab = ≤±-mul _ _ _ _ ha db in
+    let q = ≤±-mul _ _ _ _ ab c2 in
+    let ab1 = ≤±-mul _ _ _ _ ha hb in
+    let r = ≤±-mul _ _ _ _ ab1 dc in
+    linear (p & q & r) (reify atom)
+
+-- Two lists of reals of the same length whose entries are each within e.
+abbrev pub Near : ℝ → List ℝ → List ℝ → Type 0
+Near e [] [] = 𝟘 ≤ e
+Near e [] (h' ∷ hs') = e + 𝟙 ≤ e
+Near e (h ∷ hs) [] = e + 𝟙 ≤ e
+Near e (h ∷ hs) (h' ∷ hs') = (h' - h ≤± e) × Near e hs hs'
+
+-- The harmonics move by at most 32δ each when the unit direction moves by δ ≤ 1 per coordinate:
+-- each is a sum of products of at most three coordinates whose coefficients add up to at most 4,
+-- and such a product moves by at most 7δ.
+pub harmonics_move : (x y z x' y' z' δ : ℝ)
+    → x ≤± 𝟙 → y ≤± 𝟙 → z ≤± 𝟙 → x' - x ≤± δ → y' - y ≤± δ → z' - z ≤± δ → δ ≤ 𝟙
+    → Near (whole 32 * δ) (harmonics x y z) (harmonics x' y' z')
+unfolding follows
+harmonics_move x y z x' y' z' δ hx hy hz dx dy dz small =
+    let xy = two_moves x y x' y' δ hx hy dx dy small in
+    let yz = two_moves y z y' z' δ hy hz dy dz small in
+    let xz = two_moves x z x' z' δ hx hz dx dz small in
+    let xx = two_moves x x x' x' δ hx hx dx dx small in
+    let yy = two_moves y y y' y' δ hy hy dy dy small in
+    let zz = two_moves z z z' z' δ hz hz dz dz small in
+    let xyz = three_moves x y z x' y' z' δ hx hy hz dx dy dz small in
+    let yxx = three_moves y x x y' x' x' δ hy hx hx dy dx dx small in
+    let yyy = three_moves y y y y' y' y' δ hy hy hy dy dy dy small in
+    let yzz = three_moves y z z y' z' z' δ hy hz hz dy dz dz small in
+    let zzz = three_moves z z z z' z' z' δ hz hz hz dz dz dz small in
+    let zxx = three_moves z x x z' x' x' δ hz hx hx dz dx dx small in
+    let zyy = three_moves z y y z' y' y' δ hz hy hy dz dy dy small in
+    let xzz = three_moves x z z x' z' z' δ hx hz hz dx dz dz small in
+    let xxx = three_moves x x x x' x' x' δ hx hx hx dx dx dx small in
+    let xyy = three_moves x y y x' y' y' δ hx hy hy dx dy dy small in
+    (linear dx (reify atom),
+     (linear (dx & dy) (reify atom),
+      (linear (dx & dz) (reify atom),
+       (linear dx (reify atom),
+        (linear xy (reify atom),
+         (linear yz (reify atom),
+          (linear (zz & xx & yy) (reify atom),
+           (linear xz (reify atom),
+            (linear (xx & yy) (reify atom),
+             (linear (yxx & yyy) (reify atom),
+              (linear xyz (reify atom),
+               (linear (yzz & yxx & yyy) (reify atom),
+                (linear (zzz & zxx & zyy) (reify atom),
+                 (linear (xzz & xxx & xyy) (reify atom),
+                  (linear (zxx & zyy) (reify atom),
+                   (linear (xxx & xyy) (reify atom),
+                    linear dx (reify atom)))))))))))))))))
+
+-- Colours whose channels are each at most C.
+abbrev pub Each : ℝ → List Rgb → Type 0
+Each C [] = 𝟘 ≤ C
+Each C (c ∷ cs) = (real c.red ≤± C × real c.green ≤± C × real c.blue ≤± C) × Each C cs
+
+-- Weighing colours of at most C by harmonics that are each within e moves each channel by at most
+-- n C e, for n harmonics.
+pub weigh_moves : (e C : ℝ) (hs hs' : List ℝ) (sh : List Rgb) → Near e hs hs' → Each C sh
+    → let w = weigh hs sh in
+      let w' = weigh hs' sh in
+      let b = whole (length hs) * (C * e) in
+      (w'.x - w.x ≤± b) × (w'.y - w.y ≤± b) × (w'.z - w.z ≤± b)
+unfolding follows
+weigh_moves e C [] [] sh near each = (linear tt (reify atom), linear tt (reify atom), linear tt (reify atom))
+weigh_moves e C [] (h' ∷ hs') sh near each = (linear near (reify atom), linear near (reify atom), linear near (reify atom))
+weigh_moves e C (h ∷ hs) [] sh near each = (linear near (reify atom), linear near (reify atom), linear near (reify atom))
+weigh_moves e C (h ∷ hs) (h' ∷ hs') [] near each =
+    let e0 : 𝟘 ≤ e = linear near.0 (reify atom) in
+    let n0 = whole_nonneg ℝ (length (h ∷ hs)) in
+    let all = n0 ✕ (each ✕ e0) in
+    (linear all (reify atom), linear all (reify atom), linear all (reify atom))
+weigh_moves e C (h ∷ hs) (h' ∷ hs') (c ∷ cs) near each =
+    let rest = weigh_moves e C hs hs' cs near.1 each.1 in
+    let up = multiple (C * e) (of_≡ (whole-suc {R = ℝ} (length hs))) in
+    let r = ≤±-mul _ _ _ _ each.0.0 near.0 in
+    let g = ≤±-mul _ _ _ _ each.0.1 near.0 in
+    let b = ≤±-mul _ _ _ _ each.0.2 near.0 in
+    (linear (r & rest.0 & up) (reify atom), linear (g & rest.1 & up) (reify atom),
+     linear (b & rest.2 & up) (reify atom))
+
+-- The same for the first n harmonics, which the degree picks; the bound still counts them all.
+pub take_weigh_moves : (e C : ℝ) → 𝟘 ≤ e → 𝟘 ≤ C → (n : ℕ) (hs hs' : List ℝ) (sh : List Rgb)
+    → Near e hs hs' → Each C sh
+    → let w = weigh (take n hs) sh in
+      let w' = weigh (take n hs') sh in
+      let b = whole (length hs) * (C * e) in
+      (w'.x - w.x ≤± b) × (w'.y - w.y ≤± b) × (w'.z - w.z ≤± b)
+unfolding follows
+take_weigh_moves e C e0 C0 zero hs hs' sh near each =
+    let all = whole_nonneg ℝ (length hs) ✕ (C0 ✕ e0) in
+    (linear all (reify atom), linear all (reify atom), linear all (reify atom))
+take_weigh_moves e C e0 C0 (suc n) [] [] sh near each =
+    (linear tt (reify atom), linear tt (reify atom), linear tt (reify atom))
+take_weigh_moves e C e0 C0 (suc n) [] (h' ∷ hs') sh near each =
+    (linear near (reify atom), linear near (reify atom), linear near (reify atom))
+take_weigh_moves e C e0 C0 (suc n) (h ∷ hs) [] sh near each =
+    (linear near (reify atom), linear near (reify atom), linear near (reify atom))
+take_weigh_moves e C e0 C0 (suc n) (h ∷ hs) (h' ∷ hs') [] near each =
+    let all = whole_nonneg ℝ (length (h ∷ hs)) ✕ (C0 ✕ e0) in
+    (linear all (reify atom), linear all (reify atom), linear all (reify atom))
+take_weigh_moves e C e0 C0 (suc n) (h ∷ hs) (h' ∷ hs') (c ∷ cs) near each =
+    let rest = take_weigh_moves e C e0 C0 n hs hs' cs near.1 each.1 in
+    let up = multiple (C * e) (of_≡ (whole-suc {R = ℝ} (length hs))) in
+    let r = ≤±-mul _ _ _ _ each.0.0 near.0 in
+    let g = ≤±-mul _ _ _ _ each.0.1 near.0 in
+    let b = ≤±-mul _ _ _ _ each.0.2 near.0 in
+    (linear (r & rest.0 & up) (reify atom), linear (g & rest.1 & up) (reify atom),
+     linear (b & rest.2 & up) (reify atom))
+
+-- max 0 moves no more than what it takes.
+pub floor_moves : (u v e : ℝ) → u - v ≤± e → max 𝟘 u - max 𝟘 v ≤± e
+unfolding follows
+floor_moves u v e h =
+    let st = ≤±_stable _ _ in
+    ≤_cases 𝟘 u st
+      (λ zu. ≤_cases 𝟘 v st
+        (λ zv. linear (h & of_≡ (max-eq_right ℝ 𝟘 u zu) & of_≡ (max-eq_right ℝ 𝟘 v zv)) (reify atom))
+        (λ vz. linear (h & zu & vz & of_≡ (max-eq_right ℝ 𝟘 u zu) & of_≡ (max-eq_left ℝ 𝟘 v vz)) (reify atom)))
+      (λ uz. ≤_cases 𝟘 v st
+        (λ zv. linear (h & uz & zv & of_≡ (max-eq_left ℝ 𝟘 u uz) & of_≡ (max-eq_right ℝ 𝟘 v zv)) (reify atom))
+        (λ vz. linear (h & uz & vz & of_≡ (max-eq_left ℝ 𝟘 u uz) & of_≡ (max-eq_left ℝ 𝟘 v vz)) (reify atom)))
+
+-- The spec's colour moves by at most 512 C δ per channel when its unit direction moves by δ ≤ 1
+-- per coordinate, for colours of at most C: 16 harmonics, each moving by at most 32δ.
+pub shade_moves : (degree : ℕ) (d d' : Vec) (sh : List Rgb) (δ C : ℝ)
+    → d.x ≤± 𝟙 → d.y ≤± 𝟙 → d.z ≤± 𝟙 → d'.x - d.x ≤± δ → d'.y - d.y ≤± δ → d'.z - d.z ≤± δ
+    → δ ≤ 𝟙 → 𝟘 ≤ C → Each C sh
+    → let s = shade degree d sh in
+      let s' = shade degree d' sh in
+      let b = whole 512 * (C * δ) in
+      (s'.x - s.x ≤± b) × (s'.y - s.y ≤± b) × (s'.z - s.z ≤± b)
+unfolding follows
+shade_moves degree d d' sh δ C hx hy hz dx dy dz small C0 each =
+    let near = harmonics_move d.x d.y d.z d'.x d'.y d'.z δ hx hy hz dx dy dz small in
+    let e0 : 𝟘 ≤ whole 32 * δ = linear dx (reify atom) in
+    let w = take_weigh_moves (whole 32 * δ) C e0 C0 ((degree Nat.+ 1) Nat.* (degree Nat.+ 1))
+      (harmonics d.x d.y d.z) (harmonics d'.x d'.y d'.z) sh near each in
+    (floor_moves _ _ _ (linear w.0 (reify atom)), floor_moves _ _ _ (linear w.1 (reify atom)),
+     floor_moves _ _ _ (linear w.2 (reify atom)))
+
+-- A tame Gaussian's colours are each at most 4096.
+pub each_dim : (sh : List Rgb) → ((c : Rgb) → Mem c sh → Dim c) → Each (whole 4096) sh
+unfolding follows
+each_dim [] dims = linear tt (reify atom)
+each_dim (c ∷ cs) dims =
+    let here = dims c ∣ Memᴰ.head refl ∣₁ in
+    ((≤±_of_abs-≤ _ _ here.0.1, ≤±_of_abs-≤ _ _ here.1.1, ≤±_of_abs-≤ _ _ here.2.1),
+     each_dim cs (λ c' m. dims c' (∥∥₁_map m Memᴰ.tail)))
+
+-- ---- The unit direction, as plain finds it: t within E of w in each coordinate, its squared
+-- length s, the root ρ of s, q = 1/ρ and the product t κ, each rounded, against w / |w|.
+
+pub unit_close : (W : Vec) (tx ty tz E s ρ q κ ti wi di d' : ℝ)
+    → bit 7 ≤ W · W
+    → tx - W.x ≤± E → ty - W.y ≤± E → tz - W.z ≤± E
+    → E * E ≤ bit 89 * (W · W)
+    → s - (tx * tx + ty * ty + tz * tz) ≤± bit 49 * (tx * tx + ty * ty + tz * tz)
+    → ρ - sqrt s ≤± bit 52 * sqrt s
+    → ρ * q ≡ 𝟙
+    → κ - q ≤± bit 52 * q
+    → wi * wi ≤ W · W → ti - wi ≤± E
+    → di * sqrt (W · W) ≡ wi
+    → d' - ti * κ ≤± bit 52 * abs (ti * κ) + bit 60
+    → d' - di ≤± bit 39
+unfolding follows
+unit_close W tx ty tz E s ρ q κ ti wi di d' pos hx hy hz big hs hρ hq hκ hw ht hdi hd' =
+    let Q = W · W in
+    let P = tx * tx + ty * ty + tz * tz in
+    let L = sqrt Q in
+    let Q0 : 𝟘 ≤ Q = linear pos (reify atom) in
+    let LL = of_≡ (sqrt-mul-sqrt_of_nonneg Q Q0) in
+    let L0 = sqrt_nonneg Q in
+    let L4 : bit 4 ≤± L = by_squares (L0, linear (pos & LL) (reify atom)) in
+    let t44 : 𝟘 ≤ bit 44 = linear tt (reify atom) in
+    let t1 : bit 44 ≤ 𝟙 = linear tt (reify atom) in
+    let w = vec tx ty tz in
+    let fl = length_floor W w E (bit 44) t44 t1 hx hy hz in
+    let ce = length_ceiling W w E (bit 44) t44 hx hy hz in
+    let hP : P - Q ≤± bit 42 * Q = linear (fl & ce & big & Q0) (reify atom) in
+    let hS : s - Q ≤± bit 41 * Q = linear (hP & hs & Q0) (reify atom) in
+    let s0 : 𝟘 ≤ s = linear (hS & Q0) (reify atom) in
+    let b41 : 𝟘 ≤ bit 41 = linear tt (reify atom) in
+    let hR = relative_sqrt s Q (bit 41) s0 Q0 b41 hS in
+    let hL : ρ - L ≤± bit 40 * L = linear (hR & hρ & L0) (reify atom) in
+    -- q ≥ 0, as q ρ = 1 with ρ > 0.
+    let ρ0 : 𝟘 ≤ ρ = linear (hL & L0) (reify atom) in
+    let q0 : 𝟘 ≤ q =
+      ≤_cases 𝟘 q (≤_stable _ _) (λ h. h) (λ h. let nq : 𝟘 ≤ 𝟘 - q = linear h (reify atom) in linear (of_≡ hq & ρ0 ✕ nq) (reify atom)) in
+    let low : 𝟘 ≤ ρ - (𝟙 - bit 40) * L = linear hL (reify atom) in
+    let qL : q * L ≤ 𝟙 + bit 39 = linear (of_≡ hq & q0 ✕ low) (reify atom) in
+    let qq : q ≤± q = linear q0 (reify atom) in
+    let Ls : L ≤± L = linear L0 (reify atom) in
+    let gap = ≤±-mul _ _ _ _ qq hL in
+    let qL1 : q * L - 𝟙 ≤± bit 40 * (𝟙 + bit 39) = linear (gap & of_≡ hq & qL & q0 ✕ L0) (reify atom) in
+    let κL1 : κ * L - 𝟙 ≤± bit 40 + bit 51 =
+      linear (qL1 & ≤±-mul _ _ _ _ hκ Ls & qL & q0 ✕ L0) (reify atom) in
+    let wL : wi ≤± L = by_squares (L0, linear (hw & LL) (reify atom)) in
+    let tL : ti ≤± L + E = linear (wL & ht) (reify atom) in
+    let EL : E ≤± bit 44 * L = by_squares (linear (L0 ✕ t44) (reify atom), linear (big & LL & Q0) (reify atom)) in
+    let p1 = ≤±-mul _ _ _ _ tL κL1 in
+    let Lpos : 𝟘 ≺ L = linear L4 (reify atom) in
+    -- |t κ| ≤ 2, for the last rounding.
+    let tk2 : ti * κ ≤± whole 2 =
+      ≤±_cancel L (ti * κ) (whole 2) Lpos (linear (p1 & tL & EL & L4) (reify atom)) in
+    let tka : abs (ti * κ) ≤ whole 2 = abs-≤ _ _ tk2 in
+    let last = ≤±-mul _ _ _ _ hd' Ls in
+    let room : 𝟘 ≤ whole 2 - abs (ti * κ) = linear tka (reify atom) in
+    let lastb : (bit 52 * abs (ti * κ) + bit 60) * L ≤ (bit 51 + bit 60) * L = linear (L0 ✕ room) (reify atom) in
+    ≤±_cancel L (d' - di) (bit 39) Lpos
+      (linear (p1 & last & lastb & ht & EL & of_≡ hdi & L0) (reify atom))
+
+-- One more harmonic weighed in: the (k+1)th colour times the (k+1)th harmonic, for the loop of
+-- `shade`.
+pub weigh_step : (k : ℕ) (hs : List ℝ) (cs : List Rgb) {h : ℝ} {c : Rgb}
+    → get_elem? hs k ≡ some h → get_elem? cs k ≡ some c
+    → let w = weigh (take k hs) cs in
+      let w' = weigh (take (suc k) hs) cs in
+      (w'.x ≡ w.x + real c.red * h) × (w'.y ≡ w.y + real c.green * h) × (w'.z ≡ w.z + real c.blue * h)
+unfolding follows
+weigh_step k [] cs hh hc = absurd cc
+weigh_step k (h' ∷ hs) [] hh hc = absurd cc
+weigh_step zero (h' ∷ hs) (c' ∷ cs) {h} {c} hh hc =
+    let eh : h' ≡ h = cc in
+    let ec : c' ≡ c = cc in
+    let er : real c'.red * h' ≡ real c.red * h = ap (λ q. real q.red * h') ec ∙ ap (λ t. real c.red * t) eh in
+    let eg : real c'.green * h' ≡ real c.green * h = ap (λ q. real q.green * h') ec ∙ ap (λ t. real c.green * t) eh in
+    let eb : real c'.blue * h' ≡ real c.blue * h = ap (λ q. real q.blue * h') ec ∙ ap (λ t. real c.blue * t) eh in
+    (to_≡ (linear (of_≡ er) (reify atom)), to_≡ (linear (of_≡ eg) (reify atom)), to_≡ (linear (of_≡ eb) (reify atom)))
+weigh_step (suc k) (h' ∷ hs) (c' ∷ cs) hh hc =
+    let rest = weigh_step k hs cs hh hc in
+    (to_≡ (linear (of_≡ rest.0) (reify atom)), to_≡ (linear (of_≡ rest.1) (reify atom)),
+     to_≡ (linear (of_≡ rest.2) (reify atom)))
+
+-- Floats estimating reals, as `harmonics` promises, are near them as reals.
+pub near_estimates : (e : ℝ) (hs : List ℝ) (fs : List Float) → Estimates e hs fs → Near e hs (map real fs)
+unfolding follows
+near_estimates e [] [] h = h
+near_estimates e [] (a ∷ fs) h = h
+near_estimates e (x ∷ hs) [] h = h
+near_estimates e (x ∷ hs) (a ∷ fs) h = (≤±_of_abs-≤ _ _ h.0.1, near_estimates e hs fs h.1)
+
+-- An estimate in the list is at most 64 + e.
+pub estimates_at : (e : ℝ) (hs : List ℝ) (fs : List Float) (k : ℕ) {a : Float} → Estimates e hs fs
+    → get_elem? fs k ≡ some a → IsFinite a × (real a ≤± whole 64 + e)
+unfolding follows
+estimates_at e hs [] k h is = absurd cc
+estimates_at e [] (b ∷ fs) k h is = absurd (linear h (reify atom))
+estimates_at e (x ∷ hs) (b ∷ fs) zero {a} h is =
+    let same : b ≡ a = cc in
+    subst (λ q. IsFinite q × (real q ≤± whole 64 + e)) same
+      (h.0.0, linear (≤±_of_abs-≤ _ _ h.0.1 & ≤±_of_abs-≤ _ _ h.0.2) (reify atom))
+estimates_at e (x ∷ hs) (b ∷ fs) (suc k) h is = estimates_at e hs fs k h.1 is
+
+-- Near adds up: hs within e of gs, and gs within e' of fs, is hs within e + e' of fs.
+pub near_trans : (e e' : ℝ) (hs gs fs : List ℝ) → Near e hs gs → Near e' gs fs → Near (e + e') hs fs
+unfolding follows
+near_trans e e' [] [] [] h k = linear (h & k) (reify atom)
+near_trans e e' [] [] (f ∷ fs) h k = linear (h & k) (reify atom)
+near_trans e e' [] (g ∷ gs) [] h k = linear h (reify atom)
+near_trans e e' [] (g ∷ gs) (f ∷ fs) h k = absurd (linear h (reify atom))
+near_trans e e' (x ∷ hs) [] [] h k = linear h (reify atom)
+near_trans e e' (x ∷ hs) [] (f ∷ fs) h k = absurd (linear h (reify atom))
+near_trans e e' (x ∷ hs) (g ∷ gs) [] h k = linear k (reify atom)
+near_trans e e' (x ∷ hs) (g ∷ gs) (f ∷ fs) h k =
+    (linear (h.0 & k.0) (reify atom), near_trans e e' hs gs fs h.1 k.1)
+
+-- One step of the loop, for one channel: raw + (channel as f64) × h, with |h| ≤ 64 + 2⁻⁴⁰ and the
+-- channel at most 4096, adds one more term, and at most 2⁻³⁰ more error, while k < 16.
+pub part_step : (k : ℕ) {ch cf hk p raw s : Float} (w : ℝ)
+    → whole {R = ℝ} k ≤ whole 15
+    → Part raw w k
+    → IsRounded binary64 ch cf → T (fits binary32 ch) → Within 4096 ch → T (fits binary64 cf)
+    → IsFinite hk → real hk ≤± whole 64 + bit 40 → T (fits binary64 hk)
+    → IsProduct binary64 cf hk p → T (fits binary64 p)
+    → T (fits binary64 raw) → IsSum binary64 raw p s
+    → Part s (w + real ch * real hk) (suc k)
+unfolding follows
+part_step k {ch} {cf} {hk} {p} {raw} {s} w small part ic fch wch fcf fh hh fhk ip fp fraw is =
+    let H : Estimate hk (real hk) = given (Near-self (whole 65) hk fh (linear hh (reify atom))) in
+    let R : Estimate raw w =
+      given {size = whole k * whole 266240} {error = whole k * bit 30} (part.0, (part.2, part.1)) in
+    let P = product64 ip fcf fhk (wide_exact ic fch wch) H in
+    let S = sum64 is fraw fp R P in
+    let up = of_≡ (whole-suc {R = ℝ} k) in
+    let n : Checker.Near (whole (suc k) * whole 266240) (whole (suc k) * bit 30) s (w + real ch * real hk) =
+      check S (linear (small & up & whole_nonneg ℝ k) (reify atom)) in
+    (n.0, n.1.1, n.1.0)
+
+-- The kth of a list mapped is the kth mapped.
+pub get_map : {A : Type 0} {B : Type 1} (f : A → B) (xs : List A) (k : ℕ) {a : A}
+    → get_elem? xs k ≡ some a → get_elem? (map f xs) k ≡ some (f a)
+get_map f [] k is = absurd cc
+get_map f (x ∷ xs) zero {a} is = let same : x ≡ a = cc in ap (λ q. some (f q)) same
+get_map f (x ∷ xs) (suc k) is = get_map f xs k is
+
+-- max u 0, as the code's `max` finds it, moves no more than u.
+pub floor_moves2 : (u v e : ℝ) → u - v ≤± e → max u 𝟘 - max 𝟘 v ≤± e
+unfolding follows
+floor_moves2 u v e h =
+    let st = ≤±_stable _ _ in
+    ≤_cases 𝟘 u st
+      (λ zu. ≤_cases 𝟘 v st
+        (λ zv. linear (h & of_≡ (max-eq_left ℝ u 𝟘 zu) & of_≡ (max-eq_right ℝ 𝟘 v zv)) (reify atom))
+        (λ vz. linear (h & zu & vz & of_≡ (max-eq_left ℝ u 𝟘 zu) & of_≡ (max-eq_left ℝ 𝟘 v vz)) (reify atom)))
+      (λ uz. ≤_cases 𝟘 v st
+        (λ zv. linear (h & uz & zv & of_≡ (max-eq_right ℝ u 𝟘 uz) & of_≡ (max-eq_right ℝ 𝟘 v zv)) (reify atom))
+        (λ vz. linear (h & uz & vz & of_≡ (max-eq_right ℝ u 𝟘 uz) & of_≡ (max-eq_left ℝ 𝟘 v vz)) (reify atom)))
+
+-- The end of `shade`, for one channel: raw + 0.5, then max 0, against the spec's max 0 (S + 1/2),
+-- where raw is within k 2⁻³⁰ of W and W within 2⁻¹⁷ of S.
+pub channel_close : (k : ℕ) {raw a m : Float} (W S : ℝ)
+    → whole {R = ℝ} k ≤ whole 16
+    → Part raw W k → W - S ≤± bit 17
+    → T (fits binary64 raw) → IsSum binary64 raw (of_bits binary64 4602678819172646912) a
+    → m ≡ greatest a (of_bits binary64 0)
+    → IsFinite m × near (𝟙 / 65536) (max 𝟘 (S + 𝟙 / 2)) (real m)
+unfolding follows fits
+channel_close k {raw} {a} {m} W S small part close fraw is im =
+    let R : Estimate raw W =
+      given {size = whole k * whole 266240} {error = whole k * bit 30} (part.0, (part.2, part.1)) in
+    let L : Estimate (of_bits binary64 4602678819172646912) (𝟙 / 2) = literal binary64 (𝟙 / 2) in
+    let A = sum64 {a = raw} {b = of_bits binary64 4602678819172646912} is fraw tt R L in
+    let n : Checker.Near (whole 4259841) (bit 25) a (W + 𝟙 / 2) =
+      check A (linear (small & whole_nonneg ℝ k) (reify atom)) in
+    let ia : Is a (real a) = (n.0, refl) in
+    let iz : Is (of_bits binary64 0) 𝟘 = (tt, zero64_value) in
+    let mx = Is-max im ia iz in
+    let fl = floor_moves2 (real a) (S + 𝟙 / 2) (bit 25 + bit 17) (linear (n.1.1 & close) (reify atom)) in
+    (mx.0, abs-≤ _ _ (linear (fl & of_≡ mx.1) (reify atom)))
+
+-- At most 16 harmonics, for a degree of at most 3.
+pub square_le : (d : ℕ) → d Nat.≤ 3 → (d Nat.+ 1) Nat.* (d Nat.+ 1) Nat.≤ 16
+square_le zero h = omega
+square_le (suc zero) h = omega
+square_le (suc (suc zero)) h = omega
+square_le (suc (suc (suc zero))) h = omega
+square_le (suc (suc (suc (suc d)))) h = absurd omega
+
+-- Rᵀ m for rows that are orthonormal to within 1/1024 keeps all but 3/1024 of |m|².
+pub gram_full : (x y z rr dd aa rd ra da : ℝ)
+    → rr - 𝟙 ≤± 𝟙 / 1024 → dd - 𝟙 ≤± 𝟙 / 1024 → aa - 𝟙 ≤± 𝟙 / 1024
+    → rd ≤± 𝟙 / 1024 → ra ≤± 𝟙 / 1024 → da ≤± 𝟙 / 1024
+    → whole 1021 / 1024 * (x * x + y * y + z * z)
+      ≤ x * x * rr + y * y * dd + z * z * aa + whole 2 * x * y * rd + whole 2 * x * z * ra + whole 2 * y * z * da
+unfolding follows
+gram_full x y z rr dd aa rd ra da r d a p q s =
+    let r1 : whole 1023 / 1024 ≤ rr = linear r (reify atom) in
+    let d1 : whole 1023 / 1024 ≤ dd = linear d (reify atom) in
+    let a1 : whole 1023 / 1024 ≤ aa = linear a (reify atom) in
+    let xy : x * y ≤± (x * x + y * y) / 2 = linear (square (x - y) & square (x + y)) (reify atom) in
+    let xz : x * z ≤± (x * x + z * z) / 2 = linear (square (x - z) & square (x + z)) (reify atom) in
+    let yz : y * z ≤± (y * y + z * z) / 2 = linear (square (y - z) & square (y + z)) (reify atom) in
+    let pxy = ≤±-mul _ _ _ _ p xy in
+    let pxz = ≤±-mul _ _ _ _ q xz in
+    let pyz = ≤±-mul _ _ _ _ s yz in
+    linear (pxy & pxz & pyz & (r1 ✕ square x) & (d1 ✕ square y) & (a1 ✕ square z) & square x & square y
+      & square z)
+      (reify atom)
+
+-- A unit vector's coordinates are each at most 1.
+pub unit_bounds : (d : Vec) → size d ≡ 𝟙 → (d.x ≤± 𝟙) × (d.y ≤± 𝟙) × (d.z ≤± 𝟙)
+unfolding follows
+unit_bounds d unit =
+    let dd : 𝟘 ≤ d · d = linear (square d.x & square d.y & square d.z) (reify atom) in
+    let one : d · d ≡ 𝟙 =
+      to_≡ (linear (of_≡ (sqrt-mul-sqrt_of_nonneg (d · d) dd) & of_≡ unit & multiple (sqrt (d · d)) (of_≡ unit))
+        (reify atom)) in
+    let z1 : 𝟘 ≤ 𝟙 = linear tt (reify atom) in
+    (by_squares (z1, linear (of_≡ one & square d.y & square d.z) (reify atom)),
+     by_squares (z1, linear (of_≡ one & square d.x & square d.z) (reify atom)),
+     by_squares (z1, linear (of_≡ one & square d.x & square d.y) (reify atom)))
+
+-- |x|² = x².
+pub abs_square : (x : ℝ) → abs x * abs x ≡ x * x
+abs_square x = sym (abs-mul ℝ_algebra x x) ∙ abs_of_nonneg ℝ_algebra (x * x) (square x)
+
+-- One coordinate of Rᵀ m as plain finds it from M, M faithful to m and the sum within 2⁻⁴⁸ (|M|₁ + 1):
+-- within (|m|₁ + 1)(2⁻⁴⁸ + 2⁻⁵¹) of the spec's.
+pub toward_error : (ri di ai x y z X Y Z t : ℝ)
+    → ri ≤± whole 2 → di ≤± whole 2 → ai ≤± whole 2
+    → X - x ≤± bit 53 * abs x + bit 78 → Y - y ≤± bit 53 * abs y + bit 78 → Z - z ≤± bit 53 * abs z + bit 78
+    → t - (ri * X + di * Y + ai * Z) ≤± (abs X + abs Y + abs Z + 𝟙) / 281474976710656
+    → t - (ri * x + di * y + ai * z) ≤± (abs x + abs y + abs z + 𝟙) * (bit 48 + bit 51)
+unfolding follows
+toward_error ri di ai x y z X Y Z t hr hd ha hX hY hZ ht =
+    let ax = ≤±-abs x in
+    let ay = ≤±-abs y in
+    let az = ≤±-abs z in
+    let bX : X ≤± abs x + bit 53 * abs x + bit 78 = linear (hX & ax) (reify atom) in
+    let bY : Y ≤± abs y + bit 53 * abs y + bit 78 = linear (hY & ay) (reify atom) in
+    let bZ : Z ≤± abs z + bit 53 * abs z + bit 78 = linear (hZ & az) (reify atom) in
+    let cX = abs-≤ _ _ bX in
+    let cY = abs-≤ _ _ bY in
+    let cZ = abs-≤ _ _ bZ in
+    let px = ≤±-mul _ _ _ _ hr hX in
+    let py = ≤±-mul _ _ _ _ hd hY in
+    let pz = ≤±-mul _ _ _ _ ha hZ in
+    linear (ht & px & py & pz & cX & cY & cZ & ax & ay & az) (reify atom)
+
+-- That error, squared, is at most 2⁻⁸⁹ |Rᵀ m|², for m.z ≥ 1/8 and rows orthonormal within 1/1024.
+pub toward_square : (x y z rr dd aa rd ra da : ℝ)
+    → whole 1 / 8 ≤ z
+    → rr - 𝟙 ≤± 𝟙 / 1024 → dd - 𝟙 ≤± 𝟙 / 1024 → aa - 𝟙 ≤± 𝟙 / 1024
+    → rd ≤± 𝟙 / 1024 → ra ≤± 𝟙 / 1024 → da ≤± 𝟙 / 1024
+    → let E = (abs x + abs y + abs z + 𝟙) * (bit 48 + bit 51) in
+      E * E ≤ bit 89 * (x * x * rr + y * y * dd + z * z * aa + whole 2 * x * y * rd + whole 2 * x * z * ra
+        + whole 2 * y * z * da)
+unfolding follows
+toward_square x y z rr dd aa rd ra da low r d a p q s =
+    let g = gram_full x y z rr dd aa rd ra da r d a p q s in
+    let A = abs x + abs y + abs z in
+    let sx = of_≡ (abs_square x) in
+    let sy = of_≡ (abs_square y) in
+    let sz = of_≡ (abs_square z) in
+    let A3 : A * A ≤ whole 3 * (x * x + y * y + z * z) =
+      linear (sx & sy & sz & square (abs x - abs y) & square (abs x - abs z) & square (abs y - abs z))
+        (reify atom) in
+    let one : A + 𝟙 ≤ A + 𝟙 = linear tt (reify atom) in
+    let A1 : (A + 𝟙) * (A + 𝟙) ≤ whole 4 * (A * A) + whole 4 / 3 =
+      linear (square (whole 3 * A - 𝟙)) (reify atom) in
+    let zp : 𝟘 ≤ z - whole 1 / 8 = linear low (reify atom) in
+    let zq : 𝟘 ≤ z + whole 1 / 8 = linear low (reify atom) in
+    let z64 : 𝟙 ≤ whole 64 * (z * z) = linear (zp ✕ zq) (reify atom) in
+    linear (g & A3 & A1 & z64 & square x & square y) (reify atom)

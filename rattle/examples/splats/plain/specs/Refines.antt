@@ -7,13 +7,16 @@
 use Prim.Native.Nat as Nat
 from Prim.Native.Nat use ℕ
 from Rattle.model.specs.Space use
-    abs, near, real, vec, vector, whole, ◌⊙◌, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
-from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project, seen, unseen, unturn
+    Vec, abs, near, real, vec, vector, whole, ◌⊙◌, ℝ, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌·◌, ◌≤◌
+from Rattle.model.specs.Splat use Splat, harmonics, shade, alpha, depth, distance, project, seen, unseen, unturn
 from Rattle.model.specs.Tame use IsOne
-from Rattle.model.types use Camera, Gaussian, Quaternion, Scene, Vector
+from Rattle.model.types use Camera, Gaussian, Quaternion, Rgb, Scene, Vector
 from Rattle.plain.types use project-Splat
 from RattleFloats.Value use IsFinite
-from RattleIeee.Float use Float
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsSum
+from reals.Rational.Dec use T
+from RattleSep.Proofs.Ieee.Class use fits
 from native.List use get_elem?
 from std.List use List, Mem, [], ◌∷◌
 from std.Logic use ◌⊎◌
@@ -63,6 +66,45 @@ IsUnit a b c d = IsOne (real a * real a + real b * real b + real c * real c + re
 abbrev pub IsRow : Vector → Vector → Float → Type 0
 IsRow r p a =
     IsFinite a × (abs (real a) ≤ whole 24577) × near (𝟙 / 68719476736) (vector r · vector p) (real a)
+
+-- x x' + y y' + z z' in floats, summed from the left, with each step as IEEE rounds it.
+abbrev pub Dotted : (x y z x' y' z' s : Float) → Type 0
+Dotted x y z x' y' z' s =
+    (p : Float) × (q : Float) × (t : Float) × (r : Float)
+    × IsProduct binary64 x x' p × IsProduct binary64 y y' q × IsSum binary64 p q t
+    × IsProduct binary64 z z' r × IsSum binary64 t r s
+    × T (fits binary64 p) × T (fits binary64 q) × T (fits binary64 t) × T (fits binary64 r)
+
+-- (x, y, z) × (x', y', z') in floats: each coordinate a difference of two products, as IEEE
+-- rounds them.
+abbrev pub Crossed : (x y z x' y' z' rx ry rz : Float) → Type 0
+Crossed x y z x' y' z' rx ry rz =
+    (p₁ : Float) × (q₁ : Float) × (p₂ : Float) × (q₂ : Float) × (p₃ : Float) × (q₃ : Float)
+    × IsProduct binary64 y z' p₁ × IsProduct binary64 z y' q₁ × IsDifference binary64 p₁ q₁ rx
+    × IsProduct binary64 z x' p₂ × IsProduct binary64 x z' q₂ × IsDifference binary64 p₂ q₂ ry
+    × IsProduct binary64 x y' p₃ × IsProduct binary64 y x' q₃ × IsDifference binary64 p₃ q₃ rz
+    × T (fits binary64 p₁) × T (fits binary64 q₁) × T (fits binary64 p₂) × T (fits binary64 q₂)
+    × T (fits binary64 p₃) × T (fits binary64 q₃)
+
+-- (x k, y k, z k) in floats, each product as IEEE rounds it.
+abbrev pub Scaled : (x y z k rx ry rz : Float) → Type 0
+Scaled x y z k rx ry rz = IsProduct binary64 x k rx × IsProduct binary64 y k ry × IsProduct binary64 z k rz
+
+-- Floats that are each finite and within e of the reals, one for one, where the reals are at most
+-- 64.
+abbrev pub Estimates : ℝ → List ℝ → List Float → Type 0
+Estimates e [] [] = 𝟘 ≤ e
+Estimates e [] (a ∷ fs) = e + 𝟙 ≤ e
+Estimates e (h ∷ hs) [] = e + 𝟙 ≤ e
+Estimates e (h ∷ hs) (a ∷ fs) = (IsFinite a × near e h (real a) × abs h ≤ whole 64) × Estimates e hs fs
+
+-- The harmonics at (x, y z) as plain finds them: each within 2⁻⁴⁰.
+abbrev pub Harmonics : (x y z : Float) → List Float → Type 0
+Harmonics x y z fs = Estimates (𝟙 / 1099511627776) (harmonics (real x) (real y) (real z)) fs
+
+-- (x + x', y + y', z + z') in floats, each sum as IEEE rounds it.
+abbrev pub Summed : (x y z x' y' z' rx ry rz : Float) → Type 0
+Summed x y z x' y' z' rx ry rz = IsSum binary64 x x' rx × IsSum binary64 y y' ry × IsSum binary64 z z' rz
 
 -- TwoSum, for terms up to 2²⁰: s + e is a + b exactly, and e, what rounding a + b to s lost, is
 -- at most 2⁻³⁰ (in truth half an ulp of s, 2⁻³²).
@@ -149,6 +191,15 @@ Approx a x = IsFinite a × near (𝟙 / 1024) x (real a)
 abbrev pub Hue : Float → ℝ → Type 0
 Hue a x = IsFinite a × near (𝟙 / 65536) x (real a)
 
+-- The colour as `shade` finds it from a direction within 2⁻³⁹ of a unit one, D: each channel within
+-- 2⁻¹⁶ of the spec's from D.
+abbrev pub Shaded : ℕ → (x y z : Float) → List Rgb → (rx ry rz : Float) → Type 1
+Shaded degree x y z sh rx ry rz =
+    (D : Vec) → abs D.x ≤ 𝟙 → abs D.y ≤ 𝟙 → abs D.z ≤ 𝟙
+    → near (𝟙 / 549755813888) D.x (real x) → near (𝟙 / 549755813888) D.y (real y)
+    → near (𝟙 / 549755813888) D.z (real z)
+    → Hue rx (shade degree D sh).x × Hue ry (shade degree D sh).y × Hue rz (shade degree D sh).z
+
 -- The centre is found to within 2 pixels. That is what the rounding checker shows with absolute
 -- errors: m is within 2⁻³⁵, so m.x / m.z (up to 143400) within 2.5·10⁻⁵, and fx ≤ 65536. The true
 -- error is about 2⁻³⁵ |x| + 2⁻³⁶ fx / m.z (plain/NOTES.md, §3); a relative δ is false. Nothing
@@ -156,7 +207,13 @@ Hue a x = IsFinite a × near (𝟙 / 65536) x (real a)
 abbrev pub Centre : Float → ℝ → Type 0
 Centre a x = IsFinite a × near (whole 2) x (real a)
 
--- The distance as found moves α by at most about α Δq / 2 ≤ 1.22 · 2⁻²¹ < ε.
+-- 2⁻²⁰, the most `pixel` can take: the distance as found moves α by at most α qslack (1 + q) / 2,
+-- at most 0.6065 qslack (at q = 1, α ≤ 1), and `pixel`'s own rounding of the distance from the
+-- splat's fields adds about 2.83 · 10⁻⁷ (plain/NOTES.md, Round 9), so α is within 5.8 · 10⁻⁷ + 2.8 · 10⁻⁷ < ε with no excess put
+-- into `Approx`; the largest that fits is about 1.22 · 10⁻⁶. Under today's `Tame` this clause is
+-- false at 2⁻²⁰: a round splat whose centre is 2.29 · 10⁹ pixels off, where f64 loses 2⁻²⁰·⁵ in x,
+-- misses it by 1.30 times (plain/NOTES.md, "Round 8, last part"), and the bounds on `Tame` that
+-- would make it true are in plain/NOTES.md, "What `Tame` would need for `form`".
 abbrev pub qslack : ℝ
 qslack = 𝟙 / 1048576
 

@@ -1,0 +1,32 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `shade`'s loop keeps, apart from the lemmas of `Colour`, as the invariants need it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shades ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.lemmas.specs.Prelude use ℝ, ℝ_field, ◌*◌, ◌≤±◌, ◌-◌
+from Rattle.lemmas.specs.Reals use bit
+from Rattle.model.specs.Space use whole
+from Rattle.model.specs.Splat use weigh
+from Rattle.model.specs.Tame use Dim, Within
+from Rattle.model.types use Rgb
+from RattleFloats.Rounds use real
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use Float
+from native.List use take
+from std.List use List, Mem, map
+
+-- ---- `shade`'s loop: after k harmonics, each channel of raw is within k 2⁻³⁰ of the first k
+-- weighed exactly, which is at most k 4096 · 65 in size.
+
+abbrev pub Part : Float → ℝ → ℕ → Type 0
+Part r w k = IsFinite r × (real r - w ≤± whole k * bit 30) × (w ≤± whole k * whole 266240)
+
+abbrev pub ShadeLoop : (dx dy dz : Float) → List Rgb → List Float → ℕ → (rx ry rz : Float) → Type 0
+ShadeLoop dx dy dz sh h k rx ry rz =
+    Within 2 dx → Within 2 dy → Within 2 dz → ((c : Rgb) → Mem c sh → Dim c)
+    → Part rx (weigh (take k (map real h)) sh).x k × Part ry (weigh (take k (map real h)) sh).y k
+      × Part rz (weigh (take k (map real h)) sh).z k
+

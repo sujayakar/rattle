@@ -437,3 +437,33 @@ skip_from_rows ceiling s A₁ A₂ w₁ w₂ E inv t px py xc yc M err h₁ h₂
     let jb = rw (sym ea, sym eb, sym ec) at ib in
     box_skip ceiling s px py xc yc (whole 33 / 8 * sqrt t + M) err jb.0 jb.1 hx hy gap
       (linear jb.2 (reify atom)) out low high
+
+-- The same for a j that moves in all three coordinates, j = (x, y, z) to (x', y', z'): what both
+-- rows of J need, the code's j having a 0 where the spec's has one, and the second row moving
+-- along `down`.
+pub row_moves3 : (q : Quaternion) (σ r d a : Vec) (x x' y y' z z' S : ℝ)
+    → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+      n - 𝟙 ≤± 𝟙 / 1024
+    → r · r ≤ 𝟙 + 𝟙 / 1024 → d · d ≤ 𝟙 + 𝟙 / 1024 → a · a ≤ 𝟙 + 𝟙 / 1024
+    → σ.x ≤± S → σ.y ≤± S → σ.z ≤± S
+    → let A = σ ⊙ unturn q (r ⊛ x ⊕ d ⊛ y ⊕ a ⊛ z) in
+      let A' = σ ⊙ unturn q (r ⊛ x' ⊕ d ⊛ y' ⊕ a ⊛ z') in
+      let E = S * (whole 251 / 250 * abs (x' - x) + whole 251 / 250 * abs (y' - y) + whole 251 / 250 * abs (z' - z)) in
+      (A'.x - A.x ≤± E) × (A'.y - A.y ≤± E) × (A'.z - A.z ≤± E)
+unfolding follows
+row_moves3 q σ r d a x x' y y' z z' S norm hr hd ha sx sy sz =
+    let one : (δ : ℝ) (v : Vec) → v · v ≤ 𝟙 + 𝟙 / 1024
+        → let u = unturn q (v ⊛ δ) in let K = whole 251 / 250 * abs δ in
+          (u.x ≤± K) × (u.y ≤± K) × (u.z ≤± K) =
+      λ δ v hv.
+        let eq : abs δ * abs δ ≡ δ * δ =
+          sym (abs-mul ℝ_algebra δ δ) ∙ abs_of_nonneg ℝ_algebra (δ * δ) (square δ) in
+        let sk : 𝟘 ≤ whole 251 / 250 * abs δ = linear (≤±-abs δ) (reify atom) in
+        turn_coordinates q (v ⊛ δ) (whole 251 / 250 * abs δ) norm sk
+          (linear (of_≡ eq & square δ & square δ ✕ hv) (reify atom)) in
+    let u₁ = one (x' - x) r hr in
+    let u₂ = one (y' - y) d hd in
+    let u₃ = one (z' - z) a ha in
+    (linear (≤±-mul _ _ _ _ sx u₁.0 & ≤±-mul _ _ _ _ sx u₂.0 & ≤±-mul _ _ _ _ sx u₃.0) (reify atom),
+      linear (≤±-mul _ _ _ _ sy u₁.1 & ≤±-mul _ _ _ _ sy u₂.1 & ≤±-mul _ _ _ _ sy u₃.1) (reify atom),
+      linear (≤±-mul _ _ _ _ sz u₁.2 & ≤±-mul _ _ _ _ sz u₂.2 & ≤±-mul _ _ _ _ sz u₃.2) (reify atom))

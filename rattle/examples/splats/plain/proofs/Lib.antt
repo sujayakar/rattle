@@ -14,6 +14,11 @@ pub mod Arrange
 pub mod Project
 pub mod Tiles
 pub mod Skips
+pub mod Shades
+pub mod Colour
+pub mod Shading
+pub mod Hues
+pub mod Forms
 
 -- It answers every goal that it can, such as that no integer overflows and no index is out of
 -- bounds. The proofs of the rest are the next phase's work.
