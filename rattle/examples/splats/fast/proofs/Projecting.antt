@@ -145,9 +145,30 @@ mod _ where
       subst (λ z. Narrow n z) (sym same) (fit, h)
 
   pub project-vector-returns {𝓁} : needs.project-vector-returns-goal {𝓁}
-  project-vector-returns known n (hx, hy, hz) =
+  project-vector-returns known =
       let e = known.v3.ensures.value in
       let r = known.ranges in
-      (narrow_of n _ _ _ r.v-x.0 hx known.cast.ensures.value e.0,
-       narrow_of n _ _ _ r.v-y.0 hy known.cast-2.ensures.value e.1,
-       narrow_of n _ _ _ r.v-z.0 hz known.cast-3.ensures.value e.2)
+      (λ n (hx, hy, hz).
+        (narrow_of n _ _ _ r.v-x.0 hx known.cast.ensures.value e.0,
+         narrow_of n _ _ _ r.v-y.0 hy known.cast-2.ensures.value e.1,
+         narrow_of n _ _ _ r.v-z.0 hz known.cast-3.ensures.value e.2),
+       λ f. e.0 ∙ widened_same _ _ r.v-x.0 f known.cast.ensures.value,
+       λ f. e.1 ∙ widened_same _ _ r.v-y.0 f known.cast-2.ensures.value,
+       λ f. e.2 ∙ widened_same _ _ r.v-z.0 f known.cast-3.ensures.value)
+
+  pub project-view-returns {𝓁} : needs.project-view-returns-goal {𝓁}
+  project-view-returns known t =
+      let wr = known.vector-right.ensures.value in
+      let wd = known.vector-down.ensures.value in
+      let wa = known.vector-ahead.ensures.value in
+      let ws = known.vector-shift.ensures.value in
+      let r = known.ranges in
+      ((wr.0 2 t.10, wd.0 2 t.11, wa.0 2 t.12, ws.0 4096 t.19),
+       (wr.1 t.10.0.0, wr.2 t.10.1.0, wr.3 t.10.2.0,
+        wd.1 t.11.0.0, wd.2 t.11.1.0, wd.3 t.11.2.0,
+        wa.1 t.12.0.0, wa.2 t.12.1.0, wa.3 t.12.2.0,
+        ws.1 t.19.0.0, ws.2 t.19.1.0, ws.3 t.19.2.0,
+        widened_same _ _ r.camera-fx.0 t.4.0 known.cast.ensures.value,
+        widened_same _ _ r.camera-fy.0 t.6.0 known.cast-2.ensures.value,
+        widened_same _ _ r.camera-cx.0 t.8.0 known.cast-3.ensures.value,
+        widened_same _ _ r.camera-cy.0 t.9.0 known.cast-4.ensures.value))

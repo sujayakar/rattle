@@ -11,6 +11,8 @@ from RattleIeee.Float use Float, binary32
 from RattleSep.Proofs.Ieee.Class use fits
 from Rattle.fast.types use project-View
 from reals.Rational.Dec use T
+from std.Path use ◌≡◌
+from Rattle.model.types use Camera
 
 -- An f64 that holds an f32 of size at most n, as `vector` and `view` widen them.
 abbrev pub Narrow : ℕ → Float → Type 0
@@ -36,10 +38,21 @@ Narrow3 n x y z = Narrow n x × Narrow n y × Narrow n z
 
 -- What `vector` gives: each coordinate the f32's own value, as an f64.
 abbrev pub Widens : (x y z cx cy cz : Float) → Type 0
-Widens x y z cx cy cz = (n : ℕ) → Within n x × Within n y × Within n z → Narrow3 n cx cy cz
+Widens x y z cx cy cz =
+    ((n : ℕ) → Within n x × Within n y × Within n z → Narrow3 n cx cy cz)
+    × (IsFinite x → cx ≡ x) × (IsFinite y → cy ≡ y) × (IsFinite z → cz ≡ z)
 
 -- A view's rotation rows (up to 2) and shift (up to 4096), each f32s widened to f64.
 abbrev pub Sane : project-View → Type 0
 Sane v =
     Narrow3 2 v.right.x v.right.y v.right.z × Narrow3 2 v.down.x v.down.y v.down.z
     × Narrow3 2 v.ahead.x v.ahead.y v.ahead.z × Narrow3 4096 v.shift.x v.shift.y v.shift.z
+
+-- A view of a camera: its rows, shift and focal lengths are the camera's f32s.
+abbrev pub ViewOf : project-View → Camera → Type 0
+ViewOf v c =
+    (v.right.x ≡ c.right.x) × (v.right.y ≡ c.right.y) × (v.right.z ≡ c.right.z)
+    × (v.down.x ≡ c.down.x) × (v.down.y ≡ c.down.y) × (v.down.z ≡ c.down.z)
+    × (v.ahead.x ≡ c.ahead.x) × (v.ahead.y ≡ c.ahead.y) × (v.ahead.z ≡ c.ahead.z)
+    × (v.shift.x ≡ c.shift.x) × (v.shift.y ≡ c.shift.y) × (v.shift.z ≡ c.shift.z)
+    × (v.fx ≡ c.fx) × (v.fy ≡ c.fy) × (v.cx ≡ c.cx) × (v.cy ≡ c.cy)

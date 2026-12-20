@@ -28,7 +28,7 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
-ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Widens };
+ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, ViewOf, Widens };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
@@ -195,7 +195,7 @@ pub struct View {
 }
 
 pub fn view(camera: &Camera, degree: u32, capped: bool) -> View
-    ensures { TameCamera camera.now → Sane result }
+    ensures { TameCamera camera.now → Sane result × ViewOf result camera.now }
 {
     let right = vector(camera.right);
     let down = vector(camera.down);
