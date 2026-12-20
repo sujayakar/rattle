@@ -28,7 +28,9 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
-ghost { from Rattle.fast.specs.Projection use Narrow, Shifted, Split2 };
+ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Widens };
+ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
+ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
 
 /// A Gaussian as the rasterizer sees it, in 64 bytes.
@@ -108,7 +110,9 @@ struct V3 {
 }
 
 #[inline(always)]
-fn v3(x: f64, y: f64, z: f64) -> V3 {
+fn v3(x: f64, y: f64, z: f64) -> V3
+    ensures { (result.x ≡ x) × (result.y ≡ y) × (result.z ≡ z) }
+{
     V3 { x, y, z }
 }
 
@@ -118,7 +122,9 @@ fn dot(u: V3, v: V3) -> f64 {
 }
 
 #[inline(always)]
-fn vector(v: Vector) -> V3 {
+fn vector(v: Vector) -> V3
+    ensures { Widens v.x v.y v.z result.x result.y result.z }
+{
     v3(v.x as f64, v.y as f64, v.z as f64)
 }
 
@@ -188,7 +194,9 @@ pub struct View {
     capped: bool,
 }
 
-pub fn view(camera: &Camera, degree: u32, capped: bool) -> View {
+pub fn view(camera: &Camera, degree: u32, capped: bool) -> View
+    ensures { TameCamera camera.now → Sane result }
+{
     let right = vector(camera.right);
     let down = vector(camera.down);
     let ahead = vector(camera.ahead);
@@ -412,7 +420,9 @@ pub fn project(
     key: &mut u64,
     ranges: &mut Vec<u32>,
     worker: u32,
-) -> bool {
+) -> bool
+    requires { Sane view.now × TameGaussian g.now }
+{
     let p = vector(g.pos);
     // The camera-space centre m = R p + t, by compensated sums (FACT centre).
     let mz = exact_row(view.ahead, p, view.shift.z);

@@ -9,6 +9,7 @@ from Rattle.model.specs.Tame use Within
 from RattleFloats.Value use IsFinite
 from RattleIeee.Float use Float, binary32
 from RattleSep.Proofs.Ieee.Class use fits
+from Rattle.fast.types use project-View
 from reals.Rational.Dec use T
 
 -- An f64 that holds an f32 of size at most n, as `vector` and `view` widen them.
@@ -28,3 +29,17 @@ abbrev pub Split2 : (a b s e : Float) → Type 0
 Split2 a b s e =
     IsFinite s × IsFinite e × (real s + real e ≤ real a + real b) × (real a + real b ≤ real s + real e)
     × (abs (real e) ≤ 𝟙 / 1073741824)
+
+-- Three f32s widened to f64, each up to n.
+abbrev pub Narrow3 : ℕ → (x y z : Float) → Type 0
+Narrow3 n x y z = Narrow n x × Narrow n y × Narrow n z
+
+-- What `vector` gives: each coordinate the f32's own value, as an f64.
+abbrev pub Widens : (x y z cx cy cz : Float) → Type 0
+Widens x y z cx cy cz = (n : ℕ) → Within n x × Within n y × Within n z → Narrow3 n cx cy cz
+
+-- A view's rotation rows (up to 2) and shift (up to 4096), each f32s widened to f64.
+abbrev pub Sane : project-View → Type 0
+Sane v =
+    Narrow3 2 v.right.x v.right.y v.right.z × Narrow3 2 v.down.x v.down.y v.down.z
+    × Narrow3 2 v.ahead.x v.ahead.y v.ahead.z × Narrow3 4096 v.shift.x v.shift.y v.shift.z

@@ -22,7 +22,12 @@ from reals.Field.Size use ≤±_of_abs-≤
 from Rattle.facts.specs.Sums use two_sum_real, f32_product_direct, sum_relative
 from Rattle.facts.specs.Estimates use sum64
 from Rattle.fast.specs.Projection use Narrow
-from Rattle.core.specs.Numbers.F64.Operators use IsProduct
+from Rattle.core.specs.Numbers.F64.Operators use IsProduct, IsRounded
+from Rattle.facts.specs.Sums use widened_same
+from std.Path use subst, sym, ◌∙◌
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+from RattleIeee.Float use binary32
 from RattleIeee.Float use binary64
 
 mod _ where
@@ -131,3 +136,18 @@ mod _ where
       let absY : abs Y ≤ abs target + 𝟙 / 604462909807314587353088 =
         abs-≤ _ _ (linear (close & ≤±-abs target) (reify atom)) in
       (finite, abs-≤ _ _ bound, abs-≤ _ _ (linear (rel & absY & close) (reify atom)))
+
+  -- An f32 widened to f64, and moved along an equality, is Narrow.
+  pub narrow_of : (n : ℕ) (a c r : Float) → T (fits binary32 a) → Within n a → IsRounded binary64 a c → r ≡ c
+      → Narrow n r
+  narrow_of n a c r fit h is e =
+      let same : r ≡ a = e ∙ widened_same a c fit h.0 is in
+      subst (λ z. Narrow n z) (sym same) (fit, h)
+
+  pub project-vector-returns {𝓁} : needs.project-vector-returns-goal {𝓁}
+  project-vector-returns known n (hx, hy, hz) =
+      let e = known.v3.ensures.value in
+      let r = known.ranges in
+      (narrow_of n _ _ _ r.v-x.0 hx known.cast.ensures.value e.0,
+       narrow_of n _ _ _ r.v-y.0 hy known.cast-2.ensures.value e.1,
+       narrow_of n _ _ _ r.v-z.0 hz known.cast-3.ensures.value e.2)
