@@ -838,3 +838,23 @@ mod _ where
         linear (≤±-mul _ _ _ _ dx dx & ≤±-mul _ _ _ _ dy dy & ≤±-mul _ _ _ _ dz dz & e0 ✕ e0) (reify atom) in
       let t = turn_coordinates q d (whole 2 * E) norm (linear e0 (reify atom)) room in
       (linear t.0 (reify atom), linear t.1 (reify atom), linear t.2 (reify atom))
+
+  -- A coordinate of a turned row known to E, times its scale s ≥ 0 and rounded once.
+  pub scaled_real : (t T s a E : ℝ) → 𝟘 ≤ s → t - T ≤± E → a - t * s ≤± bit 53 * (abs (t * s) + bit 70)
+      → a - s * T ≤± s * E + bit 53 * (s * (abs T + E)) + bit 120
+  scaled_real t T s a E s0 dt ea =
+      let P = ≤±-mul _ _ _ _ (≤±_self _ s0) dt in
+      let tT : t ≤± abs T + E = linear (dt & ≤±-abs T) (reify atom) in
+      let st : abs (t * s) ≤ s * (abs T + E) = abs-≤ _ _ (linear (≤±-mul _ _ _ _ (≤±_self _ s0) tT) (reify atom)) in
+      linear (ea & P & st) (reify atom)
+
+  -- Two rows known to E in each coordinate, in the form `gram_perturb` takes: δ = 3 E (≥ √6 E).
+  pub rows_squares : (a b A B : Vec) (E : ℝ) → 𝟘 ≤ E
+      → a.x - A.x ≤± E → a.y - A.y ≤± E → a.z - A.z ≤± E
+      → b.x - B.x ≤± E → b.y - B.y ≤± E → b.z - B.z ≤± E
+      → (a.x - A.x) * (a.x - A.x) + (a.y - A.y) * (a.y - A.y) + (a.z - A.z) * (a.z - A.z)
+        + (b.x - B.x) * (b.x - B.x) + (b.y - B.y) * (b.y - B.y) + (b.z - B.z) * (b.z - B.z)
+        ≤ whole 3 * E * (whole 3 * E)
+  rows_squares a b A B E e0 h1 h2 h3 h4 h5 h6 =
+      linear (≤±-mul _ _ _ _ h1 h1 & ≤±-mul _ _ _ _ h2 h2 & ≤±-mul _ _ _ _ h3 h3
+        & ≤±-mul _ _ _ _ h4 h4 & ≤±-mul _ _ _ _ h5 h5 & ≤±-mul _ _ _ _ h6 h6 & e0 ✕ e0) (reify atom)
