@@ -23,7 +23,7 @@ from Rattle.model.specs.Splat use Splat, alpha, depth, distance, project, unturn
 from Rattle.model.specs.Space use vec
 from Rattle.model.specs.Picture use gaussian
 from Rattle.fast.types use project-Splat
-from Rattle.fast.specs.Tiles use Stands, ceiling, fq, fα, ε
+from Rattle.fast.specs.Tiles use Stands, ceiling, edge, fq, fα, ε
 
 -- An f64 that holds an f32 of size at most n, as `vector` and `view` widen them.
 abbrev pub Narrow : ℕ → Float → Type 0
@@ -78,15 +78,20 @@ Stood camera degree g s =
     × ((px py : ℕ) →
         near (𝟙 / 1000000) (alpha ceiling sp (distance sp (whole px) (whole py)))
           (fα s (whole px) (whole py))
-        × (fq s (whole px) (whole py) < real s.reach
+        × (fq s (whole px) (whole py) < real s.reach + edge
            → 𝟙 / 255 - ε ≤ alpha ceiling sp (distance sp (whole px) (whole py)))
-        × (real s.reach ≤ fq s (whole px) (whole py)
+        × (real s.reach - edge ≤ fq s (whole px) (whole py)
            → alpha ceiling sp (distance sp (whole px) (whole py)) < 𝟙 / 255 + ε))
+    × (whole 29 / 100 ≤ real s.w) × near (𝟙 / 1048576) (real s.w * real s.iw) 𝟙
+    × (𝟘 ≤ real s.hy) × (real s.reach ≤ real s.hy * real s.hy * real s.ic * (𝟙 + 𝟙 / 1048576))
+    × (real s.fade ≤ 𝟘)
+    × (real s.red ≤ whole 16384) × (real s.green ≤ whole 16384) × (real s.blue ≤ whole 16384)
 
 -- A splat of Gaussian i of the scene that stands for it stands for i.
 pub stands_of : (scene : Scene) (camera : Camera) (s : project-Splat) (i : ℕ) (g : Gaussian)
     → gaussian scene i g → Stood camera scene.sh_degree g s → Stands scene camera s i
-stands_of scene camera s i g at (sp, made, r, gr, b, px) = (sp, (g, at, made), r, gr, b, px)
+stands_of scene camera s i g at (sp, made, r, gr, b, px, w, wi, hy, hr, f, cr, cg, cb) =
+    (sp, (g, at, made), r, gr, b, px, w, wi, hy, hr, f, cr, cg, cb)
 
 -- The colour `project` stores is at most 16384 in each channel, where an f32's half ulp is
 -- below ε (`project_all` reports the others as `bright`).
