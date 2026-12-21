@@ -6,10 +6,11 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.o3_interface.specs.Compiled use IsVersion3
 from Rattle.o3_witness.specs.Witness use IsLive
+from Rattle.x86_processor.specs.Kernel use KernelMode
 from Rattle.x86_processor.specs.Instruction use
     Attempt, GetsTo, Host, IsAllowed, IsOrdinary, IsSafe, MayRun, Progress, Registers, Translates,
     at_first, begins, chooses, continues, control_state, fences, fetches, flushes, grants,
-    grants_write, loads, modifies, physical, picks, retires, saves, stores, translates
+    grants_write, loads, modifies, physical, picks, retires, saves, stores, translates, LinuxMode
 from RattleFunction.Processor use Cpu, Image, Rights, plain
 from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt
 from X86.Base.Address use Contents
@@ -23,9 +24,9 @@ use X86.Proofs.Unfold
 from X86.State.Control use SystemFlags-ofBits
 from X86.State.Interrupt use Exception
 use X86.State.Mxcsr
-from X86.State.Regs use HiddenRegs-initial, Regs, UserRegs
+from X86.State.Regs use HiddenRegs-initial, Regs, UserRegs, SystemRegs
 use X86.State.Segment
-from X86.State.Segment use Selector-ofBits
+from X86.State.Segment use Selector-ofBits, ring0
 use X86.State.Tiles
 from X86.State.Translation use
     Access as PageAccess, AccessKind, PageFaultCause, Privilege, Translation
@@ -35,7 +36,7 @@ use X86.Std.Fin
 from X86User.Exec.PlainHost use plainCpu, plainHost, plainLeaves, plainModel, plainVendor
 from X86User.Exec.SystemRegs use UserConfig-systemRegs
 from X86User.Machine.Entry use inBreakpointGate, nullDataSegments, readsBreakpointGate
-from X86User.Machine.UserConfig use Supports, idtBase
+from X86User.Machine.UserConfig use Supports, idtBase, UserConfig
 from X86User.Proofs.Interp use UserConfig-userMode
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use [], ◌∷◌
@@ -54,6 +55,7 @@ has_baseline _ = refl
 unfoldable pub plain_machine : Host
 plain_machine = record {
   config = (plainHost 0 manual).config;
+  in_ring_0 = false;
   has_baseline = has_baseline;
   uses_avx512 = false;
   has_avx512 = λ never. absurd (false≢true never);
@@ -87,14 +89,19 @@ in_process registers = record {
   ssp = ofNat 64 0;
 }
 
+abbrev pub system_of : UserConfig → (in_ring_0 : Bool) → SystemRegs
+system_of config in_ring_0 =
+    let system = UserConfig-systemRegs config 0 in
+    cond in_ring_0 (record system { cpl = ring0 }) system
+
 abbrev pub on_host : Host → Registers → Regs
 on_host host registers = record {
   user = in_process registers;
-  system = UserConfig-systemRegs host.config 0;
+  system = system_of host.config host.in_ring_0;
   hidden = HiddenRegs-initial;
 }
 
-pub is_ordinary :
+is_ordinary :
     (registers : Registers) → registers.flags.df ≡ false → IsOrdinary (in_process registers)
 unfolding Unfold.all nullDataSegments
 is_ordinary _ copies_forward = record {
@@ -106,6 +113,30 @@ is_ordinary _ copies_forward = record {
   has_default_floats = refl;
   has_default_keys = refl;
 }
+
+pub is_set_up : (config : UserConfig) (registers : Registers) (in_ring_0 : Bool)
+    → registers.flags.df ≡ false
+    → let r : Regs = record {
+        user = in_process registers;
+        system = system_of config in_ring_0;
+        hidden = HiddenRegs-initial;
+      } in
+      cond in_ring_0 (KernelMode config r) (LinuxMode config r)
+unfolding Unfold.all UserConfig-systemRegs
+is_set_up config registers true copies_forward = record {
+  ring_0 = refl;
+  is_64_bit = (refl, refl, refl, refl);
+  copies_forward = copies_forward;
+  has_floats = (refl, refl, refl);
+  has_default_floats = refl;
+  has_vectors = (refl, refl);
+  has_no_traps = (refl, refl);
+  no_breakpoints = refl;
+  owes_nothing = (refl, refl);
+  no_extensions = refl;
+}
+is_set_up config registers false copies_forward =
+    (is_ordinary registers copies_forward, UserConfig-userMode config 0, refl)
 
 abbrev pub contents_of : (bytes : ℕ → ℕ) → Contents
 contents_of bytes = Table.ofFn λ address. ofNat 8 (bytes address)
@@ -138,8 +169,7 @@ unpaged host {cpu} can = record {
   start = on_host host cpu.registers;
   has_registers = refl;
   resumes = λ _. refl;
-  is_ordinary =
-      (is_ordinary cpu.registers can.copies_forward, UserConfig-userMode host.config 0, refl);
+  is_set_up = is_set_up host.config cpu.registers host.in_ring_0 can.copies_forward;
   may_page = false;
   frame_of = λ page. page;
   contents = contents_of cpu.bytes;

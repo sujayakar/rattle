@@ -58,7 +58,8 @@ splice_all old new = ext _ _ (omega (toNat-splice_low old new omega, toNat_lt ol
 abbrev pub moved_by : Regs → (distance : Bits 64) → Bits 64
 moved_by regs distance = add (Table.get regs.gpr Gpr.rsp) distance
 
-mod _ {context : Sem.Env} {regs : Regs} (is_user : IsUserState regs) where
+mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs)
+    where
   unfolding ◌>>=◌ Sem.pure Sem.regs Sem.when Sem.usuallyIf Prog.bind stackBits
 
   pub Yields-stackOffset :
@@ -87,8 +88,8 @@ mod _ {context : Sem.Env} {regs : Regs} (is_user : IsUserState regs) where
   unfolding popAtFault
   Yields-popAtFault _ = record { out = simp is_user.no_shadow_stack }
 
-Yields-waitUnlessSuppressed : {context : Sem.Env} {regs : Regs}
-    → IsUserState regs
+Yields-waitUnlessSuppressed : {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs}
+    → IsUserState in_ring_0 regs
     → Yields context regs waitUnlessSuppressed tt
 unfolding waitUnlessSuppressed setTracker
 Yields-waitUnlessSuppressed is_user =

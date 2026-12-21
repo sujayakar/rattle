@@ -4,9 +4,10 @@
 -- What one instruction does to a thread that runs alone, by the x86 model's own definition of it.
 --
 -- There it runs by making requests, such as to translate an address or to load from a physical one.
--- Linux may have paged anything out, so an instruction can take several attempts.
+-- The kernel may have paged anything out, so an instruction can take several attempts.
 
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.x86_processor.specs.Kernel use KernelMode
 from Rattle.x86_processor.specs.Subset use HasAvx512, IsInSubset
 from RattleFunction.Processor use Access, Cpu, Image, Rights, atomic, plain, reads, updates, writes
 from RattleLanguage.Bytes use Range, in_range
@@ -23,7 +24,7 @@ from X86.Config.Profile use allows
 from X86.Cycle use instructionCycle
 from X86.Decode.Decoder use decode
 from X86.Decode.Parser use Parser
-from X86.Init use Fin, ◌∈◌
+from X86.Init use !◌, Fin, ◌∈◌
 from X86.Machine.Memory use Fence, RmwKind, StoreKind
 from X86.Machine.Prog use Exit, Prog
 from X86.Machine.Request use Req, Req-Ans
@@ -110,12 +111,19 @@ control_state r = record r {
 
 -- ## Processors
 
--- The processors and Linux's settings for them. Every x86-64 processor has these features.
+-- The processors and the kernel's settings for them. Every x86-64 processor has these features.
 pub record Host : Type 0 where
   pub config : UserConfig
+  pub in_ring_0 : Bool  -- whether the program is the kernel itself, and not a process of Linux
   pub has_baseline : Supports config [ Feature.cmov, Feature.sse, Feature.sse2, Feature.syscall ]
   pub uses_avx512 : Bool  -- whether the program may
   pub has_avx512 : uses_avx512 ≡ true → HasAvx512 config
+
+abbrev pub LinuxMode : UserConfig → Regs → Type 0
+LinuxMode config r = IsOrdinary r.user × UserMode config r.system × NothingPending r.hidden
+
+abbrev pub IsSetUp : Host → Regs → Type 0
+IsSetUp host r = cond host.in_ring_0 (KernelMode host.config r) (LinuxMode host.config r)
 
 -- ## Memory
 
@@ -171,8 +179,7 @@ mod _ (host : Host) (image : Image) (rights : Rights) where
     pub start : Regs
     pub has_registers : registers_with cpu.registers.resumes start.user ≡ cpu.registers
     pub resumes : MayResume cpu.registers.resumes start.user
-    pub is_ordinary :
-        IsOrdinary start.user × UserMode host.config start.system × NothingPending start.hidden
+    pub is_set_up : IsSetUp host start
     pub may_page : Bool  -- whether anything is paged out
     pub frame_of : (page : ℕ) → ℕ
     pub contents : Contents
@@ -274,7 +281,7 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
   IsAllowed (Prog.exit (Exit.raise (Exception.pageFault address access _))) =
       (grants image rights access.kind (Bits.toNat address) ≡ true) × (attempt.may_page ≡ true)
   IsAllowed (Prog.ask (Req.translate address access) _) =
-      ((Access-isUser access ≡ true)
+      ((Access-isUser access ≡ ! host.in_ring_0)
         × (Access-isShadow access ≡ false)
         × ((canonical attempt.start address ≡ true)
             × (grants image rights access.kind (Bits.toNat address) ≡ true)))

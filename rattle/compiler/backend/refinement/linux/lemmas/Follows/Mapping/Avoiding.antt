@@ -226,7 +226,7 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (sound : AllSoun
   user_avoids _ _ (InUserMode.is_running {rest} (in_entry _ _ _ is_entry each)) =
       let inside = each true λ _. refl in
       entering_avoids (code_has_rights (space_has_pages scene).are_valid) code_is_loaded rest inside
-        (enters inside.attempt is_entry _ inside.gets)
+        (enters inside.attempt setup.is_linux is_entry _ inside.gets)
   user_avoids _ _ (InUserMode.is_running (after_last_access _ _ _)) = tt
   user_avoids _ _
         (InUserMode.is_fetching {saved} {resumes} {rest} service asks is_outside _ fetching) =

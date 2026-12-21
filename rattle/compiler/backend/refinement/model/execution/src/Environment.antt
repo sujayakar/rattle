@@ -9,7 +9,7 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleLemmas.Memory use Permission, can_fetch, can_read, can_write
 from RattleX86Execution.Trees use Space, TreeWp, saving_wp
-from RattleX86Execution.User use IsUserState, user_access, with_flags, with_raised
+from RattleX86Execution.User use IsUserState, own_access, with_flags, with_raised
 from X86.Base.Address use Contents, Loc, PAddr
 from X86.Base.Bits use Bits, toNat
 use X86.Base.Table
@@ -46,9 +46,10 @@ IsRightTranslation _ _ _ Translation.unmodelled = ⊥
 -- The processor, the thread's memory and what Linux may do to it.
 pub record Environment : Type 1 where
   pub cpu : CpuModel
+  pub space : Space
   -- The registers as the attempt begins.
   pub start : Regs
-  pub is_user : IsUserState start
+  pub is_user : IsUserState space.in_ring_0 start
   -- Virtual memory. It keeps 64 bytes from either end, so that a vector's address doesn't wrap.
   pub permissions : ℕ → Permission
   pub frame_of : ℕ → ℕ
@@ -63,9 +64,8 @@ pub record Environment : Type 1 where
   pub MayPage : Type 0
   pub AtFault : Contents → Type 0
   -- The machine agrees with all that.
-  pub space : Space
   pub translates : (address : Bits 64) (kind : AccessKind) (found : Translation)
-      → space.Translates address (user_access kind) found
+      → space.Translates address (own_access space.in_ring_0 kind) found
       → let at = toNat address in
         IsRightTranslation
           (to_physical frame_of at)
@@ -129,7 +129,7 @@ pub data IsPaging (env : Environment) (memory : Contents) : Exception → Type 0
   paged_out : {address : Bits 64} {kind : AccessKind} {cause : PageFaultCause}
       → permits kind (env.permissions (toNat address)) ≡ true
       → env.AtFault memory
-      → IsPaging env memory (Exception.pageFault address (user_access kind) cause)
+      → IsPaging env memory (Exception.pageFault address (own_access env.space.in_ring_0 kind) cause)
 
 -- It is safe to find a page out now.
 pub record CanPage (env : Environment) (memory : Contents) : Type 0 where

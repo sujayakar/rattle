@@ -7,11 +7,11 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌^◌
 from RattleLemmas.Memory use can_fetch
 from RattleX86Execution.Environment use Environment, HasBytes, context_of, permits, place_of
 from RattleX86Execution.Proofs.Addresses use
-    Yields-checkLass, Yields-linearAddress, Yields-programAccess, wrap-b64
+    Yields-checkLass, Yields-linearAddress, Yields-programAccess, own_access_is_own, wrap-b64
 from RattleX86Execution.Proofs.Places use can_read_of_permits
 from RattleX86Execution.Proofs.User use IsUserState-addressWidth, IsUserState_of_fixed
 from RattleX86Execution.Proofs.Yields use Yields-regs, bind_of_Yields
-from RattleX86Execution.User use IsFlat, IsUserState, Yields, fixed_part, user_access, with_rip
+from RattleX86Execution.User use IsFlat, IsUserState, Yields, fixed_part, own_access, with_rip
 from RattleX86Instructions.Cycle use
     IsAt, IsCode, LeadsTo, TreeLeadsTo, after_fetch, arrives, fetches, pages, translates
 from RattleX86Instructions.Proofs.Checks use
@@ -41,7 +41,7 @@ from X86.Sem.Physical use aligned, translate
 use X86.Sem.Sem
 from X86.Sem.Sem use Sem, pure, ◌>>=◌, ◌>>◌
 from X86.State.Regs use Regs, Seg
-from X86.State.Translation use Access-isShadow, Access-isUser, AccessKind, Translation
+from X86.State.Translation use Access-isShadow, AccessKind, Translation
 from X86.Std.BitVec use add, ext
 from X86.Std.List use length, map
 from X86.Syntax.Instr use Instr
@@ -67,14 +67,14 @@ mod _ {env : Environment} {memory : Contents} where
       → permits kind (env.permissions (toNat address)) ≡ true
       → TreeLeadsTo env memory
           (Prog.ret (place_of env (toNat address)))
-          (translate address (user_access kind))
-  unfolding translate Prog.request Prog.bind Access-isUser Access-isShadow
+          (translate address (own_access env.space.in_ring_0 kind))
+  unfolding translate Prog.request Prog.bind Access-isShadow
   TreeLeadsTo-translate address kind permitted =
       let (_, is_low) = env.in_user_space _ (can_read_of_permits kind _ permitted) in
       let may =
         env.translatable address kind (canonical_of_low address omega env.start) permitted in
       rw (wrap-b64 address) (
-        translates (refl, grind_qf only permitted, may)
+        translates (own_access_is_own _ kind, grind_qf only permitted, may)
           (elim [
             | Translation.ok _ ↦
                 λ says. arrives (ap Prog.ret (env.translates address kind _ says permitted))
@@ -110,17 +110,18 @@ mod _ {env : Environment} {memory : Contents} where
 
 -- ## Fetching moves only the instruction pointer
 
-mod _ {regs : Regs} (is_user : IsUserState regs) (next : Bits 64) where
+mod _ {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs) (next : Bits 64)
+    where
   unfolding fixed_part
 
   pub fixed_part-after_fetch : fixed_part (after_fetch regs next) ≡ fixed_part regs
   fixed_part-after_fetch = rw (← is_user.no_interrupt_shadow)
 
-  pub IsUserState-after_fetch : IsUserState (after_fetch regs next)
+  pub IsUserState-after_fetch : IsUserState in_ring_0 (after_fetch regs next)
   IsUserState-after_fetch =
       IsUserState_of_fixed (after_fetch regs next) fixed_part-after_fetch is_user
 
-  IsUserState-with_rip : IsUserState (with_rip regs next)
+  IsUserState-with_rip : IsUserState in_ring_0 (with_rip regs next)
   IsUserState-with_rip = IsUserState_of_fixed {old = regs} (with_rip regs next) refl is_user
 
 mod _ {env : Environment} {memory : Contents} where
@@ -149,7 +150,7 @@ mod _ {env : Environment} {memory : Contents} where
   IsCurrent_in_block true _ _ = IsCurrent-nil
   IsCurrent_in_block false _ is_current = is_current
 
-  mod _ {regs : Regs} (is_user : IsUserState regs)
+  mod _ {regs : Regs} (is_user : IsUserState env.space.in_ring_0 regs)
       (may_run : can_fetch (env.permissions (toNat regs.rip)) ≡ true) where
     abbrev place : PAddr
     place = place_of env (toNat regs.rip)
@@ -187,7 +188,7 @@ mod _ {env : Environment} {memory : Contents} where
 
   mod _ {bytes : ℕ → ℕ} (has_bytes : HasBytes env bytes memory) {instruction : Instr} where
     LeadsTo-fetch : (parser : Parser Instr) (code seen : List Byte) (held : Bytes) (regs : Regs)
-        → IsUserState regs
+        → IsUserState env.space.in_ring_0 regs
         → IsCurrent held
         → IsCode env bytes (toNat regs.rip) code
         → Parser-feed parser code ≡ some (instruction, [])
@@ -220,7 +221,7 @@ mod _ {env : Environment} {memory : Contents} where
     LeadsTo-fetch _ _ _ _ _ _ _ _ decodes = absurd (grind_qf only decodes)
 
   pub LeadsTo-instructionCycle : {regs : Regs} {instruction : Instr} {end : ℕ}
-      → IsUserState regs
+      → IsUserState env.space.in_ring_0 regs
       → IsAt env regs memory instruction end
       → (next : Bits 64) × (toNat next ≡ end)
         × LeadsTo env memory instructionCycle regs

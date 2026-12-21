@@ -249,11 +249,11 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       let under_way = each _ _ true witness.2 λ _. refl in
       let safe =
         attempt_is_safe (held_pages tied within) witness.2 under_way.retries under_way.inside in
-      subst⁻¹ (CommitsInModel saved r) (stays_in_ring_3 under_way.inside.attempt r safe.1)
-        (keeps_privileged under_way.inside.attempt r safe.1 saved safe.0)
+      subst⁻¹ (CommitsInModel saved r) (stays_in_ring_3 under_way.inside.attempt tied.is_linux r safe.1)
+        (keeps_privileged under_way.inside.attempt tied.is_linux r safe.1 saved safe.0)
   commit_is_modeled {saved} {r} _ _ (in_entry _ _ _ is_entry each) =
       let inside = each true λ _. refl in
-      let entering = enters inside.attempt is_entry _ inside.gets in
+      let entering = enters inside.attempt tied.is_linux is_entry _ inside.gets in
       subst⁻¹ (CommitsInModel saved r) entering.2.leaves_user_mode
         (subst⁻¹ (λ it. SyscallEntry it r) entering.0 entering.2.is_modeled)
   commit_is_modeled {saved} {r} _ _ (after_last_access _ in_user unchanged) =
@@ -271,7 +271,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       absurd
         (attempt_is_safe (held_pages tied within) witness.2 under_way.retries under_way.inside).1
   only_raises _ _ _ (in_entry _ _ _ is_entry each) =
-      let inside = each true λ _. refl in absurd (enters inside.attempt is_entry _ inside.gets)
+      let inside = each true λ _. refl in absurd (enters inside.attempt tied.is_linux is_entry _ inside.gets)
 
   fetch_is_modeled : (saved : Regs) (delayed : Bool) (rest : Prog Regs)
       → toNat saved.rip < 2 ^ 47
@@ -336,7 +336,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       → MayWrite host now id address
   changed_is_calm _ _ (in_entry _ _ _ is_entry each) _ _ _ _ _ _ _ =
       let inside = each true λ _. refl in
-      absurd (false≢true (enters inside.attempt is_entry _ inside.gets).2)
+      absurd (false≢true (enters inside.attempt tied.is_linux is_entry _ inside.gets).2)
   changed_is_calm {loc} {f} _ is_task (in_instruction within each) why value is_read changes address
         present listed =
       let valid = tied.has_pages.are_valid in

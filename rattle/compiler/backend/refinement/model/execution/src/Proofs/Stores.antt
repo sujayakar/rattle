@@ -20,7 +20,7 @@ from RattleX86Execution.Proofs.Tearing use Finds-linearPieces, Finds-mayRepeat, 
 from RattleX86Execution.Sharing use
     Becomes, HasByte, SharedWp, StoresAll, approaching, asks, returns
 from RattleX86Execution.Trees use IsOrdered
-from RattleX86Execution.User use user_access
+from RattleX86Execution.User use own_access
 from RattleX86Words.Lists use Every
 from RattleX86Words.Proofs.Equality use get-set_of_ne
 from RattleX86Words.Proofs.Lanes use lane-shr
@@ -220,7 +220,7 @@ mod _ {env : Environment} (is_written : ℕ → Bool) (goal : ℕ → ℕ) {addr
           → size ≤ 4096
           → CanFaultAfterStores env is_written now
           → StoresAll env is_written goal address size
-              (storeLinear cpu atomicity kind (user_access AccessKind.write) linear value)
+              (storeLinear cpu atomicity kind (own_access env.space.in_ring_0 AccessKind.write) linear value)
               now
       unfolding storeLinear
       StoresAll-storeLinear linear has_size is_at not_empty fits_page can_fault = rw has_size (

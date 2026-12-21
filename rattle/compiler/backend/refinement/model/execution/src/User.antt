@@ -1,12 +1,13 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The registers of a thread that runs 64-bit user code.
+-- The registers of a thread that runs compiled 64-bit code: in ring 3 under Linux, or in ring 0 as
+-- a kernel.
 
 from X86.Base.Bits use Bits
 from X86.Base.Size use Size32Up
 use X86.Base.Table
-from X86.Init use false, true, ◌#◌, ◌≡◌
+from X86.Init use Bool, !◌, false, if◌then◌else◌, true, ◌#◌, ◌≡◌
 from X86.Machine.Prog use Prog
 use X86.Sem.Sem
 from X86.Sem.Sem use Sem
@@ -54,10 +55,12 @@ fixed_part regs = record regs {
   user.mxcsr.raised = Table.const false;
 }
 
--- The settings with which Linux starts a program.
-pub record IsUserState (regs : Regs) : Type 0 where
+-- The settings with which Linux starts a program. A kernel in ring 0 has all but the first.
+pub record IsUserState (in_ring_0 : Bool) (regs : Regs) : Type 0 where
   pub is_long_mode : Regs-mode regs ≡ Mode.long64
-  pub in_user_mode : Regs-inUserMode regs ≡ true
+  pub in_ring : Regs-inUserMode regs ≡ ! in_ring_0
+  -- Else ring 0 couldn't use the lower half of the addresses.
+  pub no_address_separation : in_ring_0 ≡ true → regs.cr4.lass ≡ false
   pub copies_forward : regs.flags.df ≡ false
   -- Nothing makes an instruction trap.
   pub no_single_step : regs.systemFlags.tf ≡ false
@@ -101,8 +104,12 @@ pub data IsFlat : Seg → Type 0 where
   es : IsFlat Seg.es
   ss : IsFlat Seg.ss
 
-abbrev pub user_access : AccessKind → Access
-user_access kind = record { kind = kind; privilege = Privilege.user; width = Size32Up.b64 }
+abbrev pub own_access : (in_ring_0 : Bool) → AccessKind → Access
+own_access in_ring_0 kind = record {
+  kind = kind;
+  privilege = if in_ring_0 then Privilege.supervisor false else Privilege.user;
+  width = Size32Up.b64;
+}
 
 -- The action returns at once, with no request and no change. In a user state, most of the model's
 -- checks are like this.

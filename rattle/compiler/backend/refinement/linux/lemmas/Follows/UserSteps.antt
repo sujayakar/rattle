@@ -334,6 +334,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
           now.seats now.process slot id
   unfolding UserMachine-pinnedForWrite
   user_is_tied _ id seated = record {
+    is_linux = setup.is_linux;
     is_running = tied.scene.is_running;
     seated = seated;
     has_pages = space_has_pages tied.scene;

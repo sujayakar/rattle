@@ -55,6 +55,7 @@ from std.Path use sym, ◌∙◌, ◌≡◌
 
 pub record Setup : Type 1 where
   pub chip : Host
+  pub is_linux : chip.in_ring_0 ≡ false
   pub abi : Abi
   pub loading : Loading
   pub filter : SeccompFilter

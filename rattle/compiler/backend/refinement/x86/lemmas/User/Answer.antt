@@ -196,7 +196,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         λ address. ap (λ it. is_being_filled it address) is_task)
   is_justified _ is_task (in_entry cpu service asks is_entry each) =
       let inside = each true λ _. refl in
-      let entering = enters inside.attempt is_entry _ inside.gets in
+      let entering = enters inside.attempt tied.is_linux is_entry _ inside.gets in
       (record {
         rights = code_only;
         last = _;
@@ -206,7 +206,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         fits = code_has_rights tied.has_pages.are_valid;
         keeps = λ later gets.
             entering_keeps_control inside.attempt later.saved later.rest
-              (enters inside.attempt is_entry later gets);
+              (enters inside.attempt tied.is_linux is_entry later gets);
         kept = entering.0;
         allowed = entering.1;
         no_race = λ _ _ never. absurd (false≢true never);
@@ -451,10 +451,10 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
   unfolding Req-isEmulatedAccess
   request_is_modeled saved (Req.translate address access) _ why = elim why.allowed [
     | inl is_user ↦ inl (
-        rw (is_user.0, is_user.1,
+        rw (is_user.0, tied.is_linux, is_user.1,
           beq_of_eq ⦃i = eqBits⦄ _ _
-            (stays_ordinary why.inside.attempt saved why.kept).has_default_keys,
-          stays_canonical why.inside.attempt saved why.kept address, is_user.2.0))
+            (stays_ordinary why.inside.attempt tied.is_linux saved why.kept).has_default_keys,
+          stays_canonical why.inside.attempt tied.is_linux saved why.kept address, is_user.2.0))
     | inr reads ↦ inr (rw (reads.0, (tied.hides_gate address access reads).1))
   ]
   request_is_modeled _ (Req.fetch loc) _ why =
@@ -464,7 +464,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
   request_is_modeled _ (Req.rmw RmwKind.lock loc _) _ why =
       inl (is_permitted why AccessKind.write loc why.allowed)
   request_is_modeled saved (Req.persist f) _ why = inl (
-      keeps_privileged why.inside.attempt (f saved)
+      keeps_privileged why.inside.attempt tied.is_linux (f saved)
         (why.keeps _ (GetsTo.continues why.inside.gets Answers.saves)) saved why.kept)
   request_is_modeled _ (Req.changeTlb _) _ why = inl why.allowed
   request_is_modeled _ (Req.any _) _ _ = inl tt

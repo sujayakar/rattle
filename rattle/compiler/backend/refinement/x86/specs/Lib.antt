@@ -4,6 +4,7 @@
 -- What an x86-64 instruction does.
 
 pub mod Subset
+pub mod Kernel
 pub mod Instruction
 pub mod Processor
 pub mod Internal

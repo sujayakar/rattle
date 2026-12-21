@@ -1,0 +1,38 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a kernel in ring 0 sets up the processor before it runs compiled code.
+
+use X86.Base.Bits
+use X86.Base.Table
+from X86.Init use ◌#◌
+from X86.State.Mode use Regs-trapPending
+use X86.State.Mxcsr
+from X86.State.Regs use InterruptShadow, Regs
+use X86.State.Segment
+from X86.State.Segment use CodeSize, ring0
+from X86User.Machine.UserConfig use UserConfig
+from std.Bool use false, true, ◌||◌
+from std.Path use ◌≡◌
+
+pub record KernelMode (config : UserConfig) (r : Regs) : Type 0 where
+  pub ring_0 : r.cpl ≡ ring0
+  pub is_64_bit :
+      (r.cr0.pe ≡ true)
+      × (r.efer.lma ≡ true)
+      × (Segment.codeSize r.cs ≡ CodeSize.code64)
+      × (r.systemFlags.vm ≡ false)
+  pub copies_forward : r.flags.df ≡ false
+  -- SSE works, rounds to nearest, and masks its exceptions.
+  pub has_floats : (r.cr4.osfxsr ≡ true) × (r.cr0.em ≡ false) × (r.cr0.ts ≡ false)
+  pub has_default_floats : record r.mxcsr { raised = Table.const false } ≡ Mxcsr.initial
+  pub has_vectors : (r.cr4.osxsave ≡ config.osxsave) × (r.xcr0 ≡ config.xcr0)
+  -- Nothing traps, and no trap is owed.
+  pub has_no_traps : (r.systemFlags.tf ≡ false) × (r.systemFlags.ac ≡ false)
+  pub no_breakpoints : r.debug.dr7.enables ≡ 0 # 8
+  pub owes_nothing :
+      (r.interruptShadow ≡ InterruptShadow.none)
+      × (Regs-trapPending r ≡ false)
+  -- Shadow stacks, tracking of branches, pointer masking, virtual interrupts, and the rule that
+  -- keeps ring 0 out of the lower half of the addresses.
+  pub no_extensions : (r.cr4.cet || r.efer.uaie || r.cr4.pvi || r.cr4.lass) ≡ false

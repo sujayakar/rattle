@@ -43,7 +43,7 @@ mod _ {context : Sem.Env} {regs : Regs} where
   unfolding ◌>>=◌ Sem.pure Sem.regs Sem.startRegs Sem.cpu Sem.when Sem.raiseIf Sem.showsIf
       Sem.quirkIf Prog.bind BitVec.toNat BitVec.ofNat
 
-  mod _ (is_user : IsUserState regs) where
+  mod _ {in_ring_0 : Bool} (is_user : IsUserState in_ring_0 regs) where
     no_breakpoints : (kind : BreakpointKind)
         → kind ≢ BreakpointKind.off
         → Yields context regs (breakpoints kind) []
@@ -75,8 +75,8 @@ mod _ {context : Sem.Env} {regs : Regs} where
         simp ((no_breakpoints BreakpointKind.memory cc).out,
           (no_breakpoints BreakpointKind.port cc).out)
 
-  pub Yields-dialectOf : {start : Regs}
-      → IsUserState start
+  pub Yields-dialectOf : {in_ring_0 : Bool} {start : Regs}
+      → IsUserState in_ring_0 start
       → Yields context regs
           (dialectOf start)
           (user_dialect context.cpu (start.cr4.osxsave && start.xcr0.apx))
@@ -85,19 +85,21 @@ mod _ {context : Sem.Env} {regs : Regs} where
     out = simp (is_user.no_pointer_masking, is_user.is_long_mode);
   }
 
-  pub Yields-singleStep : {start : Regs} (instruction : Instr)
-      → IsUserState start
+  pub Yields-singleStep : {in_ring_0 : Bool} {start : Regs} (instruction : Instr)
+      → IsUserState in_ring_0 start
       → regs.systemFlags.tf ≡ false
       → Yields context regs (singleStep instruction start) tt
   unfolding singleStep Instr-stepTrap
   Yields-singleStep _ is_user still_off = record { out = simp (is_user.no_single_step, still_off) }
 
-  pub Yields-checkEndbranch : IsUserState context.start → Yields context regs checkEndbranch tt
+  pub Yields-checkEndbranch : {in_ring_0 : Bool}
+      → IsUserState in_ring_0 context.start
+      → Yields context regs checkEndbranch tt
   unfolding checkEndbranch Regs-awaitsEndbranch
   Yields-checkEndbranch is_user = record { out = simp is_user.no_branch_tracking }
 
-pub run_untracked : {context : Sem.Env}
-    → IsUserState context.start
+pub run_untracked : {in_ring_0 : Bool} {context : Sem.Env}
+    → IsUserState in_ring_0 context.start
     → (instruction : Instr) (regs : Regs)
     → run instruction context regs ≡ dispatch instruction context regs
 unfolding run

@@ -6,8 +6,8 @@
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.x86_processor.specs.Instruction use
     Attempt, Host, IsAllowed, IsOrdinary, MayResume, Registers, at_first, control_state, grants,
-    has_byte, is_access, is_code, is_kernel_entry, physical, registers_of, registers_with
-from Rattle.x86_processor.specs.Lemmas.Attempt use is_usual
+    has_byte, is_access, is_code, is_kernel_entry, physical, registers_of, registers_with, LinuxMode
+from Rattle.x86_processor.specs.Lemmas.Attempt use set_up_by_linux, usual_on_linux
 from Rattle.x86_processor.specs.Lemmas.Entry use enters
 from Rattle.x86_processor.specs.Lemmas.Fetching use IsFetching, code_read, starts_by_fetching
 from Rattle.x86_processor.specs.Lemmas.SystemCall use IsSystemCall
@@ -114,7 +114,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
   -- ## An attempt starts
 
   follows_beginning : (core : Fin (suc machine.config.lastCore)) (r : Regs) {resumes : Bool}
-      → IsOrdinary r.user × UserMode machine.config r.system × NothingPending r.hidden
+      → LinuxMode machine.config r
       → MayResume resumes r.user
       → now.tasks id ≡ Task.ready (registers_with resumes r.user)
       → (service : Option Service)
@@ -134,7 +134,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
               in_entry (record { registers = registers_with resumes r.user; bytes = current })
                 service asks is_entry
                 λ may_page _.
-                  new_attempt valid (code_has_rights valid) machine core r ordinary may current
+                  new_attempt valid (code_has_rights valid) machine core r (set_up_by_linux machine r tied.is_linux ordinary) may current
                     (λ _. toNat_lt _)
                     (λ address byte found.
                       tied.matches.ram address
@@ -143,7 +143,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
                     may_page))
             λ is_outside. InUserMode.is_fetching service asks is_outside ordinary.0 (
               starts_by_fetching (machine.config.cfg.cpu core) r
-                (is_usual r ordinary.1 ordinary.0 ordinary.2)
+                (usual_on_linux r ordinary.1 ordinary.0 ordinary.2)
                 (tied.emulates _ _ asks is_outside).0)))
         λ never. cc never
   follows_beginning core r {resumes} ordinary may is_task none asks =
@@ -173,7 +173,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         matches = tied.matches;
         becomes = stays_in_user_mode (InUserMode.is_running (
               in_instruction held.are_mapped λ _ _ may_page alone _.
-                starts_executing held alone core r ordinary may at_first
+                starts_executing held alone core r (set_up_by_linux machine r tied.is_linux ordinary) may at_first
                   (λ address. (alone.has_bytes address, λ _. refl)) may_page));
         on_retiring = λ never. never;
         on_commit = λ never. absurd (cc never);
@@ -194,7 +194,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       stands_still tied is_task tied.matches
         (stays_in_user_mode (InUserMode.is_running (
             in_instruction within λ rights bytes may_page alone _.
-              starts_executing (held_pages tied within) alone core r (ordinary, mode, settled) may
+              starts_executing (held_pages tied within) alone core r (set_up_by_linux machine r tied.is_linux (ordinary, mode, settled)) may
                 (retries rights bytes alone).0 (retries rights bytes alone).1 may_page)))
         λ never. cc never
 
@@ -213,7 +213,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
           (is_access request || has_fenced)
   entry_goes_on old effect is_entry =
       attempt_continues tied.has_pages.are_valid (code_has_rights tied.has_pages.are_valid) old
-        effect (enters old.attempt is_entry _ old.gets).1
+        effect (enters old.attempt tied.is_linux is_entry _ old.gets).1
         (λ address byte found.
           (old.attempt.has_image address byte (grind_qf only found) (grind_qf only found)).0)
         λ _ _ never. cc never
@@ -315,9 +315,9 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
                     subst⁻¹
                       (λ rest. Runs new_saved delayed rest (Task.ready (registers_of r.user)) true)
                       retired
-                      (after_last_access (stays_ordinary ended.attempt r kept)
-                        (stays_in_ring_3 ended.attempt r kept)
-                        (keeps_privileged ended.attempt r kept new_saved safe.0)))))
+                      (after_last_access (stays_ordinary ended.attempt tied.is_linux r kept)
+                        (stays_in_ring_3 ended.attempt tied.is_linux r kept)
+                        (keeps_privileged ended.attempt tied.is_linux r kept new_saved safe.0)))))
                 (λ _ never. cc never) (inl refl)
           | inr goes_further ↦
               let permitted =
@@ -391,7 +391,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         λ never. cc never
   follows_answer {request} _ _ true accesses (in_entry _ _ _ is_entry each) _ =
       let inside = each true λ _. refl in
-      absurd (grind_qf only ((enters inside.attempt is_entry _ inside.gets).2, accesses))
+      absurd (grind_qf only ((enters inside.attempt tied.is_linux is_entry _ inside.gets).2, accesses))
 
   -- ## An attempt ends
 
@@ -413,7 +413,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       let witness = (tied_is_sound tied).instruction _ _ is_task in
       let ended = each _ _ true witness.2 λ _. refl in
       let kept = (attempt_is_safe held witness.2 ended.retries ended.inside).1 in
-      (true, stays_in_ring_3 ended.inside.attempt r kept,
+      (true, stays_in_ring_3 ended.inside.attempt tied.is_linux r kept,
         takes_step tied (Label.advancing id) nothing (Task.ready (registers_of r.user)) is_task
           (TaskStep.retires nothing _ (nothing_can_act _ _) λ rights bytes alone.
             let own = each rights bytes true alone λ _. refl in
@@ -421,11 +421,11 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
               λ _. has_stepped held alone own.retries own.inside λ address. (own.tame address).1))
           (λ _. inl refl) tied.matches
           (stays_in_user_mode (is_between
-              (before_instruction (stays_ordinary ended.inside.attempt r kept) λ set. set)))
+              (before_instruction (stays_ordinary ended.inside.attempt tied.is_linux r kept) λ set. set)))
           (λ never. absurd (false≢true never)) (inl refl))
   follows_commit {saved} {r} _ is_task (in_entry cpu service asks is_entry each) =
       let inside = each true λ _. refl in
-      let entering = enters inside.attempt is_entry _ inside.gets in
+      let entering = enters inside.attempt tied.is_linux is_entry _ inside.gets in
       let second = toNat cpu.registers.rip + 1 in
       let in_code : is_code host.image second ≡ true = grind_qf only entering.1 in
       let low : toNat inside.attempt.start.rip < 2 ^ 47 =
@@ -499,14 +499,14 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
           (Thread.inKernel Pins-empty (K.enter slot saved.user (KernelEntry.fault fault)))
           real.mem
   follows_entry_fault {saved} activity fault cpu service inside is_task asks is_entry is_delay =
-      let entering = enters inside.attempt is_entry _ inside.gets in
+      let entering = enters inside.attempt tied.is_linux is_entry _ inside.gets in
       let same : registers_with cpu.registers.resumes saved.user ≡ cpu.registers =
         ap (λ (it : Regs). registers_with cpu.registers.resumes it.user) entering.0
         ∙ inside.attempt.has_registers in
       let may_resume : MayResume cpu.registers.resumes saved.user =
         subst⁻¹ (λ (it : Regs). MayResume cpu.registers.resumes it.user) entering.0
           inside.attempt.resumes in
-      let ordinary = stays_ordinary inside.attempt saved (ap control_state entering.0) in
+      let ordinary = stays_ordinary inside.attempt tied.is_linux saved (ap control_state entering.0) in
       let Goal = λ (it : Exception).
         IsFollowed tied false activity
           (Thread.inKernel Pins-empty (K.enter slot saved.user (KernelEntry.fault it))) real.mem in
@@ -543,7 +543,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       stands_still tied is_task tied.matches
         (enters_the_kernel (
           by_page_fault
-            (before_retry (stays_ordinary ended.inside.attempt saved safe.0) (λ set. set) within
+            (before_retry (stays_ordinary ended.inside.attempt tied.is_linux saved safe.0) (λ set. set) within
               λ rights bytes alone.
                 let own = each rights bytes true alone λ _. refl in
                 (will_retry held alone own, own.tame))

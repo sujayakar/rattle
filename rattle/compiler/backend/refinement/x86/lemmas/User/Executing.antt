@@ -6,7 +6,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌
 from Rattle.x86_processor.specs.Instruction use
     Host, IsOrdinary, IsSafe, MayResume, MayRun, Registers, Retries, Step, after_fault, at_first,
-    grants_read, grants_write, is_access, left_by, registers_of, registers_with
+    grants_read, grants_write, is_access, left_by, registers_of, registers_with, IsSetUp
 from Rattle.x86_processor.specs.Lemmas.User.Alone use
     Effect, HasRights, action_is_granted, atomic_is_permitted, attempt_continues, fenced,
     granted_is_readable, has_code_byte, loaded, new_attempt, nothing, stored, updated
@@ -161,7 +161,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {frame_
         ∙ alone.has_image address n found
 
     pub starts_executing : (core : Fin (suc machine.config.lastCore)) (r : Regs) {resumes : Bool}
-        → IsOrdinary r.user × UserMode machine.config r.system × NothingPending r.hidden
+        → IsSetUp machine r
         → MayResume resumes r.user
         → Retries machine host.image rights
             (record { registers = start; bytes = bytes })
@@ -170,12 +170,12 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {frame_
         → (may_page : Bool)
         → IsExecuting machine host.image frame_of rights start bytes log r may_page
             (Sem.run instructionCycle (machine.config.cfg.cpu core) r)
-    starts_executing core r ordinary may retries tame may_page = record {
+    starts_executing core r is_set_up may retries tame may_page = record {
       last = _;
       retries = retries;
       has_accessed = false;
       inside =
-          new_attempt valid alone_has_rights machine core r ordinary may (replayed log bytes)
+          new_attempt valid alone_has_rights machine core r is_set_up may (replayed log bytes)
             (λ address. (tame address).0) (tame_has_image tame) may_page;
       tame = tame;
       is_plain = λ never. absurd (false≢true never);

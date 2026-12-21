@@ -27,7 +27,7 @@ from std.Path use ap, fun_ext, refl, ◌∙◌, ◌≡◌
 mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs : Regs}
     {memory : Contents} where
   mod _ (represents : Represents view env core pc regs memory) where
-    pub Represents_is_user : IsUserState regs
+    pub Represents_is_user : IsUserState env.space.in_ring_0 regs
     Represents_is_user = IsUserState_of_fixed regs represents.same_fixed env.is_user
 
     pub Represents_same_system : regs.system ≡ env.start.system

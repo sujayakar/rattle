@@ -24,6 +24,7 @@ from X86.Std.BitVec use ext
 from native.Bits use test_bit_of_lt-two-pow, two-pow-le-two-pow
 from native.Nat use mod-eq_of_lt
 from std.Bool use false, true
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌∙◌, ◌≡◌
 
 -- ## One address
@@ -74,11 +75,12 @@ mod _ (regs : Regs) (address : Bits 64) (size : ℕ)
   in_order = omega (toNat-add-ofNat_of_lt address (size - 1) omega)
 
   pub not-lassViolation_of_low : (access : Access)
-      → Access-isUser access ≡ true
+      → (Access-isUser access ≡ true) ⊎ (regs.cr4.lass ≡ false)
       → lassViolation regs access address size ≡ false
   unfolding lassViolation wrongHalf
-  not-lassViolation_of_low access is_user =
+  not-lassViolation_of_low access (inl is_user) =
       grind_qf only (is_user, no_sign address in_order.0, no_sign last in_order.1)
+  not-lassViolation_of_low _ (inr is_off) = rw is_off
 
   pub flat_of_low : (segment : Seg) (kind : AccessKind)
       → start regs segment address ≡ address

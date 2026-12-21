@@ -62,7 +62,7 @@ OnlyAsks env IsAccess asks memory instruction regs =
 -- The operand is the aligned word at `first`, which the program may access in this way.
 pub record IsAlignedWord (env : Environment) (regs : Regs) (address : Address) (kind : AccessKind)
     (first : ℕ) (size : Size) : Type 0 where
-  pub is_user : IsUserState regs
+  pub is_user : IsUserState env.space.in_ring_0 regs
   pub is_flat : IsFlat address.seg
   pub is_at : toNat (offset_of address regs) ≡ first
   pub is_aligned : first % bytes size ≡ 0

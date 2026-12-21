@@ -5,8 +5,9 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.x86_processor.specs.Instruction use
-    Answers, Attempt, GetsTo, Host, IsAllowed, Progress, ReadsGate, Registers, Translates, beginning
-from Rattle.x86_processor.specs.Lemmas.Attempt use environment, granted, is_usual
+    Answers, Attempt, GetsTo, Host, IsAllowed, LinuxMode, Progress, ReadsGate, Registers, Translates, beginning
+from Rattle.x86_processor.specs.Lemmas.Attempt use
+    environment, granted, is_usual, linux_mode
 from RattleFunction.Processor use Cpu, Image, Rights
 from RattleX86Decoding.Decoding use user_dialect
 from RattleX86Execution.Environment use Environment, IsPaging as Raised, SavingWp, context_of
@@ -360,137 +361,141 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
   gate_is_refused true = is_refused (gate true) _ (refl, refl) λ _. inr (refl, refl)
   gate_is_refused false = is_refused (gate false) _ (refl, refl) λ _. inr (refl, refl)
 
-  abbrev usual : IsUserState attempt.start
-  usual = is_usual attempt.start attempt.is_ordinary.1 attempt.is_ordinary.0 attempt.is_ordinary.2
+  mod _ (is_linux : host.in_ring_0 ≡ false) where
+    abbrev mode : LinuxMode host.config attempt.start
+    mode = linux_mode host attempt.start is_linux attempt.is_set_up
 
-  mod _ (next : Bits 64) where
-    abbrev r : Regs
-    r = after_fetch attempt.start next
+    abbrev usual : IsUserState host.in_ring_0 attempt.start
+    usual = is_usual host attempt.start attempt.is_set_up
 
-    reads_gate : Faults (Delivery-readGate Interrupt-int3) r
-    unfolding Delivery-readGate Delivery-gateHalf SystemTable-read vector BitVec.toNat BitVec.ofNat
-    reads_gate =
-        let reads : (is_upper : Bool) (outside : Exception)
-            → Faults
-                (SystemTable-locate (TableRegister-table r.idtr) (gate_offset is_upper) 8
-                  AccessKind.read outside)
-                r =
-          λ is_upper outside.
-            faults_alike (locates_gate r attempt.is_ordinary.1 is_upper outside (context_of own))
-              (lifts {r = r} (λ _. ⊥) _ (gate_is_refused is_upper)) in
-        in_turn _
-          (faults_first _ (with_registers _ (faults_first _ (faults_first _ (reads false _)))))
-          (with_registers _ (faults_first _ (faults_first _ (reads true _))))
+    mod _ (next : Bits 64) where
+      abbrev r : Regs
+      r = after_fetch attempt.start next
 
-    raises_again : {later : Regs} (fault : Exception)
-        → IsFault fault
-        → Faults (Delivery.raiseDuring Interrupt-int3 fault) later
-    unfolding Delivery.raiseDuring Sem.raise Sem.lift Prog.bind
-    raises_again (Exception.pageFault _ _ _) is_fault = record { goes = is_fault }
-    raises_again _ (inl never) = absurd never
-    raises_again _ (inr never) = absurd never
+      reads_gate : Faults (Delivery-readGate Interrupt-int3) r
+      unfolding Delivery-readGate Delivery-gateHalf SystemTable-read vector BitVec.toNat BitVec.ofNat
+      reads_gate =
+          let reads : (is_upper : Bool) (outside : Exception)
+              → Faults
+                  (SystemTable-locate (TableRegister-table r.idtr) (gate_offset is_upper) 8
+                    AccessKind.read outside)
+                  r =
+            λ is_upper outside.
+              faults_alike (locates_gate r mode.1 is_upper outside (context_of own))
+                (lifts {r = r} (λ _. ⊥) _ (gate_is_refused is_upper)) in
+          in_turn _
+            (faults_first _ (with_registers _ (faults_first _ (faults_first _ (reads false _)))))
+            (with_registers _ (faults_first _ (faults_first _ (reads true _))))
 
-    enters_by_mode : Faults (Delivery.enterByMode Interrupt-int3) r
-    unfolding Delivery.enterByMode Delivery-enterLong
-    enters_by_mode =
-        let no_fred : r.cr4.fred ≡ false = grind_qf only attempt.is_ordinary.1.syscall in
-        with_registers _ (
-          rw (IsUserState-after_fetch usual next).is_long_mode (
-            with_registers _ (
-              subst⁻¹
-                (λ fred.
-                  Faults
-                    (if fred then Fred-enter Interrupt-int3 else Delivery-enterLong Interrupt-int3)
-                    r)
-                no_fred (with_registers _ (faults_first _ reads_gate)))))
+      raises_again : {later : Regs} (fault : Exception)
+          → IsFault fault
+          → Faults (Delivery.raiseDuring Interrupt-int3 fault) later
+      unfolding Delivery.raiseDuring Sem.raise Sem.lift Prog.bind
+      raises_again (Exception.pageFault _ _ _) is_fault = record { goes = is_fault }
+      raises_again _ (inl never) = absurd never
+      raises_again _ (inr never) = absurd never
 
-    no_host : (notice : GuestNotice) → Yields (context_of own) r (Sem.notifyHost notice) tt
-    unfolding Sem.notifyHost ◌>>=◌ Sem.regs Prog.bind Sem.when Sem.pure
-    no_host _ = record { out = rw attempt.is_ordinary.1.notGuest }
+      enters_by_mode : Faults (Delivery.enterByMode Interrupt-int3) r
+      unfolding Delivery.enterByMode Delivery-enterLong
+      enters_by_mode =
+          let no_fred : r.cr4.fred ≡ false = grind_qf only mode.1.syscall in
+          with_registers _ (
+            rw (IsUserState-after_fetch usual next).is_long_mode (
+              with_registers _ (
+                subst⁻¹
+                  (λ fred.
+                    Faults
+                      (if fred then Fred-enter Interrupt-int3 else Delivery-enterLong Interrupt-int3)
+                      r)
+                  no_fred (with_registers _ (faults_first _ reads_gate)))))
 
-    delivers : Faults (Delivery.enter Interrupt-int3) r
-    unfolding Delivery.enter Sem.onFault
-    delivers = with_registers _ (
-        after _ (no_host _) (
-          faults_first _ (
-            binds (tries (faults_first _ enters_by_mode))
-              (elim [ inl fault ↦ λ _. raises_again fault | inr _ ↦ λ _ never. absurd never ]))))
+      no_host : (notice : GuestNotice) → Yields (context_of own) r (Sem.notifyHost notice) tt
+      unfolding Sem.notifyHost ◌>>=◌ Sem.regs Prog.bind Sem.when Sem.pure
+      no_host _ = record { out = rw mode.1.notGuest }
 
-    nothing_is_due : Regs-trapDue r ≡ false
-    unfolding x86_user-specs-Proofs-Unfold-all
-    nothing_is_due = λ i. Regs-trapDue (record r {
-      hidden = attempt.is_ordinary.2 i;
-      debug.dr7.enables = attempt.is_ordinary.1.noBreakpoints i;
-    })
+      delivers : Faults (Delivery.enter Interrupt-int3) r
+      unfolding Delivery.enter Sem.onFault
+      delivers = with_registers _ (
+          after _ (no_host _) (
+            faults_first _ (
+              binds (tries (faults_first _ enters_by_mode))
+                (elim [ inl fault ↦ λ _. raises_again fault | inr _ ↦ λ _ never. absurd never ]))))
 
-    holds_no_causes : Yields (context_of own) r dropHeldCauses tt
-    unfolding dropHeldCauses ◌>>=◌ Sem.regs Prog.bind Sem.when Sem.pure
-    holds_no_causes = record { out = rw nothing_is_due }
+      nothing_is_due : Regs-trapDue r ≡ false
+      unfolding x86_user-specs-Proofs-Unfold-all
+      nothing_is_due = λ i. Regs-trapDue (record r {
+        hidden = mode.2 i;
+        debug.dr7.enables = mode.1.noBreakpoints i;
+      })
 
-    may_drain : (choice : Choice) (rest : Unit {0} → Sem (Unit {0}))
-        → Faults (rest tt) r
-        → Faults (◌>>=◌ (Sem.unlessShown choice (fence Fence.drain)) rest) r
-    unfolding Sem.unlessShown fence Sem.ask Sem.shows Sem.lift Prog.shows Prog.request Prog.bind
-        ◌>>=◌ Sem.when Sem.pure
-    may_drain _ _ faults = record {
-      goes = (refl, λ _. tt,
-          elim [ true ↦ λ _. faults.goes | false ↦ λ _. (refl, λ _. tt, λ _ _. faults.goes) ]);
-    }
+      holds_no_causes : Yields (context_of own) r dropHeldCauses tt
+      unfolding dropHeldCauses ◌>>=◌ Sem.regs Prog.bind Sem.when Sem.pure
+      holds_no_causes = record { out = rw nothing_is_due }
 
-    executes : Faults (Instr.run int3) r
-    unfolding Instr.run Instr.isBranchTarget Instr.dispatch ExecUnit.Instr-unit ExecUnit.enter
-        Instr.exec Far.run softwareInterrupt reportDebug Sem.when Sem.pure
-    executes = with_registers _ (
-        faults_later (record {
-          goes = faults_later (record {
-            goes =
-                may_drain _ _ (faults_later (record { goes = after _ holds_no_causes delivers }));
-          });
-        }))
+      may_drain : (choice : Choice) (rest : Unit {0} → Sem (Unit {0}))
+          → Faults (rest tt) r
+          → Faults (◌>>=◌ (Sem.unlessShown choice (fence Fence.drain)) rest) r
+      unfolding Sem.unlessShown fence Sem.ask Sem.shows Sem.lift Prog.shows Prog.request Prog.bind
+          ◌>>=◌ Sem.when Sem.pure
+      may_drain _ _ faults = record {
+        goes = (refl, λ _. tt,
+            elim [ true ↦ λ _. faults.goes | false ↦ λ _. (refl, λ _. tt, λ _ _. faults.goes) ]);
+      }
 
-  -- ## Fetching it
+      executes : Faults (Instr.run int3) r
+      unfolding Instr.run Instr.isBranchTarget Instr.dispatch ExecUnit.Instr-unit ExecUnit.enter
+          Instr.exec Far.run softwareInterrupt reportDebug Sem.when Sem.pure
+      executes = with_registers _ (
+          faults_later (record {
+            goes = faults_later (record {
+              goes =
+                  may_drain _ _ (faults_later (record { goes = after _ holds_no_causes delivers }));
+            });
+          }))
 
-  skips_fetch : {A : Type 0} {rest tree : Prog A}
-      → TreeLeadsTo own attempt.contents rest tree
-      → Goes (λ _. ⊥) rest
-      → Goes (λ _. ⊥) tree
-  skips_fetch (TreeLeadsTo.arrives same) faults = rw same faults
-  skips_fetch (TreeLeadsTo.pages {kind} may paged) _ = inl (granted attempt kind _ may, paged)
-  skips_fetch (TreeLeadsTo.translates allowed later) faults =
-      (refl, λ _. inl allowed, λ found says. skips_fetch (later found says) faults)
-  skips_fetch (TreeLeadsTo.fetches allowed later) faults =
-      (refl, λ _. allowed, λ _ says. rw says (skips_fetch later faults))
+    -- ## Fetching it
 
-  changes_nothing :
-      {saved new_saved : Regs} {contents new_contents : Contents} {request : Req}
-      {answer : Req-Ans request}
-      → Answers attempt saved contents request answer new_saved new_contents
-      → is_harmless request ≡ true
-      → saved ≡ attempt.start
-      → contents ≡ attempt.contents
-      → (new_saved ≡ attempt.start) × (new_contents ≡ attempt.contents) × IsReply request answer
-  changes_nothing (Answers.translates says) _ is_saved same = (is_saved, same, says)
-  changes_nothing (Answers.fetches {loc}) _ is_saved same =
-      (is_saved, same, ap (λ it. some (List.map (Table.get it) loc)) same)
-  changes_nothing (Answers.picks _) _ is_saved same = (is_saved, same, tt)
-  changes_nothing (Answers.chooses _) _ is_saved same = (is_saved, same, tt)
-  changes_nothing Answers.fences _ is_saved same = (is_saved, same, tt)
-  changes_nothing _ never _ _ = absurd (false≢true never)
+    skips_fetch : {A : Type 0} {rest tree : Prog A}
+        → TreeLeadsTo own attempt.contents rest tree
+        → Goes (λ _. ⊥) rest
+        → Goes (λ _. ⊥) tree
+    skips_fetch (TreeLeadsTo.arrives same) faults = rw same faults
+    skips_fetch (TreeLeadsTo.pages {kind} may paged) _ = inl (granted attempt kind _ may, paged)
+    skips_fetch (TreeLeadsTo.translates allowed later) faults =
+        (refl, λ _. inl allowed, λ found says. skips_fetch (later found says) faults)
+    skips_fetch (TreeLeadsTo.fetches allowed later) faults =
+        (refl, λ _. allowed, λ _ says. rw says (skips_fetch later faults))
 
-  mod _ {end : ℕ} (is_at : IsAt own attempt.start attempt.contents int3 end) where
-    starts_well : Goes (λ _. ⊥) (beginning attempt).rest
-    unfolding Sem.run
-    starts_well =
-        let (next, _, leads) = LeadsTo-instructionCycle usual is_at in
-        let runs = faults_first (λ _. Cycle.singleStep int3 attempt.start) (executes next) in
-        goes_on (λ _. ⊥) (λ _. ⊥) _ (λ _ never. absurd never) _ (skips_fetch leads.out runs.goes)
+    changes_nothing :
+        {saved new_saved : Regs} {contents new_contents : Contents} {request : Req}
+        {answer : Req-Ans request}
+        → Answers attempt saved contents request answer new_saved new_contents
+        → is_harmless request ≡ true
+        → saved ≡ attempt.start
+        → contents ≡ attempt.contents
+        → (new_saved ≡ attempt.start) × (new_contents ≡ attempt.contents) × IsReply request answer
+    changes_nothing (Answers.translates says) _ is_saved same = (is_saved, same, says)
+    changes_nothing (Answers.fetches {loc}) _ is_saved same =
+        (is_saved, same, ap (λ it. some (List.map (Table.get it) loc)) same)
+    changes_nothing (Answers.picks _) _ is_saved same = (is_saved, same, tt)
+    changes_nothing (Answers.chooses _) _ is_saved same = (is_saved, same, tt)
+    changes_nothing Answers.fences _ is_saved same = (is_saved, same, tt)
+    changes_nothing _ never _ _ = absurd (false≢true never)
 
-    pub breaks : (now : Progress)
-        → GetsTo attempt now
-        → (now.saved ≡ attempt.start) × (now.contents ≡ attempt.contents) × Goes (λ _. ⊥) now.rest
-    breaks _ GetsTo.begins = (refl, refl, starts_well)
-    breaks _ (GetsTo.continues before answers) =
-        let (is_saved, is_unchanged, goes) = breaks _ before in
-        let (still_saved, still_unchanged, is_reply) =
-          changes_nothing answers goes.0 is_saved is_unchanged in
-        (still_saved, still_unchanged, goes.2 _ is_reply)
+    mod _ {end : ℕ} (is_at : IsAt own attempt.start attempt.contents int3 end) where
+      starts_well : Goes (λ _. ⊥) (beginning attempt).rest
+      unfolding Sem.run
+      starts_well =
+          let (next, _, leads) = LeadsTo-instructionCycle usual is_at in
+          let runs = faults_first (λ _. Cycle.singleStep int3 attempt.start) (executes next) in
+          goes_on (λ _. ⊥) (λ _. ⊥) _ (λ _ never. absurd never) _ (skips_fetch leads.out runs.goes)
+
+      pub breaks : (now : Progress)
+          → GetsTo attempt now
+          → (now.saved ≡ attempt.start) × (now.contents ≡ attempt.contents) × Goes (λ _. ⊥) now.rest
+      breaks _ GetsTo.begins = (refl, refl, starts_well)
+      breaks _ (GetsTo.continues before answers) =
+          let (is_saved, is_unchanged, goes) = breaks _ before in
+          let (still_saved, still_unchanged, is_reply) =
+            changes_nothing answers goes.0 is_saved is_unchanged in
+          (still_saved, still_unchanged, goes.2 _ is_reply)

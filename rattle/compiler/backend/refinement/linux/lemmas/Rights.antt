@@ -107,7 +107,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)}
       let inside = each true λ _. refl in
       granted_has_right (code_has_rights tied.has_pages.are_valid) access.kind _ (
         entering_is_granted is_user inside.attempt needs
-          (enters inside.attempt is_entry _ inside.gets))
+          (enters inside.attempt tied.is_linux is_entry _ inside.gets))
   has_that_right _ _ needs (InUserMode.is_running (after_last_access _ _ _)) = elim needs [ ]
   has_that_right _ _ needs (InUserMode.is_fetching _ _ _ _ fetching) =
       absurd (is_data (fetching_needs_code needs fetching))

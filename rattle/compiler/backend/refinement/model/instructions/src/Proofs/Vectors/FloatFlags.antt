@@ -42,7 +42,7 @@ zip-map :
 zip-map _ [] = refl
 zip-map f (_ ∷ rest) = rw (zip-map f rest)
 
-mod _ {regs : Regs} (is_user : IsUserState regs) where
+mod _ {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs) where
   pub IsUserState-default_controls : regs.mxcsr ≡ default_controls regs.mxcsr
   unfolding Mxcsr.initial
   IsUserState-default_controls =
@@ -60,8 +60,9 @@ mod _ {regs : Regs} (is_user : IsUserState regs) where
       rw (all_masked rest, ap (λ (it : Mxcsr). it.masked) IsUserState-default_controls)
 
 mod _ {env : Environment} {regs : Regs} {memory : Contents} where
-  pub Wp-raiseSimdExceptions : {raised : List FloatException} {Then : Post Unit}
-      → IsUserState regs
+  pub Wp-raiseSimdExceptions :
+      {in_ring_0 : Bool} {raised : List FloatException} {Then : Post Unit}
+      → IsUserState in_ring_0 regs
       → ((flags : FloatExceptions) → Then tt (with_raised regs flags) memory)
       → Wp env (raiseSimdExceptions raised Rounding.mxcsr) regs memory Then
   unfolding raiseSimdExceptions Mxcsr.flagging

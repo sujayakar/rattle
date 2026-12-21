@@ -18,6 +18,7 @@ from Rattle.x64_refinement.specs.Instructions use Instruction, Register, Rsp
 from Rattle.x64_refinement.specs.Lemmas.Activation use runner_of
 from Rattle.x86_processor.specs.Instruction use
     Host, IsAllowed, MayRun, Registers, Step, control_state, is_kernel_entry, retires
+from Rattle.x86_processor.specs.Lemmas.Attempt use is_usual
 from RattleDenotation.Operations use
     Builtin, BuiltinAnswer, Invocation, abort, fence, for_frame, on_memory, on_world, plain, reserve
 from RattleDenotation.Program use tree_for
@@ -58,9 +59,10 @@ pub keeps_direction : (host : Host) (image : Image) (rights : Rights) (cpu after
     → Step host image rights cpu after
     → after.registers.flags.df ≡ false
 unfolding MayRun control_state
-keeps_direction _ _ _ _ _ may_run (retires {last} attempt now r retries gets is_done) =
+keeps_direction host _ _ _ _ may_run (retires {last} attempt now r retries gets is_done) =
     let kept = subst (IsAllowed attempt) is_done (may_run.1 last attempt now retries gets).1 in
-    ap (λ (it : Regs). it.user.flags.df) kept ∙ attempt.is_ordinary.0.copies_forward
+    ap (λ (it : Regs). it.user.flags.df) kept
+    ∙ (is_usual host attempt.start attempt.is_set_up).copies_forward
 
 -- It can only reserve its frame, fence, store, overflow or return.
 abbrev pub IsQuiet : Thread → Type 0

@@ -234,6 +234,7 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
   pub record IsTied {I : Interface} {κ : Type 0} (K : Kernel I κ) (real : UserMachine I κ)
       (frame_of : ℕ → ℕ) (is_spare : ℕ → Bool) (seat : ℕ → Option ThreadId)
       (now : Process (x86 machine abi)) (slot : ℕ) (id : ThreadId) : Type 0 where
+    pub is_linux : machine.in_ring_0 ≡ false
     pub is_running : now.ended ≡ none
     pub seated : seat slot ≡ some id
     pub has_pages : HasPages (K.space real.kernel) (pages_of frame_of is_spare now.mapped)

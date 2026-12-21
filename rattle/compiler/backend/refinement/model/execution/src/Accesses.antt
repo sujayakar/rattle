@@ -14,7 +14,7 @@ from X86.State.Translation use AccessKind
 -- The segment and offset name `size` bytes at `address`, which user code may access in this way.
 pub record CanAccess (env : Environment) (regs : Regs) (segment : Seg) (offset : Bits 64)
     (kind : AccessKind) (address size : ℕ) : Type 0 where
-  pub is_user : IsUserState regs
+  pub is_user : IsUserState env.space.in_ring_0 regs
   pub is_flat : IsFlat segment
   pub is_at : toNat offset ≡ address
   pub not_empty : 0 < size

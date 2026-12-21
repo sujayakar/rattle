@@ -6,7 +6,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.x86_processor.specs.Instruction use
     Answers, GetsTo, Host, IsAccess, IsAllowed, IsGranted, IsOrdinary, MayResume, ReadsGate,
-    Registers, grants, grants_write, is_access, is_code, location, physical, registers_with
+    Registers, grants, grants_write, is_access, is_code, location, physical, registers_with, IsSetUp
 from Rattle.x86_processor.specs.Lemmas.User.Matches use
     AreValid, IsPatchFor, Pages, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Memory use is_string, patch_is_written
@@ -169,7 +169,7 @@ mod _ {pages : Pages} (valid : AreValid pages) where
   mod _ {rights : Rights} (fits : HasRights pages rights) where
     pub new_attempt :
         (machine : Host) (core : Fin (suc machine.config.lastCore)) (r : Regs) {resumes : Bool}
-        → IsOrdinary r.user × UserMode machine.config r.system × NothingPending r.hidden
+        → IsSetUp machine r
         → MayResume resumes r.user
         → (current : ℕ → ℕ) → ((address : ℕ) → current address < 256)
         → Holds current (code_bytes pages.image)
@@ -179,7 +179,7 @@ mod _ {pages : Pages} (valid : AreValid pages) where
             current r may_page
             (Sem.run instructionCycle (machine.config.cfg.cpu core) r)
             false
-    new_attempt machine core r ordinary may_resume current small has_image may_page =
+    new_attempt machine core r is_set_up may_resume current small has_image may_page =
         let made = contents_for current small in
         record {
           attempt = record {
@@ -187,7 +187,7 @@ mod _ {pages : Pages} (valid : AreValid pages) where
             start = r;
             has_registers = refl;
             resumes = may_resume;
-            is_ordinary = ordinary;
+            is_set_up = is_set_up;
             may_page = may_page;
             frame_of = pages.frame_of;
             contents = made.0;

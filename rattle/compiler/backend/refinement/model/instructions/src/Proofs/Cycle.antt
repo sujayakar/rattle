@@ -113,7 +113,7 @@ mod _ {env : Environment} {regs : Regs} {memory : Contents} {instruction : Instr
   pub SavingWp-instructionCycle :
       {Faults : Exception → Regs → Contents → Type 0} {saved : Regs}
       {Then : Unit → Regs → Regs → Contents → Type 0}
-      → IsUserState regs
+      → IsUserState env.space.in_ring_0 regs
       → CanPage env memory
       → IsAt env regs memory instruction end
       → OnlyPages env Faults saved

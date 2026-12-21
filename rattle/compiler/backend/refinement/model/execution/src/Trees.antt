@@ -10,7 +10,7 @@ from X86.Base.Address use Bytes-loc, Contents, Contents-read, Contents-write, Lo
 from X86.Base.Bits use Bits
 use X86.Base.Table
 from X86.Config.Profile use Profile, allows
-from X86.Init use false, some, true, ◌≡◌
+from X86.Init use Bool, !◌, false, some, true, ◌≡◌
 from X86.Machine.Memory use RmwKind, StoreKind
 from X86.Machine.Prog use Exit, Prog
 from X86.Machine.Request use Req, Req-Ans
@@ -23,6 +23,7 @@ from std.List use map
 -- What a tree may ask for, and how the machine may answer.
 pub record Space : Type 1 where
   pub profile : Profile
+  pub in_ring_0 : Bool
   pub Translates : Bits 64 → Access → Translation → Type 0
   pub MayTranslate : Bits 64 → AccessKind → Type 0
   pub IsReadable : PAddr → Type 0
@@ -39,13 +40,13 @@ abbrev pub IsOrdered : StoreKind → Type 0
 IsOrdered StoreKind.nonTemporal = ⊥
 IsOrdered _ = Unit
 
--- The request is one that user code makes, and stays inside the space.
+-- The request is one that compiled code makes, and stays inside the space.
 abbrev pub Allows : Space → Req → Type 0
 Allows _ (Req.any _) = Unit
 Allows _ (Req.choice _) = Unit
 Allows _ (Req.fence _) = Unit
 Allows space (Req.translate address access) =
-    (Access-isUser access ≡ true)
+    (Access-isUser access ≡ ! space.in_ring_0)
     × (Access-isShadow access ≡ false)
     × space.MayTranslate address access.kind
 Allows space (Req.fetch places) = Every places space.IsExecutable

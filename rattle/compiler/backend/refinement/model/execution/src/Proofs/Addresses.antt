@@ -11,13 +11,13 @@ from RattleX86Execution.Proofs.User use IsUserState-addressWidth, IsUserState-in
 from RattleX86Execution.Proofs.Yields use
     Yields-attempt, Yields-bind, Yields-lift, Yields-pure, Yields-regs, Yields-when,
     Yields-when_false
-from RattleX86Execution.User use IsFlat, IsUserState, Yields, user_access
+from RattleX86Execution.User use IsFlat, IsUserState, Yields, own_access
 from RattleX86Words.Proofs.Addresses use flat_of_low, not-lassViolation_of_low
 from RattleX86Words.Proofs.Words use zero-add, zext_self
 from X86.Base.Address use Size32Up-wrap
 from X86.Base.Bits use Bits, toNat
 from X86.Base.Size use Size32Up
-from X86.Init use false, true, ◌#◌, ◌==◌, ◌||◌
+from X86.Init use Bool, !◌, false, if◌then◌else◌, true, ◌#◌, ◌==◌, ◌||◌
 use X86.Machine.Prog
 use X86.Sem.Access
 from X86.Sem.BusLock use crossesLine, noteBusLock
@@ -27,8 +27,9 @@ use X86.Sem.Sem
 from X86.Sem.Sem use Sem
 use X86.Sem.Stack
 from X86.State.Regs use Regs, Seg, eqSeg
-from X86.State.Translation use Access-isUser, AccessKind
+from X86.State.Translation use Access-isUser, AccessKind, Privilege
 from std.Bool use and-false
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, ◌≡◌
 
 pub wrap-b64 : (address : Bits 64) → Size32Up-wrap Size32Up.b64 address ≡ address
@@ -43,8 +44,8 @@ unfolding Segmentation.longModeBase
 has_no_base _ IsFlat.cs = (refl, refl)
 has_no_base _ _ = (refl, refl)
 
-pub start_of_IsFlat : {regs : Regs} {segment : Seg}
-    → IsUserState regs
+pub start_of_IsFlat : {in_ring_0 : Bool} {regs : Regs} {segment : Seg}
+    → IsUserState in_ring_0 regs
     → IsFlat segment
     → (offset : Bits 64) → Segmentation.start regs segment offset ≡ offset
 unfolding Segmentation.start
@@ -53,13 +54,38 @@ start_of_IsFlat {regs} is_user is_flat offset =
         (has_no_base regs is_flat).0)
       (zero-add offset)
 
-mod _ {context : Sem.Env} {regs : Regs} (is_user : IsUserState regs) where
+-- The checks take the privilege from the current level and from AC, which is off.
+own_privilege : (in_ring_0 in_user_mode ac : Bool)
+    → in_user_mode ≡ ! in_ring_0
+    → ac ≡ false
+    → (if in_user_mode then Privilege.user else Privilege.supervisor ac)
+      ≡ (if in_ring_0 then Privilege.supervisor false else Privilege.user)
+own_privilege true _ _ in_ring is_off = rw (in_ring, is_off)
+own_privilege false _ _ in_ring _ = rw in_ring
+
+pub own_access_is_own :
+    (in_ring_0 : Bool) (kind : AccessKind) → Access-isUser (own_access in_ring_0 kind) ≡ ! in_ring_0
+unfolding Access-isUser
+own_access_is_own true _ = refl
+own_access_is_own false _ = refl
+
+may_use_low : (in_ring_0 separates : Bool) (kind : AccessKind)
+    → (in_ring_0 ≡ true → separates ≡ false)
+    → (Access-isUser (own_access in_ring_0 kind) ≡ true) ⊎ (separates ≡ false)
+unfolding Access-isUser
+may_use_low true _ _ is_off = inr (is_off refl)
+may_use_low false _ _ _ = inl refl
+
+mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs)
+    where
   pub Yields-programAccess :
-      (kind : AccessKind) → Yields context regs (Access.programAccess kind) (user_access kind)
+      (kind : AccessKind) → Yields context regs (Access.programAccess kind) (own_access in_ring_0 kind)
   unfolding Access.programAccess
   Yields-programAccess _ =
       Yields-bind Yields-regs
-        (Yields-pure (rw (IsUserState-addressWidth is_user, is_user.in_user_mode)))
+        (Yields-pure (
+          rw (IsUserState-addressWidth is_user,
+              own_privilege in_ring_0 _ _ is_user.in_ring is_user.no_alignment_check)))
 
   pub Yields-checkAlignment :
       (address : Bits 64) (size : ℕ) → Yields context regs (Access.checkAlignment address size) tt
@@ -72,7 +98,8 @@ mod _ {context : Sem.Env} {regs : Regs} (is_user : IsUserState regs) where
       → Yields context regs (Access.checkLass segment address size kind) tt
   unfolding Access.checkLass Sem.raiseIf Access-isUser
   Yields-checkLass _ address size kind ends_low =
-      let passes = not-lassViolation_of_low regs address size ends_low (user_access kind) refl in
+      let passes = not-lassViolation_of_low regs address size ends_low (own_access in_ring_0 kind)
+          (may_use_low in_ring_0 regs.cr4.lass kind is_user.no_address_separation) in
       Yields-bind (Yields-programAccess kind) (Yields-bind Yields-regs (Yields-when_false passes _))
 
   skipping : {A : Type 0} {check : Sem Unit} {rest : Sem A} {result : A}

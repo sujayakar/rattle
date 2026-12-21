@@ -8,7 +8,7 @@ from RattleLemmas.Memory use can_fetch
 from RattleX86Decoding.Decoding use Decodes
 from RattleX86Execution.Environment use Environment, HasBytes, context_of, permits
 from RattleX86Execution.Trees use Allows
-from RattleX86Execution.User use user_access
+from RattleX86Execution.User use own_access
 from X86.Base.Address use Contents, Loc
 from X86.Base.Bits use Bits, Byte, toNat
 use X86.Base.Table
@@ -55,7 +55,7 @@ pub data TreeLeadsTo {A : Type 0} (env : Environment) (memory : Contents) (rest 
       → permits kind (env.permissions (toNat address)) ≡ true
       → env.MayPage
       → TreeLeadsTo env memory rest
-          (Prog.exit (Exit.raise (Exception.pageFault address (user_access kind) cause)))
+          (Prog.exit (Exit.raise (Exception.pageFault address (own_access env.space.in_ring_0 kind) cause)))
   translates : {address : Bits 64} {access : Access} {next : Translation → Prog A}
       → Allows env.space (Req.translate address access)
       → ((found : Translation)

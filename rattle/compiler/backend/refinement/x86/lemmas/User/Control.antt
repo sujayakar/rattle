@@ -4,8 +4,8 @@
 -- What follows for registers that keep an attempt's control state.
 
 from Rattle.x86_processor.specs.Instruction use
-    Attempt, Host, IsOrdinary, KeepsControl, Registers, control_state
-from Rattle.x86_processor.specs.Lemmas.Attempt use is_in_user_mode
+    Attempt, Host, IsOrdinary, KeepsControl, Registers, control_state, LinuxMode
+from Rattle.x86_processor.specs.Lemmas.Attempt use is_in_user_mode, linux_mode
 from Rattle.x86_processor.specs.Lemmas.ModelFacts use control_covers_privileged
 from RattleFunction.Processor use Cpu, Image, Rights
 from X86.Base.Bits use Bits
@@ -15,7 +15,7 @@ from X86.State.Regs use Regs
 from X86User.Machine.Entry use NothingPending, nullDataSegments
 from X86User.Machine.Modelled use PrivilegedUnchanged
 from X86User.Machine.UserConfig use UserMode
-from std.Bool use true
+from std.Bool use true, false
 from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 blanked_is_ordinary : (r : Regs) → IsOrdinary r.user → IsOrdinary (control_state r).user
@@ -32,17 +32,21 @@ unfolding control_state canonical
 canonical_ignores_user r address = refl
 
 mod _ {machine : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
-    (attempt : Attempt machine image rights cpu) (r : Regs) (kept : KeepsControl attempt r) where
+    (attempt : Attempt machine image rights cpu) (is_linux : machine.in_ring_0 ≡ false) (r : Regs)
+    (kept : KeepsControl attempt r) where
+  abbrev mode : LinuxMode machine.config attempt.start
+  mode = linux_mode machine attempt.start is_linux attempt.is_set_up
+
   pub stays_ordinary : IsOrdinary r.user
   stays_ordinary = ordinary_if_blanked r (
       subst⁻¹ (λ (it : Regs). IsOrdinary it.user) kept
-        (blanked_is_ordinary attempt.start attempt.is_ordinary.0))
+        (blanked_is_ordinary attempt.start mode.0))
 
   pub stays_in_ring_3 : Regs-inUserMode r ≡ true
   unfolding control_state
   stays_in_ring_3 =
       is_in_user_mode r
-        (subst⁻¹ (λ (it : Regs). UserMode machine.config it.system) kept attempt.is_ordinary.1)
+        (subst⁻¹ (λ (it : Regs). UserMode machine.config it.system) kept mode.1)
 
   pub stays_canonical : (address : Bits 64) → canonical r address ≡ canonical attempt.start address
   stays_canonical address =
@@ -54,4 +58,4 @@ mod _ {machine : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
   unfolding control_state
   keeps_privileged saved also_kept =
       control_covers_privileged saved r (kept ∙ sym also_kept) stays_ordinary
-        (subst⁻¹ (λ (it : Regs). NothingPending it.hidden) kept attempt.is_ordinary.2)
+        (subst⁻¹ (λ (it : Regs). NothingPending it.hidden) kept mode.2)

@@ -78,7 +78,7 @@ mod _ (old new : Image) (same : code_bytes new ≡ code_bytes old) where
         start = attempt.start;
         has_registers = attempt.has_registers;
         resumes = attempt.resumes;
-        is_ordinary = attempt.is_ordinary;
+        is_set_up = attempt.is_set_up;
         may_page = attempt.may_page;
         frame_of = attempt.frame_of;
         contents = attempt.contents;

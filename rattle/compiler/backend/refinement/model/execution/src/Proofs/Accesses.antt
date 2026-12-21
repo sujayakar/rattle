@@ -30,7 +30,7 @@ from RattleX86Execution.Proofs.Yields use
     Yields-bind, Yields-cpu, Yields-pure, Yields-regs, Yields-when, bind_of_Yields
 from RattleX86Execution.Sharing use Finds, PagesOr, StoresAll, read_only
 from RattleX86Execution.Trees use IsOrdered
-from RattleX86Execution.User use Yields, user_access
+from RattleX86Execution.User use Yields, own_access
 from RattleX86Words.Lists use Every
 from RattleX86Words.Proofs.Lanes use lane-lane, lane-zext
 from RattleX86Words.Proofs.Numbers use two-pow-bytes
@@ -85,7 +85,7 @@ mod _ {context : Sem.Env} {regs : Regs} where
           CanAccess env regs segment offset AccessKind.read address size
           → RunsTree
               (Access.loadAt atomicity segment offset width)
-              (Physical.loadLinear context.cpu atomicity (user_access AccessKind.read) offset width)
+              (Physical.loadLinear context.cpu atomicity (own_access env.space.in_ring_0 AccessKind.read) offset width)
       unfolding Access.loadAt
       RunsTree-loadAt access = rw has_size (
           bind_of_Yields (Yields-CanAccess access) _
@@ -96,7 +96,7 @@ mod _ {context : Sem.Env} {regs : Regs} where
           → CanAccess env regs segment offset AccessKind.write address size
           → RunsTree (Access.storeAt atomicity kind segment offset value) (
               Physical.storeLinear context.cpu atomicity kind
-                (user_access AccessKind.write)
+                (own_access env.space.in_ring_0 AccessKind.write)
                 offset value)
       unfolding Access.storeAt
       RunsTree-storeAt _ _ access = rw has_size (
@@ -256,7 +256,7 @@ mod _ {env : Environment} {regs : Regs} {memory : Contents} {bytes : ℕ → ℕ
         → CanAccess env regs segment offset AccessKind.read first size
         → CanPage env memory
         → Finds env read_only memory
-            (Physical.loadLinear env.cpu atomicity (user_access AccessKind.read) offset width)
+            (Physical.loadLinear env.cpu atomicity (own_access env.space.in_ring_0 AccessKind.read) offset width)
             (◌≡ ofNat width (load_bytes bytes size first))
     Finds-CanAccess {offset} access =
         Finds-loadLinear has_bytes access.permitted env.cpu atomicity width offset omega
@@ -335,7 +335,7 @@ mod _ {env : Environment} {regs : Regs} {memory : Contents} {bytes : ℕ → ℕ
           → ((index : ℕ) → index < size → toNat (lane value 8 index) ≡ goal (first + index))
           → StoresAll env is_written goal first size
               (Physical.storeLinear env.cpu atomicity kind
-                (user_access AccessKind.write)
+                (own_access env.space.in_ring_0 AccessKind.write)
                 offset value)
               memory
       StoresAll-CanAccess {offset} goal value access can_fault is_listed are_final =

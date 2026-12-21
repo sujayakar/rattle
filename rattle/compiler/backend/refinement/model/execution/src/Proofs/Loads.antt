@@ -16,7 +16,7 @@ from RattleX86Execution.Proofs.Sharing use
 from RattleX86Execution.Proofs.Tearing use
     Covers-append, Covers_congr, Finds-linearPieces, Finds-shuffle, Finds-split
 from RattleX86Execution.Sharing use Finds, asks, read_only
-from RattleX86Execution.User use user_access
+from RattleX86Execution.User use own_access
 from RattleX86Words.Proofs.Bits use
     bit-lane, bit-ofNat, bit-or, bit-shl, bit-zero, bit-zext, same_bits
 from RattleX86Words.Proofs.Lanes use eq-ofLanes
@@ -175,7 +175,7 @@ mod _ {env : Environment} {memory : Contents} {bytes : ℕ → ℕ}
         → size ≤ 4096
         → CanPage env memory
         → Finds env read_only memory
-            (loadLinear cpu atomicity (user_access kind) linear width)
+            (loadLinear cpu atomicity (own_access env.space.in_ring_0 kind) linear width)
             (◌≡ ofNat width (load_bytes bytes size address))
     unfolding loadLinear
     Finds-loadLinear linear has_size is_at not_empty fits_page can_page =

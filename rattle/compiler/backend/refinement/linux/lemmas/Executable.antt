@@ -272,10 +272,12 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
     {host : Linux.Host} {file : File} (is_host : IsHost source host launch)
     (loose : IsLoose (ProcessImage-state loaded boot launch)) (has_room : boot.vdsoStack + 8 ≤ 4096)
     (valid : ProcessImage-Valid loaded boot file launch)
-    (formed : WellFormed (ProcessImage-machine loaded boot launch)) (allocator : Allocator) where
+    (formed : WellFormed (ProcessImage-machine loaded boot launch)) (allocator : Allocator)
+    (is_linux : chip.in_ring_0 ≡ false) where
   abbrev the_setup : Setup
   the_setup = record {
     chip = chip;
+    is_linux = is_linux;
     abi = abi;
     loading = given.loading;
     filter = launch.seccomp;
@@ -438,6 +440,7 @@ abbrev pub chip_of :
     {host : Linux.Host} {source : Source} {launch : Launch} → IsHost source host launch → Host
 chip_of {host} {source} is_host = record {
   config = host.config;
+  in_ring_0 = false;
   has_baseline = has_baseline host.config is_host.is_modeled.config.features;
   uses_avx512 = source.config.uses_avx512;
   has_avx512 = is_host.has_avx512;
@@ -480,5 +483,5 @@ is_executable source _ loads is_read_only locals_size needed follows = record {
         (sym is_start)
         (runs_when_loaded (follows host loaded launch is_host safe valid is_formed).1 is_host
           (starts_loose loaded (Linux.boot host) launch is_host.is_loose valid.pid)
-          (vdso_has_room host is_host.is_modeled.settings) valid is_formed allocator may_hang refl);
+          (vdso_has_room host is_host.is_modeled.settings) valid is_formed allocator refl may_hang refl);
 }
