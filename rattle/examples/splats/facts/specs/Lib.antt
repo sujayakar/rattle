@@ -35,3 +35,6 @@ pub mod Limits
 
 -- Float steps that don't round: min, max and the clamp.
 pub mod Steps
+
+-- The rows' share of the conic: Gram forms and their inverses under small row errors.
+pub mod Conic
