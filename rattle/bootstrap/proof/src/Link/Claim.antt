@@ -5,7 +5,7 @@
 
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.link.specs.Link use CanLink, definitions_of, is_from_linux
-from Rattle.link.specs.Loading use IsStaticPie, WhenLoaded
+from Rattle.link.specs.Loading use IsStaticPie, WhenLinuxLoads
 from Rattle.link.specs.Memory use HasProgram
 from Rattle.object.specs.Code use little_endian
 from Rattle.object.specs.Object use Definition, Object, symbol_of
@@ -67,7 +67,7 @@ mod _ (hints : Hints) (runtime : Unit {0} → List Definition)
   pub record IsLinked (bytes : List ℕ) : Type 0 where
     pub can_link : CanLink [ whole ]
     pub is_pie : IsStaticPie bytes
-    pub loads : WhenLoaded bytes λ process.
+    pub loads : WhenLinuxLoads bytes λ process.
         (it : HasProgram [ whole ] process) × HasOffsets
           (λ symbol offset. offset ≡ offset_of hints symbol)
           it.offset

@@ -5,16 +5,17 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.link.specs.Internal.Bytes use HasAt
-from Rattle.link.specs.Internal.Elf use MapsBody, Sections, bounds_of, headers_with
+from Rattle.link.specs.Internal.Elf use MapsBody, bounds_of
+from Rattle.link.specs.Internal.Headers use Sections, headers_with
 use Rattle.link.specs.Internal.Sections as Spec
 from Rattle.link.specs.Lemmas.Alignment use aligned_for_less, divides_more
 from Rattle.link.specs.Lemmas.Bytes use HasAt-left, HasAt-move, HasAt-right, HasAt-self
 from Rattle.link.specs.Lemmas.Lists use All-map_iff, flat_map-map, zeros-index
-from Rattle.link.specs.Lemmas.Mapping use headers_are_static_pie, headers_map_body
+from Rattle.link.specs.Lemmas.Mapping use headers_are_static_pie, headers_place_body, linux_places
 from Rattle.link.specs.Lemmas.Sections use
     inside_or_apart, is_cache-section, is_code-section, rights_in-own
 from Rattle.link.specs.Link use definitions_of, is_cache, is_code
-from Rattle.link.specs.Loading use IsStaticPie, WhenLoaded
+from Rattle.link.specs.Loading use IsStaticPie, WhenLinuxLoads
 from Rattle.link.specs.Memory use HasItem, HasProgram, bytes_at, pointer_entries
 from Rattle.link.specs.Placement use
     AreTogether, FitsEachCopy, IsInRange, end_of_item, start_of_item
@@ -229,11 +230,15 @@ mod _ (hints : Hints) (runtime : Unit {0} → List Definition)
         headers_are_static_pie {sizes = the_sizes} sections
           (record { size = it.has_length; has_entry = has_entry }) has_parts.0 has_parts.1
 
-    maps_body : All (λ n. n < 256) bytes → WhenLoaded bytes (MapsBody the_sizes entry it.body)
-    maps_body are_bytes =
-        headers_map_body {sizes = the_sizes} sections
+    maps_body : All (λ n. n < 256) bytes → WhenLinuxLoads bytes (MapsBody the_sizes entry it.body)
+    maps_body are_bytes boot launch process valid formed =
+        headers_place_body {sizes = the_sizes} sections
           (record { size = it.has_length; has_entry = has_entry }) has_parts.0 has_parts.1
           (All_split (λ n. n < 256) _ it.body (subst (All λ n. n < 256) it.is_file are_bytes)).1
+          process
+          (linux_places {sizes = the_sizes} sections
+            (record { size = it.has_length; has_entry = has_entry }) has_parts.0 has_parts.1 boot
+            launch process valid formed)
 
   mod _ {process : ProcessImage} (maps : MapsBody the_sizes entry it.body process) where
     zeros_past_body : (start size : ℕ)
@@ -383,7 +388,7 @@ mod _ (hints : Hints) (runtime : Unit {0} → List Definition)
   pub loads :
       entry < end_of_image hints.sizes
       → All (λ n. n < 256) bytes
-      → WhenLoaded bytes λ process.
+      → WhenLinuxLoads bytes λ process.
         (own : HasProgram [ whole hints runtime define ] process) × HasOffsets
           (λ symbol offset. offset ≡ offset_of hints symbol)
           own.offset
