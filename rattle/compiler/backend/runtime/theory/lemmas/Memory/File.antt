@@ -127,7 +127,7 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
         is_not_local = is_outside_locals mapped owns is_shared;
       }
 
-  item_has_byte : {it : Definition} {address : ℕ}
+  pub item_has_byte : {it : Definition} {address : ℕ}
       → Owns mapped it address
       → Loading.HasByte mapped.process address
           (rights_of it.contents)
@@ -142,7 +142,7 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
         (omega only owns.is_inside)
         (item.has_bytes.byte i (omega only (owns.is_inside, item.has_size)))
 
-  code_is_fixed :
+  pub code_is_fixed :
       (address : ℕ) → Processor.is_code image address ≡ true → may_be_written mapped address ≡ false
   code_is_fixed address found =
       let code = which_code address found in
@@ -152,13 +152,29 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
           code.is_not_cache, code.is_not_local, file_is_below mapped address,
           is_in_item mapped (λ _. true) code.owns refl)
 
+  pub code_is_loaded :
+      (address : ℕ) → Processor.is_code image address ≡ true → is_present mapped address ≡ true
+  code_is_loaded address found =
+      rw (is_in_item mapped (λ _. true) (which_code address found).owns refl)
+
+  -- The code that was loaded is the image's, as no pointer is filled in there.
+  pub code_is_in_ram :
+      (address n : ℕ) → code_bytes image address ≡ some n → mapped.around.ram address ≡ n
+  code_is_in_ram address n found =
+      let facts : (Processor.is_code image address ≡ true) × (final_ram mapped address ≡ n) =
+        grind_qf only (found, settings_are_not_code mapped address) in
+      let code = which_code address facts.0 in
+      ram_has mapped (item_has_byte code.owns)
+      ∙ sym (rw code.no_pointers at (item_holds mapped code.owns))
+      ∙ facts.1
+
   -- The byte is in a segment that has the rights that the program needs of it.
-  record IsInFile (address : ℕ) : Type 0 where
-    rights : Loading.Rights
-    n : ℕ
-    has : Loading.HasByte mapped.process address rights n
-    may_write : may_be_written mapped address ≡ true → rights.may_write ≡ true
-    may_execute : Processor.is_code image address ≡ true → rights.may_execute ≡ true
+  pub record IsInFile (address : ℕ) : Type 0 where
+    pub rights : Loading.Rights
+    pub n : ℕ
+    pub has : Loading.HasByte mapped.process address rights n
+    pub may_write : may_be_written mapped address ≡ true → rights.may_write ≡ true
+    pub may_execute : Processor.is_code image address ≡ true → rights.may_execute ≡ true
 
   at_offset : {start : ℕ} {rights : Loading.Rights} {bytes : List ℕ} (address : ℕ)
       → HasBytes mapped.process start rights bytes
@@ -168,7 +184,7 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
       subst (λ at. Loading.HasByte mapped.process at rights (get_or bytes (address - start) 0))
         (omega only inside) (has.byte (address - start) (omega only inside))
 
-  is_in_file : (address : ℕ) → is_from_file mapped address ≡ true → IsInFile address
+  pub is_in_file : (address : ℕ) → is_from_file mapped address ≡ true → IsInFile address
   is_in_file address present =
       let runs = Processor.is_code image address in
       let changes = in_an_item mapped (λ it. (rights_of it).may_write) address in
@@ -297,20 +313,10 @@ mod _ (by_linux : ByLinux) (space : Space) (symbol_for : Routine → Option Symb
   is_loaded_as _ can_return = record {
     is_loading = record {
       writable_is_loaded = writable_is_present mapped;
-      image_is_constant = λ address found.
-          (rw (
-              is_in_item mapped (λ _. true) (which_code mapped space symbol_for address found).owns
-                refl),
-            code_is_fixed mapped space symbol_for address found);
+      image_is_constant = λ address found. (code_is_loaded mapped space symbol_for address found,
+          code_is_fixed mapped space symbol_for address found);
     };
-    has_image = λ address n found.
-        let facts : (Processor.is_code (image_of mapped space symbol_for) address ≡ true)
-            × (final_ram mapped address ≡ n) =
-          grind_qf only (found, settings_are_not_code mapped address) in
-        let code = which_code mapped space symbol_for address facts.0 in
-        ram_has mapped (item_has_byte mapped space symbol_for code.owns)
-        ∙ sym (rw code.no_pointers at (item_holds mapped code.owns))
-        ∙ facts.1;
+    has_image = code_is_in_ram mapped space symbol_for;
     has_place = λ address present.
         by_test (is_from_file mapped address)
           (λ in_file.

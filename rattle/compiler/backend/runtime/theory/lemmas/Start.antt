@@ -139,7 +139,7 @@ mod _ (task : Task) (Rest : Fragment) (next done : Label) (first wanted : ℕ �
                                 ∙ unchanged word below)
                               is_wanted
 
-fills_in : {task : Task} {Rest : Fragment} {s : Core} (entries : List Entry)
+pub fills_in : {task : Task} {Rest : Fragment} {s : Core} (entries : List Entry)
     → HasEntries task.site.at.image task.readable task.writable s.bytes entries
     → ((after : Core)
         → after.bytes ≡ filled_in (load_address task.site.at.image) entries s.bytes
