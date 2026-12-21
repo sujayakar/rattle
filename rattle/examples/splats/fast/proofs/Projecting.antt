@@ -762,3 +762,31 @@ mod _ where
       (he.0,
        jentry_real FK (real kx) CU (real cu) (real r) (real a) (real t) (real s) (real e) D
          f0 f1 ek d0 d1 ec cb ra aa et es ee)
+
+  -- kx = fx k with k = 1 / mz rounded, as `project` finds it: within 8 ulps of F K, K = 1 / Mz the
+  -- exact depth's inverse, in reals (mz as `centre_real` has it).
+  pub kx_real : (F K Mz mz k' kc kx : ℝ)
+      → bit 3 ≤ F → F ≤ whole 65536 → bit 3 ≤ Mz → bit 3 ≤ mz → K * Mz ≡ 𝟙 → mz * k' ≡ 𝟙
+      → mz - Mz ≤± Mz * bit 53 + bit 78
+      → kc - k' ≤± bit 53 * (abs k' + bit 70)
+      → kx - F * kc ≤± bit 53 * (abs (F * kc) + bit 70)
+      → kx - F * K ≤± F * K * bit 50 + bit 60
+  kx_real F K Mz mz k' kc kx f0 f1 z0 z1 kz kz' ez ek ex =
+      let K0 : 𝟘 ≤ K = linear (multiple K (of_≡ kz) & square K & square K ✕ z0) (reify atom) in
+      let K1 : K ≤ whole 8 = linear (of_≡ kz & K0 ✕ z0) (reify atom) in
+      let k0 : 𝟘 ≤ k' = linear (multiple k' (of_≡ kz') & square k' & square k' ✕ z1) (reify atom) in
+      let k1 : k' ≤ whole 8 = linear (of_≡ kz' & k0 ✕ z1) (reify atom) in
+      let kk0 : 𝟘 ≤ k' * K = linear (k0 ✕ K0) (reify atom) in
+      let dz : k' * K * (mz - Mz) ≤± k' * K * (Mz * bit 53 + bit 78) = ≤±-mul _ _ _ _ (≤±_self _ kk0) ez in
+      let dk : k' - K ≤± k' * bit 53 + k' * K * bit 78 =
+        linear (dz & multiple k' (of_≡ kz) & multiple K (of_≡ kz')) (reify atom) in
+      let kK : k' * K * bit 78 ≤ K * bit 75 = linear (K0 ✕ k1 & K0) (reify atom) in
+      let kup : k' ≤ K * (𝟙 + whole 2 * bit 53) = linear (dk & kK & K0 & k0) (reify atom) in
+      let ak : abs k' ≤ k' = abs-≤ _ _ (≤±_self _ k0) in
+      let Ek : kc - K ≤± whole 3 * bit 53 * K + bit 120 = linear (dk & kK & kup & ek & ak & K0 & k0) (reify atom) in
+      let F0 : 𝟘 ≤ F = linear f0 (reify atom) in
+      let FK0 : 𝟘 ≤ F * K = linear (F0 ✕ K0) (reify atom) in
+      let FE : F * (kc - K) ≤± F * (whole 3 * bit 53 * K + bit 120) = ≤±-mul _ _ _ _ (≤±_self _ F0) Ek in
+      let afk : abs (F * kc) ≤ F * K * (𝟙 + whole 3 * bit 53) + F * bit 120 =
+        abs-≤ _ _ (linear (FE & FK0 & F0) (reify atom)) in
+      linear (ex & afk & FE & FK0 & F0 & f1) (reify atom)
