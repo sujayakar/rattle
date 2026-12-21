@@ -42,7 +42,9 @@ from RattleFloats.Proofs.ErrorFree use Good
 from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsQuotient, IsSum
 from Rattle.facts.specs.Sums use difference_relative, inverse_of, product_relative, quotient_relative
 from Rattle.lemmas.specs.Floats use tiny
-from Rattle.lemmas.specs.Prelude use ◌≺◌
+from Rattle.lemmas.specs.Prelude use ◌≺◌, rat, refl, ◌//◌
+from RattleFloats.Value use val
+from Rattle.model.specs.Splat use Splat, project
 
 mod _ where
   unfolding follows
@@ -334,3 +336,95 @@ mod _ where
       (hx.0,
        centre_real (real fx) Fi (real cx) Mx Mz K U (real mx) (real mz) k' (real kc) (real uc) (real p) (real s) (real x) (real half)
          f0 f1 fi c0 z0 z1 kz uz kz' hv ax ex ez ek eu ep es ex2)
+
+  pub one_value : real (of_bits binary64 4607182418800017408) ≡ rat (1 // 1)
+  unfolding val
+  one_value = refl
+
+  pub half_value : real (of_bits binary64 4602678819172646912) ≡ rat (1 // 2)
+  unfolding val
+  half_value = refl
+
+  -- The centre (FACT centre): `centre_float` for x and y, with the rows moved to the camera's.
+  pub project-project-returns-clause-centre {𝓁} : needs.project-project-returns-clause-centre-goal {𝓁}
+  unfolding project fits
+  project-project-returns-clause-centre known _ camera tc vo degree sp proj =
+      let (u, hu, (v, hv, (k, hk, (_, _, (_, _, (_, _, (_, _, (_, made)))))))) = proj in
+      let tg = known.requires.1 in
+      let w = known.vector-p.ensures.value in
+      let r = known.ranges in
+      let gx = w.1 tg.0.0.0 in
+      let gy = w.2 tg.0.1.0 in
+      let gz = w.3 tg.0.2.0 in
+      let hz = shifted_at vo.6 vo.7 vo.8 gx gy gz vo.11 known.exact_row-mz.ensures.value in
+      let hx = shifted_at vo.0 vo.1 vo.2 gx gy gz vo.9 known.exact_row-mx.ensures.value in
+      let hy = shifted_at vo.3 vo.4 vo.5 gx gy gz vo.10 known.exact_row-my.ensures.value in
+      let above = lt_true (of_bits binary64 4596373779694328218) known.exact_row-mz.result tt hz.0
+        known.if-not-mz-gt.is in
+      let Z = real camera.ahead.x * real known.args.g.now.pos.x + real camera.ahead.y * real known.args.g.now.pos.y
+        + real camera.ahead.z * real known.args.g.now.pos.z + real camera.shift.z in
+      let X = real camera.right.x * real known.args.g.now.pos.x + real camera.right.y * real known.args.g.now.pos.y
+        + real camera.right.z * real known.args.g.now.pos.z + real camera.shift.x in
+      let Y = real camera.down.x * real known.args.g.now.pos.x + real camera.down.y * real known.args.g.now.pos.y
+        + real camera.down.z * real known.args.g.now.pos.z + real camera.shift.y in
+      let nz : real known.exact_row-mz.result - Z ≤± abs Z * bit 53 + bit 78 =
+        linear (≤±_of_abs-≤ _ _ hz.2) (reify atom) in
+      let z1 : bit 3 ≤ real known.exact_row-mz.result = linear (above & of_≡ fifth_value) (reify atom) in
+      let z0 : bit 3 ≤ Z = linear (above & of_≡ fifth_value & nz & hz.1) (reify atom) in
+      let aZ : abs Z ≤ Z = abs-≤ _ _ (≤±_self _ (linear z0 (reify atom))) in
+      let ez : real known.exact_row-mz.result - Z ≤± Z * bit 53 + bit 78 = linear (nz & aZ) (reify atom) in
+      let ex : real known.exact_row-mx.result - X ≤± abs X * bit 53 + bit 78 =
+        linear (≤±_of_abs-≤ _ _ hx.2) (reify atom) in
+      let ey : real known.exact_row-my.result - Y ≤± abs Y * bit 53 + bit 78 =
+        linear (≤±_of_abs-≤ _ _ hy.2) (reify atom) in
+      let ovx = ap real vo.12 in
+      let ovy = ap real vo.13 in
+      let ocx = ap real vo.14 in
+      let ocy = ap real vo.15 in
+      let FXf : IsFinite known.args.view.now.fx = subst (λ z. IsFinite z) (sym vo.12) tc.4.0 in
+      let FYf : IsFinite known.args.view.now.fy = subst (λ z. IsFinite z) (sym vo.13) tc.6.0 in
+      let CXf : IsFinite known.args.view.now.cx = subst (λ z. IsFinite z) (sym vo.14) tc.8.0 in
+      let CYf : IsFinite known.args.view.now.cy = subst (λ z. IsFinite z) (sym vo.15) tc.9.0 in
+      let wide : whole 1 ≤ whole camera.width = whole_mono ℝ _ _ tc.0 in
+      let tall : whole 1 ≤ whole camera.height = whole_mono ℝ _ _ tc.2 in
+      let fx0 : bit 3 ≤ real known.args.view.now.fx = linear (wide & tc.5 & of_≡ ovx) (reify atom) in
+      let fy0 : bit 3 ≤ real known.args.view.now.fy = linear (tall & tc.7 & of_≡ ovy) (reify atom) in
+      let fx1 : real known.args.view.now.fx ≤ whole 65536 =
+        linear (≤±_of_abs-≤ _ _ tc.4.1 & of_≡ ovx) (reify atom) in
+      let fy1 : real known.args.view.now.fy ≤ whole 65536 =
+        linear (≤±_of_abs-≤ _ _ tc.6.1 & of_≡ ovy) (reify atom) in
+      let cx0 : real known.args.view.now.cx ≤± whole 65536 = linear (≤±_of_abs-≤ _ _ tc.8.1 & of_≡ ocx) (reify atom) in
+      let cy0 : real known.args.view.now.cy ≤± whole 65536 = linear (≤±_of_abs-≤ _ _ tc.9.1 & of_≡ ocy) (reify atom) in
+      let ov : real (of_bits binary64 4607182418800017408) ≡ 𝟙 = to_≡ (linear (of_≡ one_value) (reify atom)) in
+      let hh : real (of_bits binary64 4602678819172646912) ≡ bit 1 = to_≡ (linear (of_≡ half_value) (reify atom)) in
+      let MZ : Good known.exact_row-mz.result = (hz.0, known.exact_row-mz.range.0) in
+      let cx =
+        centre_float known.args.view.now.fx known.args.view.now.cx known.exact_row-mx.result known.exact_row-mz.result
+          known.div-k.result known.mul-2.result known.mul-4.result known.add.result known.sub-x.result
+          (of_bits binary64 4607182418800017408) (of_bits binary64 4602678819172646912) X Z u k
+          (FXf, r.view-fx.0) (CXf, r.view-cx.0) (hx.0, known.exact_row-mx.range.0) MZ
+          known.div-k.range.0 known.mul-2.range.0 known.mul-4.range.0 known.add.range.0
+          (tt, tt) ov (tt, tt) hh fx0 fx1 cx0 z0 z1 hk hu hx.1 ex ez
+          known.div-k.ensures.value known.mul-2.ensures.value known.mul-4.ensures.value
+          known.add.ensures.value known.sub-x.ensures.value in
+      let cy =
+        centre_float known.args.view.now.fy known.args.view.now.cy known.exact_row-my.result known.exact_row-mz.result
+          known.div-k.result known.mul-3.result known.mul-5.result known.add-2.result known.sub-y.result
+          (of_bits binary64 4607182418800017408) (of_bits binary64 4602678819172646912) Y Z v k
+          (FYf, r.view-fy.0) (CYf, r.view-cy.0) (hy.0, known.exact_row-my.range.0) MZ
+          known.div-k.range.0 known.mul-3.range.0 known.mul-5.range.0 known.add-2.range.0
+          (tt, tt) ov (tt, tt) hh fy0 fy1 cy0 z0 z1 hk hv hy.1 ey ez
+          known.div-k.ensures.value known.mul-3.ensures.value known.mul-5.ensures.value
+          known.add-2.ensures.value known.sub-y.ensures.value in
+      let sx = ap (λ (t : Splat). t.x) made in
+      let sy = ap (λ (t : Splat). t.y) made in
+      let tx = ap (λ t. t.x) known.end-splat in
+      let ty = ap (λ t. t.y) known.end-splat in
+      let Ex : real known.args.view.now.fx * u + real known.args.view.now.cx - real (of_bits binary64 4602678819172646912) ≡ sp.x =
+        to_≡ (linear (multiple u (of_≡ ovx) & of_≡ ocx & of_≡ hh & of_≡ sx) (reify atom)) in
+      let Ey : real known.args.view.now.fy * v + real known.args.view.now.cy - real (of_bits binary64 4602678819172646912) ≡ sp.y =
+        to_≡ (linear (multiple v (of_≡ ovy) & of_≡ ocy & of_≡ hh & of_≡ sy) (reify atom)) in
+      (subst (λ z. IsFinite z) (sym tx) cx.0,
+       abs-≤ _ _ (linear (cx.1 & of_≡ (ap abs Ex) & of_≡ Ex & of_≡ (ap real tx)) (reify atom)),
+       subst (λ z. IsFinite z) (sym ty) cy.0,
+       abs-≤ _ _ (linear (cy.1 & of_≡ (ap abs Ey) & of_≡ Ey & of_≡ (ap real ty)) (reify atom)))

@@ -88,3 +88,9 @@ abbrev pub Unsaturated : project-Splat → Type 0
 Unsaturated s =
     (abs (real s.red) ≤ whole 16384) × (abs (real s.green) ≤ whole 16384)
     × (abs (real s.blue) ≤ whole 16384)
+
+-- The centre `project` stores, within 10 ulps of |x| + 2¹⁷ of the spec's (FACT centre).
+abbrev pub Placed : Splat → project-Splat → Type 0
+Placed sp s =
+    IsFinite s.x × near (whole 10 * (abs sp.x + whole 131072) / 9007199254740992) sp.x (real s.x)
+    × IsFinite s.y × near (whole 10 * (abs sp.y + whole 131072) / 9007199254740992) sp.y (real s.y)

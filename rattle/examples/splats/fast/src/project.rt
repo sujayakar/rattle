@@ -28,7 +28,7 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
-ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Stood, Unsaturated, ViewOf, Widens };
+ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Placed, Stood, Unsaturated, ViewOf, Widens };
 ghost { from Rattle.plain.specs.Refines use Modest };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
@@ -432,6 +432,10 @@ where
     ensures exists {
         result ≡ true → (camera : SpecCamera) → TameCamera camera → ViewOf view.now camera
         → (degree : ℕ) → (sp : spec.Splat) × spec.project camera degree g.now sp
+    }
+    ensures centre {
+        result ≡ true → (camera : SpecCamera) → TameCamera camera → ViewOf view.now camera
+        → (degree : ℕ) → (sp : spec.Splat) → spec.project camera degree g.now sp → Placed sp splat.new
     }
     ensures stands {
         result ≡ true → (camera : SpecCamera) → TameCamera camera → ViewOf view.now camera
