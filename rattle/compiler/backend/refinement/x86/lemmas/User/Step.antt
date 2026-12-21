@@ -5,8 +5,8 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.x86_processor.specs.Instruction use
-    Attempt, Host, IsAllowed, IsOrdinary, MayResume, Registers, at_first, control_state, grants,
-    has_byte, is_access, is_code, is_kernel_entry, physical, registers_of, registers_with, LinuxMode
+    Attempt, Host, IsAllowed, IsOrdinary, LinuxMode, MayResume, Registers, at_first, control_state,
+    grants, has_byte, is_access, is_code, is_kernel_entry, physical, registers_of, registers_with
 from Rattle.x86_processor.specs.Lemmas.Attempt use set_up_by_linux, usual_on_linux
 from Rattle.x86_processor.specs.Lemmas.Entry use enters
 from Rattle.x86_processor.specs.Lemmas.Fetching use IsFetching, code_read, starts_by_fetching
@@ -134,8 +134,8 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
               in_entry (record { registers = registers_with resumes r.user; bytes = current })
                 service asks is_entry
                 λ may_page _.
-                  new_attempt valid (code_has_rights valid) machine core r (set_up_by_linux machine r tied.is_linux ordinary) may current
-                    (λ _. toNat_lt _)
+                  new_attempt valid (code_has_rights valid) machine core r
+                    (set_up_by_linux machine r tied.is_linux ordinary) may current (λ _. toNat_lt _)
                     (λ address byte found.
                       tied.matches.ram address
                         (valid.image_is_constant address (ap is_some found)).0
@@ -173,7 +173,8 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         matches = tied.matches;
         becomes = stays_in_user_mode (InUserMode.is_running (
               in_instruction held.are_mapped λ _ _ may_page alone _.
-                starts_executing held alone core r (set_up_by_linux machine r tied.is_linux ordinary) may at_first
+                starts_executing held alone core r
+                  (set_up_by_linux machine r tied.is_linux ordinary) may at_first
                   (λ address. (alone.has_bytes address, λ _. refl)) may_page));
         on_retiring = λ never. never;
         on_commit = λ never. absurd (cc never);
@@ -194,7 +195,8 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       stands_still tied is_task tied.matches
         (stays_in_user_mode (InUserMode.is_running (
             in_instruction within λ rights bytes may_page alone _.
-              starts_executing (held_pages tied within) alone core r (set_up_by_linux machine r tied.is_linux (ordinary, mode, settled)) may
+              starts_executing (held_pages tied within) alone core r
+                (set_up_by_linux machine r tied.is_linux (ordinary, mode, settled)) may
                 (retries rights bytes alone).0 (retries rights bytes alone).1 may_page)))
         λ never. cc never
 
@@ -391,7 +393,8 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         λ never. cc never
   follows_answer {request} _ _ true accesses (in_entry _ _ _ is_entry each) _ =
       let inside = each true λ _. refl in
-      absurd (grind_qf only ((enters inside.attempt tied.is_linux is_entry _ inside.gets).2, accesses))
+      absurd
+        (grind_qf only ((enters inside.attempt tied.is_linux is_entry _ inside.gets).2, accesses))
 
   -- ## An attempt ends
 
@@ -420,8 +423,9 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
             (may_retire held alone own,
               λ _. has_stepped held alone own.retries own.inside λ address. (own.tame address).1))
           (λ _. inl refl) tied.matches
-          (stays_in_user_mode (is_between
-              (before_instruction (stays_ordinary ended.inside.attempt tied.is_linux r kept) λ set. set)))
+          (stays_in_user_mode (is_between (
+              before_instruction (stays_ordinary ended.inside.attempt tied.is_linux r kept)
+                λ set. set)))
           (λ never. absurd (false≢true never)) (inl refl))
   follows_commit {saved} {r} _ is_task (in_entry cpu service asks is_entry each) =
       let inside = each true λ _. refl in
@@ -506,7 +510,8 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       let may_resume : MayResume cpu.registers.resumes saved.user =
         subst⁻¹ (λ (it : Regs). MayResume cpu.registers.resumes it.user) entering.0
           inside.attempt.resumes in
-      let ordinary = stays_ordinary inside.attempt tied.is_linux saved (ap control_state entering.0) in
+      let ordinary =
+        stays_ordinary inside.attempt tied.is_linux saved (ap control_state entering.0) in
       let Goal = λ (it : Exception).
         IsFollowed tied false activity
           (Thread.inKernel Pins-empty (K.enter slot saved.user (KernelEntry.fault it))) real.mem in
@@ -543,7 +548,8 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       stands_still tied is_task tied.matches
         (enters_the_kernel (
           by_page_fault
-            (before_retry (stays_ordinary ended.inside.attempt tied.is_linux saved safe.0) (λ set. set) within
+            (before_retry (stays_ordinary ended.inside.attempt tied.is_linux saved safe.0)
+              (λ set. set) within
               λ rights bytes alone.
                 let own = each rights bytes true alone λ _. refl in
                 (will_retry held alone own, own.tame))

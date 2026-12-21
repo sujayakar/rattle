@@ -30,9 +30,7 @@ pub record KernelMode (config : UserConfig) (r : Regs) : Type 0 where
   -- Nothing traps, and no trap is owed.
   pub has_no_traps : (r.systemFlags.tf ≡ false) × (r.systemFlags.ac ≡ false)
   pub no_breakpoints : r.debug.dr7.enables ≡ 0 # 8
-  pub owes_nothing :
-      (r.interruptShadow ≡ InterruptShadow.none)
-      × (Regs-trapPending r ≡ false)
+  pub owes_nothing : (r.interruptShadow ≡ InterruptShadow.none) × (Regs-trapPending r ≡ false)
   -- Shadow stacks, tracking of branches, pointer masking, virtual interrupts, and the rule that
   -- keeps ring 0 out of the lower half of the addresses.
   pub no_extensions : (r.cr4.cet || r.efer.uaie || r.cr4.pvi || r.cr4.lass) ≡ false

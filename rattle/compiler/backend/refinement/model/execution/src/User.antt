@@ -7,7 +7,7 @@
 from X86.Base.Bits use Bits
 from X86.Base.Size use Size32Up
 use X86.Base.Table
-from X86.Init use Bool, !◌, false, if◌then◌else◌, true, ◌#◌, ◌≡◌
+from X86.Init use Bool, false, true, !◌, if◌then◌else◌, ◌#◌, ◌≡◌
 from X86.Machine.Prog use Prog
 use X86.Sem.Sem
 from X86.Sem.Sem use Sem

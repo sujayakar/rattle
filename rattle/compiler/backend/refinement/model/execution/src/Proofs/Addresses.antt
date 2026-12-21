@@ -17,7 +17,7 @@ from RattleX86Words.Proofs.Words use zero-add, zext_self
 from X86.Base.Address use Size32Up-wrap
 from X86.Base.Bits use Bits, toNat
 from X86.Base.Size use Size32Up
-from X86.Init use Bool, !◌, false, if◌then◌else◌, true, ◌#◌, ◌==◌, ◌||◌
+from X86.Init use Bool, false, true, !◌, if◌then◌else◌, ◌#◌, ◌==◌, ◌||◌
 use X86.Machine.Prog
 use X86.Sem.Access
 from X86.Sem.BusLock use crossesLine, noteBusLock
@@ -76,16 +76,15 @@ unfolding Access-isUser
 may_use_low true _ _ is_off = inr (is_off refl)
 may_use_low false _ _ _ = inl refl
 
-mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs)
-    where
-  pub Yields-programAccess :
-      (kind : AccessKind) → Yields context regs (Access.programAccess kind) (own_access in_ring_0 kind)
+mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs}
+    (is_user : IsUserState in_ring_0 regs) where
+  pub Yields-programAccess : (kind : AccessKind)
+      → Yields context regs (Access.programAccess kind) (own_access in_ring_0 kind)
   unfolding Access.programAccess
-  Yields-programAccess _ =
-      Yields-bind Yields-regs
-        (Yields-pure (
-          rw (IsUserState-addressWidth is_user,
-              own_privilege in_ring_0 _ _ is_user.in_ring is_user.no_alignment_check)))
+  Yields-programAccess _ = Yields-bind Yields-regs (
+      Yields-pure (
+        rw (IsUserState-addressWidth is_user,
+          own_privilege in_ring_0 _ _ is_user.in_ring is_user.no_alignment_check)))
 
   pub Yields-checkAlignment :
       (address : Bits 64) (size : ℕ) → Yields context regs (Access.checkAlignment address size) tt
@@ -98,7 +97,8 @@ mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserStat
       → Yields context regs (Access.checkLass segment address size kind) tt
   unfolding Access.checkLass Sem.raiseIf Access-isUser
   Yields-checkLass _ address size kind ends_low =
-      let passes = not-lassViolation_of_low regs address size ends_low (own_access in_ring_0 kind)
+      let passes =
+        not-lassViolation_of_low regs address size ends_low (own_access in_ring_0 kind)
           (may_use_low in_ring_0 regs.cr4.lass kind is_user.no_address_separation) in
       Yields-bind (Yields-programAccess kind) (Yields-bind Yields-regs (Yields-when_false passes _))
 

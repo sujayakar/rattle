@@ -17,8 +17,7 @@ from X86.State.Regs use Regs
 use X86.Std.BitVec
 from std.Path use ap, refl, subst⁻¹, ◌∙◌
 
-pub IsUserState_of_fixed :
-    {in_ring_0 : Bool} {old : Regs} (new : Regs)
+pub IsUserState_of_fixed : {in_ring_0 : Bool} {old : Regs} (new : Regs)
     → fixed_part new ≡ fixed_part old
     → IsUserState in_ring_0 old
     → IsUserState in_ring_0 new

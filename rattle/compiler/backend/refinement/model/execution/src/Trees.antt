@@ -10,7 +10,7 @@ from X86.Base.Address use Bytes-loc, Contents, Contents-read, Contents-write, Lo
 from X86.Base.Bits use Bits
 use X86.Base.Table
 from X86.Config.Profile use Profile, allows
-from X86.Init use Bool, !◌, false, some, true, ◌≡◌
+from X86.Init use Bool, false, some, true, !◌, ◌≡◌
 from X86.Machine.Memory use RmwKind, StoreKind
 from X86.Machine.Prog use Exit, Prog
 from X86.Machine.Request use Req, Req-Ans

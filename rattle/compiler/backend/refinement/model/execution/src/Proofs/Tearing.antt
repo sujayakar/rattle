@@ -242,7 +242,10 @@ mod _ {env : Environment} {rely : Rely} {now : Contents} (cpu : CpuModel) where
           → FindsPiece env rely now
               (place_from env address)
               size
-              (locateGroup (own_access env.space.in_ring_0 kind) linear (span.first, range' span.first span.count))
+              (locateGroup
+                (own_access env.space.in_ring_0 kind)
+                linear
+                (span.first, range' span.first span.count))
               span
       unfolding locateGroup
       FindsPiece-locateGroup (record { first = first; count = count; is_inside = inside })
@@ -255,7 +258,9 @@ mod _ {env : Environment} {rely : Rely} {now : Contents} (cpu : CpuModel) where
 
       pub Finds-linearPieces : (choice : Choice)
           → Finds env rely now
-              (linearPieces cpu atomicity is_store choice (own_access env.space.in_ring_0 kind) linear size)
+              (linearPieces cpu atomicity is_store choice
+                (own_access env.space.in_ring_0 kind)
+                linear size)
               λ trees.
                 Covers size
                   (FindsPiece env rely now (place_from env address) size)

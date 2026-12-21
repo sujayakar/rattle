@@ -1,0 +1,211 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What ties a machine to the process whose tasks its processors run.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Numbered use named, numbered
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, processor_of
+from Rattle.bare.specs.Lemmas.Setting use
+    HasControl, Setup, Surroundings, count_of, is_read, pages_in
+from Rattle.bare.specs.Lemmas.Steps use Services, events_of, is_commit
+from Rattle.bare.specs.Lemmas.Unasked use Arrives
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from RattleDenotation.Platform use Event
+from RattleLanguage.Options use any
+from RattleLists.Cases use by_test
+from RattleMemory.Memory use ThreadId
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use Process
+from RattleThreads.Runs use ProcessSteps, is_advance_of, is_landing_of
+from X86.Base.Address use PAddr
+use X86.Base.Table
+use X86.Config.Config
+from X86.Init use eqNat, ◌==◌, ◌∈◌
+from X86.Isa use x86Isa
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Memory use Agent, MemEvent, Memory
+from X86.Machine.Processor use Processor, ProcessorEvent, ProcessorEvent-access
+from X86.Machine.Step use Processor-Step
+from X86.Machine.Timers use Apic-pulse
+from X86.Proofs.Basics use get_set_other, get_set_same
+from X86.State.Apic use ApicSignal, TimerKind
+use X86.Std.Fin
+from X86.Std.Fin use Fin, eqFin
+use X86.Std.List as L
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub raises : ProcessorEvent → Bool
+raises (ProcessorEvent.raise _) = true
+raises _ = false
+
+abbrev pub asks_platform : ProcessorEvent → Bool
+asks_platform (ProcessorEvent.platform _ _) = true
+asks_platform _ = false
+
+-- What the processors that run no task do, such as those that have yet to start.
+pub record Idling {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
+    : Type 1 where
+  pub IsIdle : Processor → Type 0
+  pub is_silent : {c : Processor} {event : ProcessorEvent} {after : Processor}
+      → IsIdle c
+      → Processor-Step x86Isa setup.chip.config.cfg.profile
+          (setup.chip.config.cfg.cpu core)
+          (Config.isRam setup.chip.config.cfg)
+          c event after
+      → (raises event ≡ false) × (asks_platform event ≡ false)
+  pub waits : {c : Processor} {event : ProcessorEvent} {after : Processor}
+      → IsIdle c
+      → Processor-Step x86Isa setup.chip.config.cfg.profile
+          (setup.chip.config.cfg.cpu core)
+          (Config.isRam setup.chip.config.cfg)
+          c event after
+      → Arrives setup core around event
+      → ((access : MemEvent)
+          → ProcessorEvent-access event ≡ some access
+          → (is_read access ≡ true) ⊎ ((place : PAddr) × (access ≡ MemEvent.prefetch place)))
+        × IsIdle after
+  pub pulses : {c : Processor} (time : ℕ) (which : TimerKind)
+      → IsIdle c
+      → IsIdle (record c { apic = (Apic-pulse c.apic c.regs time which).0 })
+        × ((signal : ApicSignal)
+            → (Apic-pulse c.apic c.regs time which).1 ≡ some signal
+            → around.MayArrive signal)
+
+-- What the kernel's proof says of all the processors.
+pub record Cores (setup : Setup) : Type 1 where
+  pub around : (core : Fin (count_of setup)) → Surroundings setup core
+  pub services : (core : Fin (count_of setup)) → Services (around core)
+  pub idling : (core : Fin (count_of setup)) → Idling (around core)
+  pub same_tables : (one other : Fin (count_of setup)) {contents : _}
+      → (around one).HasTables contents
+      → (around other).HasTables contents
+
+mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) where
+  abbrev pub CoreIs : (core : Fin (count_of setup))
+      → Option ThreadId
+      → Processor
+      → Process (processor_of setup)
+      → (has_retired : Bool) → Type 0
+  CoreIs core (some id) c now has_retired =
+      HasControl setup c.regs
+      × (cores.around core).IsCalm c.mmu c.readAhead c.apic
+      × IsDoing setup ((cores.services core).IsServing) (now.stable id) c.regs c.status
+          (now.tasks id) has_retired
+  CoreIs core none c _ _ = (cores.idling core).IsIdle c
+
+  -- Each of the machine's processors runs its task, or none.
+  pub record IsRunning (machine : X86Machine (count_of setup)) (now : Process (processor_of setup))
+      (has_retired : Fin (count_of setup) → Bool) : Type 0 where
+    pub same_mapped : now.mapped ≡ setup.mapped
+    pub matches : MemoryMatches (pages_in setup) seat (numbered machine.mem) now.memory
+    pub has_tables :
+        (core : Fin (count_of setup)) → (cores.around core).HasTables machine.mem.contents
+    pub no_shootdowns : machine.platform.shootdowns ≡ []
+    pub messages : (core : Fin (count_of setup)) (signal : ApicSignal)
+        → (core, signal) ∈ machine.platform.inFlight
+        → (cores.around core).MayArrive signal
+    pub each : (core : Fin (count_of setup))
+        → CoreIs core (seat core.val) (Table.get machine.processors core) now (has_retired core)
+
+  -- The requests to the platform that a step shows, with their answers.
+  abbrev pub shown_in : Label (count_of setup) → List Event
+  shown_in (Label.processor core event) = elim (seat core.val) [
+    | some id ↦ events_of ((cores.services core).shown_by) id event
+    | none ↦ []
+  ]
+  shown_in _ = []
+
+  abbrev pub is_trap : Label (count_of setup) → Bool
+  is_trap (Label.processor _ event) = raises event
+  is_trap _ = false
+
+  abbrev pub is_commit_of : Fin (count_of setup) → Label (count_of setup) → Bool
+  is_commit_of core (Label.processor own event) = (core == own) && is_commit event
+  is_commit_of _ _ = false
+
+  -- The process has followed a step of the machine.
+  pub record HasFollowed (machine : X86Machine (count_of setup))
+      (now : Process (processor_of setup)) (had_retired : Fin (count_of setup) → Bool)
+      (label : Label (count_of setup)) (after : X86Machine (count_of setup)) : Type 0 where
+    pub labels : List Middle.Label
+    pub later : Process (processor_of setup)
+    pub steps : ProcessSteps setup.host now labels later
+    pub shows : later.trace ≡ now.trace ++ shown_in label
+    pub never_traps : is_trap label ≡ false
+    pub has_retired : Fin (count_of setup) → Bool
+    pub still_runs : later.ended ≡ none → IsRunning after later has_retired
+    -- For fairness: a task advances between any two commits of its processor, and a store lands when
+    -- the processor's buffer loses its head.
+    pub advances : (core : Fin (count_of setup)) (id : ThreadId)
+        → seat core.val ≡ some id
+        → (has_retired core ≡ true → had_retired core || any (is_advance_of id) labels ≡ true)
+          × (is_commit_of core label ≡ true
+              → (has_retired core ≡ false)
+                × (had_retired core || any (is_advance_of id) labels ≡ true))
+    pub lands : (slot : ℕ) (id : ThreadId)
+        → seat slot ≡ some id
+        → Table.get (numbered after.mem).buffer (Agent.processor slot)
+          ≡ L.drop 1 (Table.get (numbered machine.mem).buffer (Agent.processor slot))
+        → (any (is_landing_of id) labels ≡ true) ⊎ (now.memory.buffers id ≡ [])
+
+  -- ## One processor has moved
+
+  abbrev pub updated :
+      (Fin (count_of setup) → Bool) → Fin (count_of setup) → Bool → Fin (count_of setup) → Bool
+  updated table core new other = cond (other == core) new (table other)
+
+  pub settles :
+      {machine after : X86Machine (count_of setup)} {now later : Process (processor_of setup)}
+      {has_retired : Fin (count_of setup) → Bool} (running : IsRunning machine now has_retired)
+      (core : Fin (count_of setup)) (c : Processor) (retires : Bool)
+      → later.mapped ≡ now.mapped
+      → MemoryMatches (pages_in setup) seat (numbered after.mem) later.memory
+      → (cores.around core).HasTables after.mem.contents
+      → after.platform.shootdowns ≡ []
+      → ((other : Fin (count_of setup)) (signal : ApicSignal)
+          → (other, signal) ∈ after.platform.inFlight
+          → (cores.around other).MayArrive signal)
+      → CoreIs core (seat core.val) c later retires
+      → ((other : Fin (count_of setup)) (id : ThreadId)
+          → (other == core) ≡ false
+          → seat other.val ≡ some id
+          → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id))
+      → IsRunning
+          (record after { processors = Table.set machine.processors core c })
+          later
+          (updated has_retired core retires)
+  settles {machine} {after} {now} {later} {has_retired} running core c retires same_mapped matches
+        tables no_shootdowns messages own others =
+      record {
+        same_mapped = same_mapped ∙ running.same_mapped;
+        matches = matches;
+        has_tables = λ other. cores.same_tables core other tables;
+        no_shootdowns = no_shootdowns;
+        messages = messages;
+        each = λ other.
+            by_test (other == core)
+              (λ same.
+                rw (eqFin.eq_of_beq other core same, get_set_same machine.processors core c,
+                    eqFin.beq_self core)
+                  own)
+              λ differs.
+                rw (get_set_other machine.processors core other c differs, differs)
+                  (unmoved other (seat other.val) (λ id seated. others other id differs seated)
+                    (running.each other));
+      }
+    where
+      unmoved : (other : Fin (count_of setup)) (occupant : Option ThreadId)
+          → ((id : ThreadId)
+              → occupant ≡ some id
+              → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id))
+          → CoreIs other occupant (Table.get machine.processors other) now (has_retired other)
+          → CoreIs other occupant (Table.get machine.processors other) later (has_retired other)
+      unmoved _ none _ idle = idle
+      unmoved other (some id) same (kept, calm, doing) =
+          let (tasks, stable) = same id refl in (kept, calm, rw (tasks, stable) doing)

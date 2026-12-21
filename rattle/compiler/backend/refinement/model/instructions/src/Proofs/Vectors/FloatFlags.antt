@@ -60,8 +60,7 @@ mod _ {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs) wh
       rw (all_masked rest, ap (λ (it : Mxcsr). it.masked) IsUserState-default_controls)
 
 mod _ {env : Environment} {regs : Regs} {memory : Contents} where
-  pub Wp-raiseSimdExceptions :
-      {in_ring_0 : Bool} {raised : List FloatException} {Then : Post Unit}
+  pub Wp-raiseSimdExceptions : {in_ring_0 : Bool} {raised : List FloatException} {Then : Post Unit}
       → IsUserState in_ring_0 regs
       → ((flags : FloatExceptions) → Then tt (with_raised regs flags) memory)
       → Wp env (raiseSimdExceptions raised Rounding.mxcsr) regs memory Then

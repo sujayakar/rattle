@@ -154,8 +154,7 @@ mod _ {host : Host} {image : Image} {pc : ℕ} (next : ℕ) (gpr : ℕ → ℕ) 
     own = environment attempt (λ _. Unit {0}) λ _. ⊥
 
     usual_after : (v : Bits 64) → IsUserState host.in_ring_0 (after_fetch attempt.start v)
-    usual_after =
-        IsUserState-after_fetch (is_usual host attempt.start attempt.is_set_up)
+    usual_after = IsUserState-after_fetch (is_usual host attempt.start attempt.is_set_up)
 
     here : {i : Inst}
         → HasInst host image pc i next

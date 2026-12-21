@@ -58,8 +58,8 @@ splice_all old new = ext _ _ (omega (toNat-splice_low old new omega, toNat_lt ol
 abbrev pub moved_by : Regs → (distance : Bits 64) → Bits 64
 moved_by regs distance = add (Table.get regs.gpr Gpr.rsp) distance
 
-mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs)
-    where
+mod _ {context : Sem.Env} {in_ring_0 : Bool} {regs : Regs}
+    (is_user : IsUserState in_ring_0 regs) where
   unfolding ◌>>=◌ Sem.pure Sem.regs Sem.when Sem.usuallyIf Prog.bind stackBits
 
   pub Yields-stackOffset :

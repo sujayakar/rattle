@@ -5,9 +5,9 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.x86_processor.specs.Instruction use
-    Answers, Attempt, GetsTo, Host, IsAllowed, LinuxMode, Progress, ReadsGate, Registers, Translates, beginning
-from Rattle.x86_processor.specs.Lemmas.Attempt use
-    environment, granted, is_usual, linux_mode
+    Answers, Attempt, GetsTo, Host, IsAllowed, LinuxMode, Progress, ReadsGate, Registers,
+    Translates, beginning
+from Rattle.x86_processor.specs.Lemmas.Attempt use environment, granted, is_usual, linux_mode
 from RattleFunction.Processor use Cpu, Image, Rights
 from RattleX86Decoding.Decoding use user_dialect
 from RattleX86Execution.Environment use Environment, IsPaging as Raised, SavingWp, context_of
@@ -373,7 +373,8 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
       r = after_fetch attempt.start next
 
       reads_gate : Faults (Delivery-readGate Interrupt-int3) r
-      unfolding Delivery-readGate Delivery-gateHalf SystemTable-read vector BitVec.toNat BitVec.ofNat
+      unfolding Delivery-readGate Delivery-gateHalf SystemTable-read vector BitVec.toNat
+          BitVec.ofNat
       reads_gate =
           let reads : (is_upper : Bool) (outside : Exception)
               → Faults
@@ -405,7 +406,9 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
                 subst⁻¹
                   (λ fred.
                     Faults
-                      (if fred then Fred-enter Interrupt-int3 else Delivery-enterLong Interrupt-int3)
+                      (if fred
+                        then Fred-enter Interrupt-int3
+                        else Delivery-enterLong Interrupt-int3)
                       r)
                   no_fred (with_registers _ (faults_first _ reads_gate)))))
 
@@ -423,10 +426,8 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
 
       nothing_is_due : Regs-trapDue r ≡ false
       unfolding x86_user-specs-Proofs-Unfold-all
-      nothing_is_due = λ i. Regs-trapDue (record r {
-        hidden = mode.2 i;
-        debug.dr7.enables = mode.1.noBreakpoints i;
-      })
+      nothing_is_due = λ i.
+          Regs-trapDue (record r { hidden = mode.2 i; debug.dr7.enables = mode.1.noBreakpoints i })
 
       holds_no_causes : Yields (context_of own) r dropHeldCauses tt
       unfolding dropHeldCauses ◌>>=◌ Sem.regs Prog.bind Sem.when Sem.pure

@@ -53,7 +53,9 @@ mod _ {env : Environment} {rely : Rely} {now : Contents}
     (can_page : FromNowOn rely now (CanPage env)) {kind : AccessKind} where
   pub Finds-translate : (linear : Bits 64)
       → permits kind (env.permissions (toNat linear)) ≡ true
-      → Finds env rely now (translate linear (own_access env.space.in_ring_0 kind)) (◌≡ place_of env (toNat linear))
+      → Finds env rely now
+          (translate linear (own_access env.space.in_ring_0 kind))
+          (◌≡ place_of env (toNat linear))
   unfolding translate Prog.request
   Finds-translate linear permitted = rw wrap-b64 (
       SharedWp-Finds {Fact = IsRightTranslation (place_of env (toNat linear)) _ env.MayPage}
@@ -101,7 +103,10 @@ mod _ {env : Environment} {rely : Rely} {now : Contents}
       finds_after :
           (address + cut) % 4096 + (size - cut) ≤ 4096
           → Finds env rely now
-              (locateInPage (add linear (ofNat 64 cut)) (size - cut) (own_access env.space.in_ring_0 kind))
+              (locateInPage
+                (add linear (ofNat 64 cut))
+                (size - cut)
+                (own_access env.space.in_ring_0 kind))
               (◌≡ places_of env (address + cut) (size - cut))
       finds_after in_page =
           Finds-locateInPage _ (toNat-add_of_Permits linear is_at permitted cut inside)
@@ -127,7 +132,9 @@ mod _ {env : Environment} {rely : Rely} {now : Contents}
 
     pub Finds-locate :
         size ≤ 4096
-        → Finds env rely now (locate linear size (own_access env.space.in_ring_0 kind)) (◌≡ places_of env address size)
+        → Finds env rely now
+            (locate linear size (own_access env.space.in_ring_0 kind))
+            (◌≡ places_of env address size)
     unfolding locate
     Finds-locate fits_page =
         let cut = min size (4096 - toNat linear % 4096) in

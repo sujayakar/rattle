@@ -83,9 +83,10 @@ mod _ {context : Sem.Env} {regs : Regs} where
     mod _ (atomicity : Atomicity) (width : ℕ) (has_size : width / 8 ≡ size) where
       pub RunsTree-loadAt :
           CanAccess env regs segment offset AccessKind.read address size
-          → RunsTree
-              (Access.loadAt atomicity segment offset width)
-              (Physical.loadLinear context.cpu atomicity (own_access env.space.in_ring_0 AccessKind.read) offset width)
+          → RunsTree (Access.loadAt atomicity segment offset width) (
+              Physical.loadLinear context.cpu atomicity
+                (own_access env.space.in_ring_0 AccessKind.read)
+                offset width)
       unfolding Access.loadAt
       RunsTree-loadAt access = rw has_size (
           bind_of_Yields (Yields-CanAccess access) _
@@ -256,7 +257,9 @@ mod _ {env : Environment} {regs : Regs} {memory : Contents} {bytes : ℕ → ℕ
         → CanAccess env regs segment offset AccessKind.read first size
         → CanPage env memory
         → Finds env read_only memory
-            (Physical.loadLinear env.cpu atomicity (own_access env.space.in_ring_0 AccessKind.read) offset width)
+            (Physical.loadLinear env.cpu atomicity
+              (own_access env.space.in_ring_0 AccessKind.read)
+              offset width)
             (◌≡ ofNat width (load_bytes bytes size first))
     Finds-CanAccess {offset} access =
         Finds-loadLinear has_bytes access.permitted env.cpu atomicity width offset omega

@@ -13,8 +13,7 @@ from Rattle.x86_processor.specs.Instruction use
 pub from Rattle.x86_processor.specs.Internal.Showing use Shows
 from Rattle.x86_processor.specs.Lemmas.Attempt use
     IsOnTrack, can_is_granted, control_is_kernel, environment, granted, has_vectors,
-    on_track_is_allowed,
-    permissions, space_of, stays_on_track
+    on_track_is_allowed, permissions, space_of, stays_on_track
 from Rattle.x86_processor.specs.Lemmas.Text use
     HasInstruction, enters_kernel, is_at_subset, is_no_entry
 from Rattle.x86_processor.specs.Subset use IsInSubset

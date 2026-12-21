@@ -11,3 +11,5 @@ pub mod Instructions
 pub mod Quiet
 pub mod Unasked
 pub mod Steps
+pub mod Machine
+pub mod Moves

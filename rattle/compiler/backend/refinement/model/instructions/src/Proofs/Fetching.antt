@@ -110,8 +110,7 @@ mod _ {env : Environment} {memory : Contents} where
 
 -- ## Fetching moves only the instruction pointer
 
-mod _ {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs) (next : Bits 64)
-    where
+mod _ {in_ring_0 : Bool} {regs : Regs} (is_user : IsUserState in_ring_0 regs) (next : Bits 64) where
   unfolding fixed_part
 
   pub fixed_part-after_fetch : fixed_part (after_fetch regs next) ≡ fixed_part regs

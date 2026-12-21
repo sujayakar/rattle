@@ -1,0 +1,719 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The process follows every step of a machine that nothing outside it disturbs.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess, changed_by, contents_outside
+from Rattle.bare.specs.Lemmas.Machine use
+    CoreIs, Cores, HasFollowed, Idling, IsRunning, asks_platform, is_commit_of, is_trap, raises,
+    settles, shown_in, updated
+from Rattle.bare.specs.Lemmas.Numbered use internal_steps, named, numbered, same_contents, serves
+from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, processor_of
+from Rattle.bare.specs.Lemmas.Setting use
+    HasControl, Setup, Surroundings, count_of, is_port, is_read, pages_in
+from Rattle.bare.specs.Lemmas.Steps use
+    Outcome, Services, events_of, follows_step, is_busy, is_commit
+from Rattle.bare.specs.Lemmas.Unasked use Arrives, IsBusy, StaysPut
+from Rattle.x86_processor.specs.Lemmas.ModelFacts use NoneShorter, serving_lengthens
+from Rattle.x86_processor.specs.Lemmas.User.Landing use
+    LosesHead, internal_matches, lander_is_seated, was_empty
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Memory use buffered_address
+from RattleDenotation.Platform use Event
+from RattleLanguage.Options use any
+from RattleLists.Cases use by_test
+from RattleMemory.Memory use ThreadId
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use Process
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleThreads.Runs use IsSound, ProcessSteps, is_advance_of, is_landing_of
+from RattleX86Process.Proofs.Memory use Internal_keeps_others, get-write_unwritten
+from RattleX86Words.Proofs.Equality use beq_of_eq
+from RattleX86Words.Proofs.Lists use not-mem-nil
+from X86.Base.Address use PAddr
+use X86.Base.Table
+use X86.Config.Config
+from X86.Config.Profile use Profile
+from X86.Init use eqNat, ◌==◌, ◌∈◌
+from X86.Isa use x86Isa
+from X86.Machine.Fair use ProcessorEvent-executes
+use X86.Machine.Label
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Memory use
+    Agent, Internal, MemEvent, Memory, Serve, land, overwrite, setBuffer, x86Memory
+use X86.Machine.Platform
+from X86.Machine.Processor use
+    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isLocal,
+    ProcessorEvent-ofTranslation, Status
+from X86.Machine.Prog use Prog
+from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
+from X86.Machine.Step use
+    Machine-Serve, Machine-Step, Platform-Serve, Processor-Answer, Processor-Step
+from X86.Machine.Timers use Apic-pulse, Machine-timerStep
+from X86.Proofs.Basics use get_set_other, get_set_same, split_ne_nil
+from X86.Proofs.Bytes use Unqueued
+from X86.State.Apic use ApicSignal, TimerKind
+from X86.State.Regs use Regs
+use X86.Std.Fin
+from X86.Std.Fin use Fin, eqFin
+use X86.Std.List as L
+use X86.Std.Nat
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## How the rest of the machine serves a processor
+
+-- Requests to IO ports, reads, writes and messages leave this behind.
+record IsServed (setup : Setup) (cores : Cores setup) (machine after : X86Machine (count_of setup))
+    (core : Fin (count_of setup)) (event : ProcessorEvent) : Type 0 where
+  accesses : Accesses setup core.val event (numbered machine.mem) (numbered after.mem)
+  arrives : Arrives setup core (cores.around core) event
+  no_shootdowns : after.platform.shootdowns ≡ []
+  messages : (other : Fin (count_of setup)) (signal : ApicSignal)
+      → (other, signal) ∈ after.platform.inFlight
+      → (cores.around other).MayArrive signal
+
+-- If it asks the platform for anything, then it is to read or write an IO port.
+abbrev uses_ports : ProcessorEvent → Bool
+uses_ports (ProcessorEvent.platform asked _) = is_port asked
+uses_ports _ = true
+
+silent_uses_ports : (event : ProcessorEvent) → asks_platform event ≡ false → uses_ports event ≡ true
+silent_uses_ports (ProcessorEvent.platform _ _) never = absurd (false≢true (sym never))
+silent_uses_ports ProcessorEvent.tau _ = refl
+silent_uses_ports (ProcessorEvent.memory _) _ = refl
+silent_uses_ports (ProcessorEvent.receive _) _ = refl
+silent_uses_ports (ProcessorEvent.commit _ _) _ = refl
+silent_uses_ports (ProcessorEvent.raise _) _ = refl
+silent_uses_ports (ProcessorEvent.interrupt _) _ = refl
+silent_uses_ports (ProcessorEvent.speculative _) _ = refl
+silent_uses_ports (ProcessorEvent.early _) _ = refl
+silent_uses_ports ProcessorEvent.evict _ = refl
+
+unasked_is_silent :
+    (shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event)
+    (id : ThreadId) (event : ProcessorEvent)
+    → ProcessorEvent-executes event ≡ false
+    → (is_commit event ≡ false) × (events_of shown_by id event ≡ [])
+unfolding ProcessorEvent-executes
+unasked_is_silent _ _ (ProcessorEvent.speculative _) _ = (refl, refl)
+unasked_is_silent _ _ ProcessorEvent.evict _ = (refl, refl)
+unasked_is_silent _ _ (ProcessorEvent.receive _) _ = (refl, refl)
+unasked_is_silent _ _ ProcessorEvent.tau never = absurd (false≢true (sym never))
+unasked_is_silent _ _ (ProcessorEvent.memory _) never = absurd (false≢true (sym never))
+unasked_is_silent _ _ (ProcessorEvent.platform _ _) never = absurd (false≢true (sym never))
+unasked_is_silent _ _ (ProcessorEvent.commit _ _) never = absurd (false≢true (sym never))
+unasked_is_silent _ _ (ProcessorEvent.raise _) never = absurd (false≢true (sym never))
+unasked_is_silent _ _ (ProcessorEvent.interrupt _) never = absurd (false≢true (sym never))
+unasked_is_silent _ _ (ProcessorEvent.early _) never = absurd (false≢true (sym never))
+
+in_the_middle : {A : Type 0} (before after : List A) (y : A) → y ∈ before ++ y ∷ after
+in_the_middle [] _ _ = ◌∈◌.head
+in_the_middle (_ ∷ before) after y = ◌∈◌.tail (in_the_middle before after y)
+
+internal_keeps : {profile : Profile} {real : Memory ℕ} {agent : Agent ℕ} {after : Memory ℕ}
+    → Internal profile real agent after
+    → (it : PAddr) → Unqueued real agent it
+    → Table.get after.contents it ≡ Table.get real.contents it
+unfolding setBuffer land overwrite
+internal_keeps (Internal.propagate older entry _ held _) it unqueued =
+    get-write_unwritten _ _ it
+      (unqueued entry (subst⁻¹ (entry ∈◌) held (in_the_middle older _ entry)))
+internal_keeps (Internal.repeatStore older entry _ held _ _ _) it unqueued =
+    get-write_unwritten _ _ it
+      (unqueued entry (subst⁻¹ (entry ∈◌) held (in_the_middle older _ entry)))
+
+from_part : {A : Type 0} (before after : List A) (y : A) {x : A}
+    → x ∈ before ++ after
+    → x ∈ before ++ y ∷ after
+from_part [] _ _ listed = ◌∈◌.tail listed
+from_part (_ ∷ _) _ _ ◌∈◌.head = ◌∈◌.head
+from_part (_ ∷ before) after y (◌∈◌.tail listed) = ◌∈◌.tail (from_part before after y listed)
+
+from_append : {A : Type 0} (Holds : A → Type 0) (before after : List A)
+    → ((it : A) → it ∈ before → Holds it)
+    → ((it : A) → it ∈ after → Holds it)
+    → (it : A) → it ∈ before ++ after
+    → Holds it
+from_append _ [] _ _ late it listed = late it listed
+from_append _ (_ ∷ _) _ early _ it ◌∈◌.head = early it ◌∈◌.head
+from_append Holds (_ ∷ before) after early late it (◌∈◌.tail listed) =
+    from_append Holds before after (λ it listed. early it (◌∈◌.tail listed)) late it listed
+
+mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
+    {machine : X86Machine (count_of setup)} {now : Process (processor_of setup)}
+    {has_retired : Fin (count_of setup) → Bool}
+    (running : IsRunning cores seat machine now has_retired) where
+  local_is_quiet : (event : ProcessorEvent)
+      → ProcessorEvent-isLocal event ≡ true
+      → (core : Fin (count_of setup))
+      → Accesses setup core.val event (numbered machine.mem) (numbered machine.mem)
+        × Arrives setup core (cores.around core) event
+  unfolding ProcessorEvent-isLocal ProcessorEvent-access
+  local_is_quiet ProcessorEvent.tau _ _ = (refl, tt)
+  local_is_quiet (ProcessorEvent.commit _ _) _ _ = (refl, tt)
+  local_is_quiet (ProcessorEvent.raise _) _ _ = (refl, tt)
+  local_is_quiet (ProcessorEvent.interrupt _) _ _ = (refl, tt)
+  local_is_quiet (ProcessorEvent.early _) _ _ = (refl, tt)
+  local_is_quiet ProcessorEvent.evict _ _ = (refl, tt)
+  local_is_quiet (ProcessorEvent.memory _) never _ = absurd (false≢true never)
+  local_is_quiet (ProcessorEvent.platform _ _) never _ = absurd (false≢true never)
+  local_is_quiet (ProcessorEvent.receive _) never _ = absurd (false≢true never)
+  local_is_quiet (ProcessorEvent.speculative _) never _ = absurd (false≢true never)
+
+  accessing :
+      {event : ProcessorEvent} {access : MemEvent} {memory : Memory (Fin (count_of setup))}
+      (core : Fin (count_of setup))
+      → ProcessorEvent-access event ≡ some access
+      → x86Memory setup.chip.config.cfg.profile machine.mem
+          (Agent.processor core, some access)
+          memory
+      → Accesses setup core.val event (numbered machine.mem) (numbered memory)
+        × Arrives setup core (cores.around core) event
+  unfolding ProcessorEvent-access
+  accessing {event} {memory} core found served =
+      (subst⁻¹ (λ it. ByAccess setup core.val it (numbered machine.mem) (numbered memory)) found
+          (serves served),
+        silent event found)
+    where
+      silent : (event : ProcessorEvent) {access : MemEvent}
+          → ProcessorEvent-access event ≡ some access
+          → Arrives setup core (cores.around core) event
+      silent (ProcessorEvent.receive _) never = absurd (cc never)
+      silent (ProcessorEvent.memory _) _ = tt
+      silent (ProcessorEvent.speculative _) _ = tt
+      silent ProcessorEvent.tau _ = tt
+      silent (ProcessorEvent.platform _ _) _ = tt
+      silent (ProcessorEvent.commit _ _) _ = tt
+      silent (ProcessorEvent.raise _) _ = tt
+      silent (ProcessorEvent.interrupt _) _ = tt
+      silent (ProcessorEvent.early _) _ = tt
+      silent ProcessorEvent.evict _ = tt
+
+  port_changes_nothing :
+      {core : Fin (count_of setup)} {asked : PlatformReq} {answer : PlatformReq-Ans asked}
+      {after : _}
+      → Platform-Serve setup.chip.config.cfg machine.platform core asked answer after
+      → is_port asked ≡ true
+      → after ≡ machine.platform
+  port_changes_nothing Platform-Serve.portIn _ = refl
+  port_changes_nothing Platform-Serve.portOut _ = refl
+  port_changes_nothing Platform-Serve.invlpgb never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.tlbsync never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.readMsr never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.writeMsr never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.ipi never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.eoi never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.random never = absurd (false≢true never)
+  port_changes_nothing Platform-Serve.clock never = absurd (false≢true never)
+
+  served_so :
+      {core : Fin (count_of setup)} {event : ProcessorEvent} {after : X86Machine (count_of setup)}
+      → Machine-Serve setup.chip.config.cfg
+          (x86Memory setup.chip.config.cfg.profile)
+          machine core event after
+      → uses_ports event ≡ true
+      → IsServed setup cores machine after core event
+  unfolding ProcessorEvent-access
+  served_so {core} (Machine-Serve.alone is_local) _ =
+      let (accesses, arrives) = local_is_quiet _ is_local core in
+      record {
+        accesses = accesses;
+        arrives = arrives;
+        no_shootdowns = running.no_shootdowns;
+        messages = running.messages;
+      }
+  served_so {core} (Machine-Serve.memory access served) _ =
+      let (accesses, arrives) = accessing core access served in
+      record {
+        accesses = accesses;
+        arrives = arrives;
+        no_shootdowns = running.no_shootdowns;
+        messages = running.messages;
+      }
+  served_so {core} (Machine-Serve.platform served) ports =
+      let same = port_changes_nothing served ports in
+      record {
+        accesses = refl;
+        arrives = tt;
+        no_shootdowns = ap (λ it. it.shootdowns) same ∙ running.no_shootdowns;
+        messages = λ other signal listed.
+            running.messages other signal
+              (subst ((other, signal) ∈◌) (ap (λ it. it.inFlight) same) listed);
+      }
+  served_so {core} (Machine-Serve.receive before later {m} sent _) _ = record {
+    accesses = refl;
+    arrives =
+        running.messages core m
+          (subst⁻¹ ((core, m) ∈◌) sent (in_the_middle before later (core, m)));
+    no_shootdowns = running.no_shootdowns;
+    messages = λ other signal listed.
+        running.messages other signal
+          (subst⁻¹ ((other, signal) ∈◌) sent (from_part before later (core, m) listed));
+  }
+
+  -- ## A processor
+
+  mod _ {core : Fin (count_of setup)} {c : Processor}
+      (busy : IsBusy setup core (cores.around core) c) where
+    answer_is_tame :
+        {entry : EntryPoint} {request : Req} {next : Req-Ans request → Prog Regs}
+        {answer : Req-Ans request} {event : ProcessorEvent} {after : Processor}
+        → c.status ≡ Status.running entry (Prog.ask request next)
+        → Processor-Answer setup.chip.config.cfg.profile
+            (setup.chip.config.cfg.cpu core)
+            (Config.isRam setup.chip.config.cfg)
+            c request answer event after
+        → (raises event ≡ false) × (uses_ports event ≡ true)
+    unfolding ProcessorEvent-ofTranslation
+    answer_is_tame _ (Processor-Answer.translate {e = none} _) = (refl, refl)
+    answer_is_tame _ (Processor-Answer.translate {e = some _} _) = (refl, refl)
+    answer_is_tame _ (Processor-Answer.translatePhysical {e = none} _) = (refl, refl)
+    answer_is_tame _ (Processor-Answer.translatePhysical {e = some _} _) = (refl, refl)
+    answer_is_tame asking Processor-Answer.platform = (refl, busy.only_ports asking)
+    answer_is_tame _ _ = (refl, refl)
+
+    is_tame : {event : ProcessorEvent} {after : Processor}
+        → Processor-Step x86Isa setup.chip.config.cfg.profile
+            (setup.chip.config.cfg.cpu core)
+            (Config.isRam setup.chip.config.cfg)
+            c event after
+        → (raises event ≡ false) × (uses_ports event ≡ true)
+    is_tame (Processor-Step.answer asking answered) = answer_is_tame asking answered
+    is_tame (Processor-Step.raise raised) = absurd (busy.never_exits raised)
+    is_tame _ = (refl, refl)
+
+  -- What an access adds to the buffers stays there.
+  access_lengthens : {slot : ℕ} {before after : Memory ℕ} (access : Option MemEvent)
+      → ByAccess setup slot access before after
+      → NoneShorter before after
+  access_lengthens {before} none same = subst (NoneShorter before) same λ _. omega
+  access_lengthens (some _) served = serving_lengthens served
+
+  mod _ (valid : AreValid (pages_in setup)) (goes_on : now.ended ≡ none)
+      (sound : (id : ThreadId) → IsSound setup.host now id) where
+    tied : (slot : ℕ) (id : ThreadId)
+        → seat slot ≡ some id
+        → IsTied setup (numbered machine.mem) seat now slot id
+    tied slot id seated = record {
+      is_running = goes_on;
+      same_mapped = running.same_mapped;
+      seated = seated;
+      are_valid = valid;
+      matches = running.matches;
+      is_sound = sound id;
+    }
+
+    keeps_stores : {after : Memory ℕ}
+        → NoneShorter (numbered machine.mem) after
+        → (slot : ℕ) (id : ThreadId) → seat slot ≡ some id
+        → Table.get after.buffer (Agent.processor slot)
+          ≡ L.drop 1 (Table.get (numbered machine.mem).buffer (Agent.processor slot))
+        → now.memory.buffers id ≡ []
+    keeps_stores longer slot id seated lost =
+        was_empty valid running.matches slot id seated _ (longer (Agent.processor slot)) lost
+
+    -- The process stands still.
+    stays_put : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
+        → shown_in cores seat label ≡ []
+        → is_trap cores seat label ≡ false
+        → ((core : Fin (count_of setup)) (id : ThreadId)
+            → seat core.val ≡ some id
+            → is_commit_of cores seat core label ≡ false)
+        → IsRunning cores seat after now has_retired
+        → NoneShorter (numbered machine.mem) (numbered after.mem)
+        → HasFollowed cores seat machine now has_retired label after
+    stays_put {after} shows quiet uncommitted runs longer = record {
+      labels = [];
+      later = now;
+      steps = ProcessSteps.stays;
+      shows = sym (ap (now.trace ++◌) shows ∙ append-nil now.trace);
+      never_traps = quiet;
+      has_retired = has_retired;
+      still_runs = λ _. runs;
+      advances = λ core id seated. (λ early. rw early refl,
+          λ commits. absurd (false≢true (sym (uncommitted core id seated) ∙ commits)));
+      lands = λ slot id seated lost.
+          inr (keeps_stores {after = numbered after.mem} longer slot id seated lost);
+    }
+
+    -- ## Any step of a processor
+
+    mod _ (core : Fin (count_of setup)) {event : ProcessorEvent} {c : Processor}
+        {after : X86Machine (count_of setup)}
+        (step : Processor-Step x86Isa setup.chip.config.cfg.profile
+          (setup.chip.config.cfg.cpu core)
+          (Config.isRam setup.chip.config.cfg)
+          (Table.get machine.processors core)
+          event c)
+        (serves : Machine-Serve setup.chip.config.cfg
+          (x86Memory setup.chip.config.cfg.profile)
+          machine core event after) where
+      abbrev Next : Type 0
+      Next =
+          HasFollowed cores seat machine now has_retired (Label.processor core event)
+            (record after { processors = Table.set machine.processors core c })
+
+      reads_only : (access : Option MemEvent)
+          → ByAccess setup core.val access (numbered machine.mem) (numbered after.mem)
+          → ((it : MemEvent)
+              → access ≡ some it
+              → (is_read it ≡ true) ⊎ ((place : PAddr) × (it ≡ MemEvent.prefetch place)))
+          → MemoryMatches (pages_in setup) seat (numbered after.mem) now.memory
+            × ((numbered after.mem).contents ≡ (numbered machine.mem).contents)
+      reads_only none same _ =
+          (subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) same running.matches,
+            sym (ap (λ (it : Memory ℕ). it.contents) same))
+      reads_only (some it) served harmless = elim (harmless it refl) [
+        | inl reads ↦ read_matches valid running.matches reads served
+        | inr (place, same) ↦ copy_matches valid running.matches {place = place} (
+            subst
+              (λ event.
+                Serve setup.chip.config.cfg.profile (numbered machine.mem)
+                  (Agent.processor core.val) event (numbered after.mem))
+              same served)
+      ]
+
+      uncommitted : (id : ThreadId)
+          → seat core.val ≡ some id
+          → is_commit event ≡ false
+          → (other : Fin (count_of setup)) (own : ThreadId) → seat other.val ≡ some own
+          → is_commit_of cores seat other (Label.processor core event) ≡ false
+      uncommitted id seated quiet other own _ = grind_qf only quiet
+
+      while_idle : seat core.val ≡ none → Next
+      while_idle free =
+          let idle =
+            subst
+              (λ it.
+                CoreIs cores seat core it (Table.get machine.processors core) now
+                  (has_retired core))
+              free (running.each core) in
+          let (quiet, silent) = (cores.idling core).is_silent idle step in
+          let served = served_so serves (silent_uses_ports event silent) in
+          let (harmless, still_idle) = (cores.idling core).waits idle step served.arrives in
+          let (matches, same) = reads_only (ProcessorEvent-access event) served.accesses harmless in
+          record {
+            labels = [];
+            later = now;
+            steps = ProcessSteps.stays;
+            shows = rw free (sym (append-nil now.trace));
+            never_traps = quiet;
+            has_retired = updated cores seat has_retired core (has_retired core);
+            still_runs = λ _.
+                settles cores seat {after = after} running core c (has_retired core) refl matches
+                  (subst⁻¹ (cores.around core).HasTables
+                    (sym (same_contents after.mem) ∙ same ∙ same_contents machine.mem)
+                    (running.has_tables core))
+                  served.no_shootdowns served.messages (rw free still_idle) λ _ _ _ _. (refl, refl);
+            advances = λ other id seated.
+                by_test (other == core)
+                  (λ is_it. absurd (
+                    none-ne-some id (
+                      sym free
+                      ∙ ap (λ (it : Fin (count_of setup)). seat it.val)
+                          (sym (eqFin.eq_of_beq other core is_it))
+                      ∙ seated)))
+                  λ differs.
+                    rw differs (λ early. rw early refl, λ never. absurd (false≢true never));
+            lands = λ slot id seated lost. inr (
+                keeps_stores {after = numbered after.mem}
+                  (access_lengthens (ProcessorEvent-access event) served.accesses) slot id seated
+                  lost);
+          }
+
+      while_seated : (id : ThreadId) → seat core.val ≡ some id → Next
+      while_seated id here =
+          let (kept, calm, doing) =
+            subst
+              (λ it.
+                CoreIs cores seat core it (Table.get machine.processors core) now
+                  (has_retired core))
+              here (running.each core) in
+          let own = tied core.val id here in
+          let around = cores.around core in
+          let services = cores.services core in
+          let (quiet, ports) = is_tame (is_busy around services own kept calm doing) step in
+          let served = served_so serves ports in
+          let tables : around.HasTables (numbered machine.mem).contents =
+            subst⁻¹ around.HasTables (same_contents machine.mem) (running.has_tables core) in
+          let longer = access_lengthens (ProcessorEvent-access event) served.accesses in
+          let lasts =
+            λ (slot : ℕ) (id : ThreadId) (seated : seat slot ≡ some id)
+                (lost : Table.get (numbered after.mem).buffer (Agent.processor slot)
+                  ≡ L.drop 1 (Table.get (numbered machine.mem).buffer (Agent.processor slot))).
+              keeps_stores {after = numbered after.mem} longer slot id seated lost in
+          elim (follows_step around services own tables kept calm doing step served.accesses
+            served.arrives) [
+              | inl outcome ↦
+                  let follows = outcome.follows in
+                  record {
+                    labels = follows.labels;
+                    later = follows.later;
+                    steps = follows.steps;
+                    shows = rw here follows.shows;
+                    never_traps = quiet;
+                    has_retired = updated cores seat has_retired core follows.has_retired;
+                    still_runs = λ goes_on.
+                        let (kept, calm, tables) = outcome.goes_on goes_on in
+                        settles cores seat {after = after} running core c follows.has_retired
+                          follows.same_mapped follows.matches
+                          (subst around.HasTables (same_contents after.mem) tables)
+                          served.no_shootdowns served.messages
+                          (rw here (kept, calm, follows.doing goes_on))
+                          λ other found differs seated. follows.others found λ same.
+                            false≢true (
+                              sym differs ∙ same_core other found seated (ap some same ∙ sym here));
+                    advances = λ other found seated.
+                        by_test (other == core)
+                          (λ is_it.
+                            let same : other ≡ core = eqFin.eq_of_beq other core is_it in
+                            let is_own : found ≡ id = some-injective found id (
+                              sym seated
+                              ∙ ap (λ (it : Fin (count_of setup)). seat it.val) same
+                              ∙ here) in
+                            rw (is_it, same, is_own)
+                              (follows.on_retiring, λ commits. follows.on_commit commits))
+                          λ differs.
+                            rw differs (λ early. rw early refl, λ never. absurd (false≢true never));
+                    lands = λ slot found seated lost. inr (lasts slot found seated lost);
+                  }
+              | inr (unasked, still) ↦
+                  let (uncommitted, silent) =
+                    unasked_is_silent services.shown_by id event unasked in
+                  record {
+                    labels = [];
+                    later = now;
+                    steps = ProcessSteps.stays;
+                    shows = rw here (sym (ap (now.trace ++◌) silent ∙ append-nil now.trace));
+                    never_traps = quiet;
+                    has_retired = updated cores seat has_retired core (has_retired core);
+                    still_runs = λ _.
+                        settles cores seat {after = after} running core c (has_retired core) refl
+                          still.matches
+                          (subst around.HasTables (same_contents after.mem) still.has_tables)
+                          served.no_shootdowns served.messages
+                          (rw here (subst⁻¹ (HasControl setup) still.same_regs kept, still.is_calm,
+                            rw (still.same_regs, still.same_status) doing))
+                          λ _ _ _ _. (refl, refl);
+                    advances = λ other found seated.
+                        by_test (other == core)
+                          (λ is_it.
+                            rw (is_it, eqFin.eq_of_beq other core is_it, uncommitted)
+                              (λ early. rw early refl, λ never. absurd (false≢true never)))
+                          λ differs.
+                            rw differs (λ early. rw early refl, λ never. absurd (false≢true never));
+                    lands = λ slot found seated lost. inr (lasts slot found seated lost);
+                  }
+            ]
+        where
+          same_core : (other : Fin (count_of setup)) (found : ThreadId)
+              → seat other.val ≡ some found
+              → some found ≡ seat core.val
+              → (other == core) ≡ true
+          same_core other found seated same =
+              beq_of_eq other.val core.val
+                (running.matches.one_seat other.val core.val found seated (sym same))
+
+    -- ## A store reaches memory
+
+    by_memory : {agent : Agent (Fin (count_of setup))} {after : Memory (Fin (count_of setup))}
+        → Internal setup.chip.config.cfg.profile machine.mem agent after
+        → HasFollowed cores seat machine now has_retired
+            (Label.memory agent)
+            (record machine { mem = after })
+    by_memory {agent} {after} step =
+        let there = internal_steps step in
+        let (slot, id, is_slot, seated) = lander_is_seated valid running.matches there in
+        let landing =
+          subst
+            (λ it.
+              Internal setup.chip.config.cfg.profile (numbered machine.mem) it (numbered after))
+            is_slot there in
+        let (labels, memory, steps, matches, lands) =
+          internal_matches valid setup.host now goes_on running.matches slot id seated landing in
+        record {
+          labels = labels;
+          later = record now { memory = memory };
+          steps = steps;
+          shows = sym (append-nil now.trace);
+          never_traps = refl;
+          has_retired = has_retired;
+          still_runs = λ _. record {
+            same_mapped = running.same_mapped;
+            matches = matches;
+            has_tables = λ core.
+                let around = cores.around core in
+                subst around.HasTables (same_contents after) (
+                  around.keeps_tables (numbered machine.mem).contents (numbered after).contents
+                    (λ it is_table. internal_keeps landing it λ entry listed inside.
+                      let (address, placed, writable, _, _, _, _, _) =
+                        buffered_address valid running.matches _ entry listed it inside in
+                      false≢true (
+                        sym (around.is_apart address writable)
+                        ∙ ap around.is_table placed
+                        ∙ is_table))
+                    (subst⁻¹ around.HasTables (same_contents machine.mem)
+                      (running.has_tables core)));
+            no_shootdowns = running.no_shootdowns;
+            messages = running.messages;
+            each = λ core. same_core core (seat core.val) (running.each core);
+          };
+          advances =
+              λ core found seated. (λ early. rw early refl, λ never. absurd (false≢true never));
+          lands = λ own found own_seat lost.
+              by_test (own == slot)
+                (λ same.
+                  let is_own : own ≡ slot = Nat.eq_of_beq own slot same in
+                  let is_it : found ≡ id =
+                    some-injective found id (sym own_seat ∙ ap seat is_own ∙ seated) in
+                  inl (
+                    rw is_it (
+                      lands (
+                        subst
+                          (λ it.
+                            Table.get (numbered after).buffer (Agent.processor it)
+                            ≡ L.drop 1
+                                (Table.get (numbered machine.mem).buffer (Agent.processor it)))
+                          is_own lost))))
+                λ differs.
+                  inr
+                    let kept =
+                        Internal_keeps_others landing (Agent.processor own)
+                          λ same. false≢true (sym differs ∙ beq_of_eq own slot (slot_of same)) in
+                      was_empty valid running.matches own found own_seat _
+                        (subst⁻¹
+                          (λ it.
+                            L.length (Table.get (numbered machine.mem).buffer (Agent.processor own))
+                            ≤ L.length it)
+                          kept omega)
+                        lost;
+        }
+      where
+        slot_of : {one other : ℕ} → Agent.processor one ≡ Agent.processor other → one ≡ other
+        slot_of {one} same = ap number same
+          where
+            number : Agent ℕ → ℕ
+            number (Agent.processor it) = it
+            number _ = one
+
+        same_core : {memory : _} (core : Fin (count_of setup)) (occupant : Option ThreadId)
+            → CoreIs cores seat core occupant
+                (Table.get machine.processors core)
+                now
+                (has_retired core)
+            → CoreIs cores seat core occupant
+                (Table.get machine.processors core)
+                (record now { memory = memory })
+                (has_retired core)
+        same_core _ none it = it
+        same_core _ (some _) it = it
+
+    -- ## A timer
+
+    ticks : (core : Fin (count_of setup)) (which : TimerKind)
+        → HasFollowed cores seat machine now has_retired
+            (Label.timer core which)
+            (Machine-timerStep machine core which)
+    unfolding Machine-timerStep X86.Machine.Platform.post
+    ticks core which =
+        let time = Table.get machine.platform.time core in
+        let c = Table.get machine.processors core in
+        let (own, may) = pulsing (seat core.val) time (running.each core) in
+        let after : X86Machine (count_of setup) = record machine {
+          platform = Platform.post machine.platform (
+              L.map (λ signal. (core, signal))
+                (L.ofOption (Apic-pulse c.apic c.regs time which).1));
+        } in
+        record {
+          labels = [];
+          later = now;
+          steps = ProcessSteps.stays;
+          shows = sym (append-nil now.trace);
+          never_traps = refl;
+          has_retired = updated cores seat has_retired core (has_retired core);
+          still_runs = λ _.
+              settles cores seat {after = after} running core
+                (record c { apic = (Apic-pulse c.apic c.regs time which).0 }) (has_retired core)
+                refl running.matches (running.has_tables core) running.no_shootdowns
+                (λ other signal.
+                  from_append
+                    (λ (it : Fin (count_of setup) × ApicSignal). (cores.around it.0).MayArrive it.1)
+                    machine.platform.inFlight _ (λ it. running.messages it.0 it.1)
+                    (posted (Apic-pulse c.apic c.regs time which).1 may) (other, signal))
+                own λ _ _ _ _. (refl, refl);
+          advances = λ other found seated.
+              by_test (other == core)
+                (λ is_it.
+                  rw (is_it, eqFin.eq_of_beq other core is_it)
+                    (λ early. rw early refl, λ never. absurd (false≢true never)))
+                λ differs. rw differs (λ early. rw early refl, λ never. absurd (false≢true never));
+          lands = λ slot found seated lost.
+              inr (keeps_stores {after = numbered machine.mem} (λ _. omega) slot found seated lost);
+        }
+      where
+        posted : (signal : Option ApicSignal)
+            → ((it : ApicSignal) → signal ≡ some it → (cores.around core).MayArrive it)
+            → (it : Fin (count_of setup) × ApicSignal)
+            → it ∈ L.map (λ signal. (core, signal)) (L.ofOption signal)
+            → (cores.around it.0).MayArrive it.1
+        posted none _ _ listed = absurd (not-mem-nil listed)
+        posted (some signal) may _ ◌∈◌.head = may signal refl
+        posted (some signal) _ _ (◌∈◌.tail listed) = absurd (not-mem-nil listed)
+
+        pulsing : (occupant : Option ThreadId) (time : ℕ)
+            → CoreIs cores seat core occupant
+                (Table.get machine.processors core)
+                now
+                (has_retired core)
+            → let c = Table.get machine.processors core in
+              CoreIs cores seat core occupant
+                (record c { apic = (Apic-pulse c.apic c.regs time which).0 })
+                now
+                (has_retired core)
+              × ((signal : ApicSignal)
+                  → (Apic-pulse c.apic c.regs time which).1 ≡ some signal
+                  → (cores.around core).MayArrive signal)
+        pulsing none time idle = (cores.idling core).pulses time which idle
+        pulsing (some _) time (kept, calm, doing) =
+            let (still, may) = (cores.around core).pulses time which kept calm in
+            ((kept, still, doing), may)
+
+    -- ## Any step
+
+    pub moves : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
+        → Machine-Step x86Isa setup.chip.config.cfg
+            (x86Memory setup.chip.config.cfg.profile)
+            machine label after
+        → X86.Machine.Label.closed (λ _. false) label ≡ true
+        → HasFollowed cores seat machine now has_retired label after
+    unfolding X86.Machine.Label.closed X86.Machine.Platform.tick
+    moves (Machine-Step.processor {i} step serves) _ =
+        by_option (seat i.val) (while_idle i step serves) (while_seated i step serves)
+    moves (Machine-Step.memory step) _ = by_memory step
+    moves (Machine-Step.device _) never = absurd (false≢true never)
+    moves Machine-Step.deviceInterrupt never = absurd (false≢true never)
+    moves Machine-Step.tick _ =
+        stays_put refl refl (λ _ _ _. refl)
+          (record {
+            same_mapped = running.same_mapped;
+            matches = running.matches;
+            has_tables = running.has_tables;
+            no_shootdowns = running.no_shootdowns;
+            messages = running.messages;
+            each = running.each;
+          })
+          λ _. omega
+    moves (Machine-Step.timer {i} {which}) _ = ticks i which
+    moves (Machine-Step.shootdown before after sent _ _ _ _) _ =
+        absurd (split_ne_nil before _ after (sym running.no_shootdowns ∙ sent))
+    moves (Machine-Step.skipShootdown before after sent _ _ _) _ =
+        absurd (split_ne_nil before _ after (sym running.no_shootdowns ∙ sent))
+    moves (Machine-Step.splitShootdown before after sent _ _ _) _ =
+        absurd (split_ne_nil before _ after (sym running.no_shootdowns ∙ sent))

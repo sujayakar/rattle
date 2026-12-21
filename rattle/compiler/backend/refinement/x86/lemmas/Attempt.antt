@@ -6,12 +6,11 @@
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.x86_processor.specs.Instruction use
     Answers, Attempt, GetsTo, Host, IsAllowed, IsOrdinary, IsSetUp, KeepsControl, LinuxMode,
-    Progress, Registers,
-    Translates, beginning, begins, chooses, continues, control_state, fences, fetches, flushes,
-    grants, grants_read, grants_write, is_code, loads, modifies, physical, picks, saves, stores,
-    translates
-from Rattle.x86_processor.specs.Kernel use KernelMode
+    Progress, Registers, Translates, beginning, begins, chooses, continues, control_state, fences,
+    fetches, flushes, grants, grants_read, grants_write, is_code, loads, modifies, physical, picks,
+    saves, stores, translates
 pub from Rattle.x86_processor.specs.Internal.Permissions use permission_for, permissions
+from Rattle.x86_processor.specs.Kernel use KernelMode
 from RattleFunction.Processor use Cpu, Image, Rights
 from RattleLanguage.Bytes use in_range
 from RattleLanguage.Options use is_some

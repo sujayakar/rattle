@@ -129,7 +129,8 @@ pub data IsPaging (env : Environment) (memory : Contents) : Exception → Type 0
   paged_out : {address : Bits 64} {kind : AccessKind} {cause : PageFaultCause}
       → permits kind (env.permissions (toNat address)) ≡ true
       → env.AtFault memory
-      → IsPaging env memory (Exception.pageFault address (own_access env.space.in_ring_0 kind) cause)
+      → IsPaging env memory
+          (Exception.pageFault address (own_access env.space.in_ring_0 kind) cause)
 
 -- It is safe to find a page out now.
 pub record CanPage (env : Environment) (memory : Contents) : Type 0 where

@@ -5,8 +5,8 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌<◌
 from Rattle.x86_processor.specs.Instruction use
-    Host, IsOrdinary, IsSafe, MayResume, MayRun, Registers, Retries, Step, after_fault, at_first,
-    grants_read, grants_write, is_access, left_by, registers_of, registers_with, IsSetUp
+    Host, IsOrdinary, IsSafe, IsSetUp, MayResume, MayRun, Registers, Retries, Step, after_fault,
+    at_first, grants_read, grants_write, is_access, left_by, registers_of, registers_with
 from Rattle.x86_processor.specs.Lemmas.User.Alone use
     Effect, HasRights, action_is_granted, atomic_is_permitted, attempt_continues, fenced,
     granted_is_readable, has_code_byte, loaded, new_attempt, nothing, stored, updated

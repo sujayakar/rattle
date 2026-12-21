@@ -74,12 +74,12 @@ abbrev pub Accesses : Setup → (slot : ℕ) → ProcessorEvent → (before afte
 Accesses setup slot event = ByAccess setup slot (ProcessorEvent-access event)
 
 -- The bytes that an access writes at once.
-changed_by : MemEvent → Loc
+abbrev pub changed_by : MemEvent → Loc
 changed_by (MemEvent.rmw _ changes) = Bytes-loc (newBytes changes)
 changed_by (MemEvent.walkUpdate changes) = Bytes-loc (newBytes changes)
 changed_by _ = []
 
-contents_outside :
+pub contents_outside :
     {profile : Profile} {real : Memory ℕ} {agent : Agent ℕ} {event : MemEvent} {after : Memory ℕ}
     → Serve profile real agent event after
     → (it : PAddr) → ¬ (it ∈ changed_by event)

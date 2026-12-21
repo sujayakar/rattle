@@ -483,5 +483,6 @@ is_executable source _ loads is_read_only locals_size needed follows = record {
         (sym is_start)
         (runs_when_loaded (follows host loaded launch is_host safe valid is_formed).1 is_host
           (starts_loose loaded (Linux.boot host) launch is_host.is_loose valid.pid)
-          (vdso_has_room host is_host.is_modeled.settings) valid is_formed allocator refl may_hang refl);
+          (vdso_has_room host is_host.is_modeled.settings) valid is_formed allocator refl may_hang
+          refl);
 }

@@ -5,8 +5,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.x86_processor.specs.Instruction use
-    Answers, GetsTo, Host, IsAccess, IsAllowed, IsGranted, IsOrdinary, MayResume, ReadsGate,
-    Registers, grants, grants_write, is_access, is_code, location, physical, registers_with, IsSetUp
+    Answers, GetsTo, Host, IsAccess, IsAllowed, IsGranted, IsOrdinary, IsSetUp, MayResume,
+    ReadsGate, Registers, grants, grants_write, is_access, is_code, location, physical,
+    registers_with
 from Rattle.x86_processor.specs.Lemmas.User.Matches use
     AreValid, IsPatchFor, Pages, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Memory use is_string, patch_is_written

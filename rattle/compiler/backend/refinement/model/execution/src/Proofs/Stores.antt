@@ -220,7 +220,9 @@ mod _ {env : Environment} (is_written : ℕ → Bool) (goal : ℕ → ℕ) {addr
           → size ≤ 4096
           → CanFaultAfterStores env is_written now
           → StoresAll env is_written goal address size
-              (storeLinear cpu atomicity kind (own_access env.space.in_ring_0 AccessKind.write) linear value)
+              (storeLinear cpu atomicity kind
+                (own_access env.space.in_ring_0 AccessKind.write)
+                linear value)
               now
       unfolding storeLinear
       StoresAll-storeLinear linear has_size is_at not_empty fits_page can_fault = rw has_size (

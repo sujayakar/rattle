@@ -6,11 +6,11 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.o3_interface.specs.Compiled use IsVersion3
 from Rattle.o3_witness.specs.Witness use IsLive
-from Rattle.x86_processor.specs.Kernel use KernelMode
 from Rattle.x86_processor.specs.Instruction use
-    Attempt, GetsTo, Host, IsAllowed, IsOrdinary, IsSafe, MayRun, Progress, Registers, Translates,
-    at_first, begins, chooses, continues, control_state, fences, fetches, flushes, grants,
-    grants_write, loads, modifies, physical, picks, retires, saves, stores, translates, LinuxMode
+    Attempt, GetsTo, Host, IsAllowed, IsOrdinary, IsSafe, LinuxMode, MayRun, Progress, Registers,
+    Translates, at_first, begins, chooses, continues, control_state, fences, fetches, flushes,
+    grants, grants_write, loads, modifies, physical, picks, retires, saves, stores, translates
+from Rattle.x86_processor.specs.Kernel use KernelMode
 from RattleFunction.Processor use Cpu, Image, Rights, plain
 from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt
 from X86.Base.Address use Contents
@@ -24,7 +24,7 @@ use X86.Proofs.Unfold
 from X86.State.Control use SystemFlags-ofBits
 from X86.State.Interrupt use Exception
 use X86.State.Mxcsr
-from X86.State.Regs use HiddenRegs-initial, Regs, UserRegs, SystemRegs
+from X86.State.Regs use HiddenRegs-initial, Regs, SystemRegs, UserRegs
 use X86.State.Segment
 from X86.State.Segment use Selector-ofBits, ring0
 use X86.State.Tiles
@@ -36,7 +36,7 @@ use X86.Std.Fin
 from X86User.Exec.PlainHost use plainCpu, plainHost, plainLeaves, plainModel, plainVendor
 from X86User.Exec.SystemRegs use UserConfig-systemRegs
 from X86User.Machine.Entry use inBreakpointGate, nullDataSegments, readsBreakpointGate
-from X86User.Machine.UserConfig use Supports, idtBase, UserConfig
+from X86User.Machine.UserConfig use Supports, UserConfig, idtBase
 from X86User.Proofs.Interp use UserConfig-userMode
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use [], ◌∷◌
@@ -117,10 +117,10 @@ is_ordinary _ copies_forward = record {
 pub is_set_up : (config : UserConfig) (registers : Registers) (in_ring_0 : Bool)
     → registers.flags.df ≡ false
     → let r : Regs = record {
-        user = in_process registers;
-        system = system_of config in_ring_0;
-        hidden = HiddenRegs-initial;
-      } in
+      user = in_process registers;
+      system = system_of config in_ring_0;
+      hidden = HiddenRegs-initial;
+    } in
       cond in_ring_0 (KernelMode config r) (LinuxMode config r)
 unfolding Unfold.all UserConfig-systemRegs
 is_set_up config registers true copies_forward = record {

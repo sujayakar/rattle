@@ -52,7 +52,8 @@ still_fetching rip rest (Prog.ask (Req.translate _ _) next) it =
 still_fetching _ _ (Prog.exit (Exit.raise _)) it = it
 still_fetching _ _ _ never = absurd never
 
-mod _ (cpu : CpuModel) (r : Regs) (usual : IsUserState false r) (is_low : toNat r.rip < 2 ^ 47) where
+mod _ (cpu : CpuModel) (r : Regs) (usual : IsUserState false r)
+    (is_low : toNat r.rip < 2 ^ 47) where
   abbrev given : Sem.Env
   given = record { cpu = cpu; start = r }
 

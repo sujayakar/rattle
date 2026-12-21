@@ -24,7 +24,7 @@ from X86.Config.Profile use allows
 from X86.Cycle use instructionCycle
 from X86.Decode.Decoder use decode
 from X86.Decode.Parser use Parser
-from X86.Init use !◌, Fin, ◌∈◌
+from X86.Init use Fin, !◌, ◌∈◌
 from X86.Machine.Memory use Fence, RmwKind, StoreKind
 from X86.Machine.Prog use Exit, Prog
 from X86.Machine.Request use Req, Req-Ans

@@ -26,8 +26,9 @@ from X86.Machine.Processor use Processor, Status, Status-accepts
 from X86.Machine.Prog use Stop
 use X86.Machine.ReadAhead
 from X86.Machine.ReadAhead use ReadAhead
-from X86.Machine.Request use Req
-from X86.State.Apic use Apic, ApicSignal
+from X86.Machine.Request use PlatformReq, Req
+from X86.Machine.Timers use Apic-pulse
+from X86.State.Apic use Apic, ApicSignal, TimerKind
 from X86.State.Mode use Regs-paging, Regs-runsPlainly
 from X86.State.Paging use Paging
 from X86.State.Regs use Regs
@@ -77,6 +78,12 @@ is_read (MemEvent.load _) = true
 is_read (MemEvent.walkRead _ _) = true
 is_read (MemEvent.fetch _ _) = true
 is_read _ = false
+
+-- These leave the platform as it is.
+abbrev pub is_port : PlatformReq → Bool
+is_port (PlatformReq.portIn _) = true
+is_port (PlatformReq.portOut _ _) = true
+is_port _ = false
 
 abbrev pub IsShownIfAny : Contents → Option MemEvent → Type 0
 IsShownIfAny contents (some event) = IsShown contents event
@@ -183,6 +190,15 @@ mod _ (setup : Setup) where
           → IsCalm mmu ahead apic
           → MayArrive signal
           → IsCalm mmu ahead (Apic-receive apic signal)
+      pub pulses :
+          {mmu : Mmu} {ahead : Option ReadAhead} {apic : Apic} {r : Regs} (time : ℕ)
+          (which : TimerKind)
+          → HasControl setup r
+          → IsCalm mmu ahead apic
+          → IsCalm mmu ahead (Apic-pulse apic r time which).0
+            × ((signal : ApicSignal)
+                → (Apic-pulse apic r time which).1 ≡ some signal
+                → MayArrive signal)
       pub no_interrupt : (c : Processor) (it : Accepted) {apic : Apic}
           → HasControl setup c.regs
           → IsCalm c.mmu c.readAhead c.apic
