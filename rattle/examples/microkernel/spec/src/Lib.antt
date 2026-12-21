@@ -1,0 +1,10 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What it means for the kernel's boot image to be correct. Nothing here is proved of an image yet.
+
+pub mod Ports
+pub mod Handoff
+pub mod Boots
+pub mod Hello
+pub mod Tests

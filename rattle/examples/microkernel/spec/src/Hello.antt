@@ -1,0 +1,90 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The hello world: which ports it uses, in which order, and with which values.
+
+from Microkernel.Boots use Boots
+from Microkernel.Ports use PortEvent, read, wrote
+from Prim.Native.Char use code
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
+use Prim.Native.String
+from Prim.Native.String use String
+from X86.Base.Size use Size32Down
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Protocols
+
+pub data Action : Type 0 where
+  send : (port value : ℕ) → Action
+  -- Reads the port until it has this bit, which `weight` is the value of.
+  await : (port weight : ℕ) → Action
+
+abbrev pub has_bit : (value weight : ℕ) → Bool
+has_bit value weight = eqb (value / weight % 2) 1
+
+-- What is left to do after an event, or nothing if it isn't allowed.
+abbrev pub after : List Action → PortEvent → Option (List Action)
+after (send port value ∷ rest) (wrote its Size32Down.b8 sent) =
+    cond (eqb its port && eqb sent value) (some rest) none
+after (await port weight ∷ rest) (read its Size32Down.b8 answer) =
+    cond (eqb its port) (some (cond (has_bit answer weight) rest (await port weight ∷ rest))) none
+after _ _ = none
+
+abbrev pub after_all : List Action → List PortEvent → Option (List Action)
+after_all actions [] = some actions
+after_all actions (event ∷ events) = elim (after actions event) [
+  | some rest ↦ after_all rest events
+  | none ↦ none
+]
+
+-- ## This one
+
+abbrev pub line_status : ℕ
+line_status = 0x3fd
+
+abbrev pub can_send : ℕ
+can_send = 0x20
+
+abbrev pub set_up : List Action
+set_up = [ send 0x3f9 0, send 0x3fb 0x80, send 0x3f8 1, send 0x3f9 0, send 0x3fb 0x03,
+    send 0x3fa 0x07, send 0x3fc 0x03 ]
+
+abbrev pub print : String → List Action
+print Prim.Native.String.[] = []
+print (Prim.Native.String.◌∷◌ letter text) =
+    await line_status can_send ∷ send 0x3f8 (code letter) ∷ print text
+
+-- The last write is to QEMU's exit device.
+abbrev pub hello : List Action
+hello = set_up ++ print "Hello from Rattle, in ring 0!\n" ++ [ send 0xf4 0 ]
+
+-- So far the ports have been used as `hello` says.
+abbrev pub Allows : List PortEvent → Type 0
+Allows events = (rest : List Action) × (after_all hello events ≡ some rest)
+
+abbrev pub Finishes : List PortEvent → Type 0
+Finishes events = after_all hello events ≡ some []
+
+-- ## What it needs of the serial port
+
+abbrev pub is_busy : PortEvent → Bool
+is_busy (read port _ value) = eqb port line_status && not (has_bit value can_send)
+is_busy _ = false
+
+-- It is never busy for more than `limit` events in a row.
+abbrev pub answers_within : (limit left : ℕ) → List PortEvent → Bool
+answers_within limit left [] = true
+answers_within limit left (event ∷ events) =
+    cond (is_busy event) (elim left [ zero ↦ false | suc less ↦ answers_within limit less events ])
+      (answers_within limit limit events)
+
+abbrev pub Answers : (limit : ℕ) → List PortEvent → Type 0
+Answers limit events = answers_within limit limit events ≡ true
+
+-- The statement about the boot image, whose bytes are `image`.
+abbrev pub IsHelloWorld : (image : List ℕ) → Type 0
+IsHelloWorld image = (limit : ℕ) → Boots (Answers limit) Allows Finishes image

@@ -1,0 +1,212 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Some machine meets `Handoff`, so assuming it contradicts nothing. No such machine is known here
+-- for `IsHost`. The image is just the header of the one that klink writes.
+
+from Microkernel.Boots use HasHeader, base_of, entry_of
+from Microkernel.Handoff use Handoff
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+use X86.Base.Bits
+from X86.Base.Size use Size16To32
+use X86.Base.Table
+from X86.Init use ◌#◌
+from X86.Machine.Machine use X86Machine
+use X86.Machine.Memory
+use X86.Machine.Mmu
+from X86.Machine.Processor use Status
+use X86.Proofs.Unfold
+use X86.State.Apic
+use X86.State.Cet
+from X86.State.Control use
+    Cr0-ofBits, Cr3-ofBits, Cr4-ofBits, Efer-known, Flags-ofBits, SystemFlags-ofBits
+use X86.State.Debug
+use X86.State.Fred
+use X86.State.Mxcsr
+from X86.State.Regs use HiddenRegs-initial, Regs
+use X86.State.Segment
+from X86.State.Segment use Selector-null, Selector-ofBits, Star-ofBits, SystemSegment-empty, ring0
+use X86.State.Tiles
+use X86.State.Uintr
+use X86.State.Virt
+use X86.State.X87
+from native.Bool use ltb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+header : List ℕ
+header = [ 2, 176, 173, 27, 0, 0, 1, 0, 254, 79, 81, 228, 0, 0, 16, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 32, 0, 16, 0 ]
+
+has_header : HasHeader header
+unfolding header
+has_header = record {
+  magic = refl;
+  flags = refl;
+  checksum = refl;
+  header = refl;
+  load_end = refl;
+  bss_end = refl;
+  is_above_1_mib = omega;
+  fits = omega;
+}
+
+registers : (entry : ℕ) → Regs
+registers entry =
+    let d = Segment.flatData (Selector-ofBits (0x10 # 16)) ring0 in
+    record {
+      user = record {
+        gpr = Table.const (0 # 64);
+        vec = Table.const (0 # 512);
+        mask = Table.const (0 # 64);
+        rip = Bits.ofNat 64 entry;
+        flags = Flags-ofBits (0 # 64);
+        systemFlags = SystemFlags-ofBits (0 # 64);
+        mxcsr = Mxcsr.initial;
+        pkru = 0 # 32;
+        ssp = 0 # 64;
+        x87 = X87.initial;
+        tiles = Tiles.initial;
+        cs = Segment.flatCode32 (Selector-ofBits (8 # 16)) ring0;
+        ss = d;
+        ds = d;
+        es = d;
+        fs = d;
+        gs = d;
+      };
+      system = record {
+        ldtr = SystemSegment-empty (Selector-null ring0);
+        tr = record {
+          toSystemSegment = record {
+            selector = Selector-null ring0;
+            table = record { base = 0 # 64; limit = 0xFFFF # 32 };
+            accessRights = 0x8B # 16;
+          };
+          size = Size16To32.b32;
+        };
+        gdtr = record { base = 0 # 64; limit = 0 # 16 };
+        idtr = record { base = 0 # 64; limit = 0 # 16 };
+        cpl = ring0;
+        cr0 = Cr0-ofBits (0x11 # 64);
+        cr2 = 0 # 64;
+        cr3 = Cr3-ofBits (0 # 64);
+        cr4 = Cr4-ofBits (0 # 64);
+        cr8 = 0 # 4;
+        xcr0 = record {
+          x87 = true;
+          sse = false;
+          avx = false;
+          bndregs = false;
+          bndcsr = false;
+          opmask = false;
+          zmmHi256 = false;
+          hi16Zmm = false;
+          pkru = false;
+          tilecfg = false;
+          tiledata = false;
+          apx = false;
+        };
+        efer = Efer-known (0 # 64);
+        debug = Debug.initial;
+        xss = 0 # 64;
+        xfd = 0 # 64;
+        xfdErr = 0 # 64;
+        pkrs = 0 # 32;
+        uintr = Uintr.initial;
+        pasid = 0 # 64;
+        userMsrCtl = 0 # 64;
+        star = Star-ofBits (0 # 64);
+        lstar = 0 # 64;
+        cstar = 0 # 64;
+        fmask = 0 # 64;
+        kernelGsBase = 0 # 64;
+        sysenter = record { cs = Selector-null ring0; rsp = 0 # 64; rip = 0 # 64; spare = 0 # 16 };
+        tscAux = 0 # 32;
+        tscAdjust = 0 # 64;
+        cet = Cet.initial;
+        fred = Fred.initial;
+        virt = Virt.initial;
+        pat = 0x0007040600070406 # 64;
+      };
+      hidden = HiddenRegs-initial;
+    }
+
+start : X86Machine 1
+start = record {
+  processors = Table.ofFn λ _. record {
+    mmu = Mmu.empty;
+    regs = registers (entry_of header);
+    status = Status.ready;
+    apic = Apic.idle;
+    readAhead = none;
+  };
+  mem = Memory.initial (Table.ofFn λ a. Bits.ofNat 8 (get_or header (a - base_of header) 0));
+  platform = record {
+    msr = Table.const (Table.const (0 # 64));
+    time = Table.const 0;
+    inFlight = [];
+    shootdowns = [];
+  };
+}
+
+abbrev are_bytes : List ℕ → Bool
+are_bytes [] = true
+are_bytes (n ∷ rest) = ltb n 256 && are_bytes rest
+
+reads_back : (image : List ℕ) (index n : ℕ)
+    → are_bytes image ≡ true
+    → get_elem? image index ≡ some n
+    → get_or image index 0 % 256 ≡ n
+reads_back [] _ _ _ found = absurd (cc only found)
+reads_back (_ ∷ _) zero _ fits found = grind
+reads_back (_ ∷ rest) (suc index) n fits found = reads_back rest index n (grind only fits) found
+
+has_header_at : (index n : ℕ)
+    → get_elem? header index ≡ some n
+    → Bits.toNat (Table.get start.mem.contents (base_of header + index)) ≡ n
+unfolding start header X86.Proofs.Unfold.all
+has_header_at index n found =
+    let skips : base_of header + index - base_of header ≡ index = omega in
+    rw skips (reads_back header index n refl found)
+
+meets_handoff : Handoff (base_of header) (entry_of header) header start
+unfolding start registers header X86.Proofs.Unfold.all
+meets_handoff = record {
+  is_ready = refl;
+  is_fresh = record {
+    processors = λ i. record {
+      notRunning = λ _ _ same. cc only same;
+      consistent = refl;
+      hidden = refl;
+      tlb = refl;
+      readAhead = refl;
+      guestTlb = refl;
+      virt = (refl, refl);
+      timer = refl;
+    };
+    mem = refl;
+    inFlight = refl;
+    shootdowns = refl;
+  };
+  registers = record {
+    starts = refl;
+    is_protected = (refl, refl, refl);
+    cs = record { kind = refl; base = refl; limit = refl; level = refl };
+    ss = record { kind = refl; base = refl; limit = refl; level = refl };
+    ds = record { kind = refl; base = refl; limit = refl; level = refl };
+    es = record { kind = refl; base = refl; limit = refl; level = refl };
+    fs = record { kind = refl; base = refl; limit = refl; level = refl };
+    gs = record { kind = refl; base = refl; limit = refl; level = refl };
+    takes_no_interrupts = (refl, refl);
+  };
+  others = record {
+    caches = (refl, refl);
+    no_traps = (refl, refl);
+    no_extensions = (refl, refl);
+    nothing_waits = (refl, refl);
+  };
+  has_image = has_header_at;
+}

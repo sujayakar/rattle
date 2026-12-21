@@ -1,0 +1,107 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The theorem to prove of a boot image: from the loader's handoff on, the machine only does what a
+-- specification of its ports allows, and if its devices answer, it does all of that.
+
+from Microkernel.Handoff use Handoff
+from Microkernel.Ports use PortEvent, ports_used
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from X86.Base.Lts use Lts, Run, Steps
+from X86.Chip.Claim use Config-Valid, Evidence
+from X86.Config.Config use Config, CpuModel-has
+use X86.Config.Feature
+from X86.Config.Feature use Feature
+from X86.Machine.Fair use Fair
+from X86.Machine.Label use Label, Lts-closed
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Outcome use Machine-NotStuck, Machine-outcome, Outcome
+from X86.Machine.Processor use ProcessorEvent
+from X86.Model use x86
+from X86.Std.Fin use first
+from X86.Std.List use ◌∈◌
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ## The machine
+
+abbrev pub needed : List Feature
+needed = [ Feature.msr, Feature.pae, Feature.pat, Feature.nx, Feature.longMode, Feature.sse2,
+    Feature.xsave, Feature.avx ]
+
+-- One processor that the model's claim about real chips covers, and 64 MiB of memory above 1 MiB.
+pub record IsHost (cfg : Config 1) : Type 0 where
+  pub evidence : Evidence
+  pub is_modeled : Config-Valid cfg evidence
+  pub has_features :
+      (feature : Feature) → feature ∈ needed → CpuModel-has (cfg.cpu (first 0)) feature ≡ true
+  pub has_memory : (page : ℕ) → 0x100 ≤ page → page < 0x4100 → cfg.ramPage page ≡ true
+
+-- Devices answer reads of ports as they like. They start no access to memory and no interrupt.
+abbrev pub quiet : Config 1 → Lts (Label 1) (X86Machine 1)
+quiet cfg = Lts-closed (x86 cfg) λ _. false
+
+-- ## The image
+
+abbrev pub word_at : List ℕ → (offset : ℕ) → ℕ
+word_at image offset =
+    let byte : ℕ → ℕ = λ i. get_or image (offset + i) 0 in
+    byte 0 + 256 * (byte 1 + 256 * (byte 2 + 256 * byte 3))
+
+abbrev pub base_of : List ℕ → ℕ
+base_of image = word_at image 16
+
+abbrev pub entry_of : List ℕ → ℕ
+entry_of image = word_at image 28
+
+-- Its first bytes are a Multiboot header that asks for the whole file at `base_of`.
+pub record HasHeader (image : List ℕ) : Type 0 where
+  pub magic : word_at image 0 ≡ 0x1bad_b002
+  pub flags : word_at image 4 ≡ 0x1_0000
+  pub checksum : (word_at image 0 + word_at image 4 + word_at image 8) % 0x1_0000_0000 ≡ 0
+  pub header : word_at image 12 ≡ base_of image
+  pub load_end : word_at image 20 ≡ 0
+  pub bss_end : word_at image 24 ≡ 0
+  pub is_above_1_mib : 0x10_0000 ≤ base_of image
+  pub fits : base_of image + length image ≤ 0x410_0000
+
+-- ## Its runs
+
+abbrev pub is_trap : Label 1 → Bool
+is_trap (Label.processor _ (ProcessorEvent.raise _)) = true
+is_trap _ = false
+
+pub record IsGood (Allows : List PortEvent → Type 0) (labels : List (Label 1)) (s : X86Machine 1)
+    : Type 0 where
+  pub is_modeled : Machine-NotStuck s
+  pub is_up : Machine-outcome s ≢ Outcome.shutdown
+  -- So the kernel's stack never overflows either.
+  pub never_traps : (label : Label 1) → label ∈ labels → is_trap label ≡ false
+  pub ports : Allows (ports_used labels)
+
+abbrev pub labels_until : (ℕ → Label 1) → ℕ → List (Label 1)
+labels_until label zero = []
+labels_until label (suc n) = label 0 ∷ labels_until (λ t. label (suc t)) n
+
+mod _ (Answers Allows Finishes : List PortEvent → Type 0) where
+  -- `Answers` is what a run needs of its devices.
+  pub record IsCorrectOn (cfg : Config 1) (s : X86Machine 1) : Type 0 where
+    pub is_safe : (labels : List (Label 1)) (t : X86Machine 1)
+        → Steps (quiet cfg) s labels t
+        → IsGood Allows labels t
+    -- An image that does nothing would be safe too.
+    pub finishes : (run : Run (quiet cfg))
+        → run.state 0 ≡ s
+        → Fair run.state run.label
+        → ((n : ℕ) → Answers (ports_used (labels_until run.label n)))
+        → (n : ℕ) × Finishes (ports_used (labels_until run.label n))
+
+  pub record Boots (image : List ℕ) : Type 0 where
+    pub has_header : HasHeader image
+    pub is_correct : (cfg : Config 1) (s : X86Machine 1)
+        → IsHost cfg
+        → Handoff (base_of image) (entry_of image) image s
+        → IsCorrectOn cfg s

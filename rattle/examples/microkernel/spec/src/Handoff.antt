@@ -1,0 +1,72 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The machine as a Multiboot loader leaves it, just before the image's first instruction.
+--
+-- A theorem about the image assumes this, so all of it is trusted. The Multiboot specification,
+-- version 0.6.96, section 3.2, promises some of it. The rest holds after a reset unless firmware or
+-- the loader changes it, and `IsUntouched` has that part.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from X86.Base.Bits use toNat
+from X86.Base.Table use get
+from X86.Machine.Fresh use Machine-Fresh
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Processor use Processor, Status
+from X86.State.Regs use Regs
+from X86.State.Segment use CodeSize, Segment, SegmentKind, ring0
+from X86.Std.Fin use first
+from native.List use get_elem?
+from std.Bool use false, true
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The whole address space, for the kernel. The loader may use any selector.
+pub record IsFlat (expected : SegmentKind) (it : Segment) : Type 0 where
+  pub kind : it.kind ≡ expected
+  pub base : toNat it.base ≡ 0
+  pub limit : toNat it.limit ≡ 0xffff_ffff
+  pub level : it.dpl ≡ ring0
+
+abbrev pub code : SegmentKind
+code = SegmentKind.codeSegment CodeSize.code32 true false
+
+abbrev pub data_segment : SegmentKind
+data_segment = SegmentKind.dataSegment true true false
+
+-- What Multiboot promises. It leaves the stack and the descriptor tables undefined.
+pub record IsProtected (entry : ℕ) (r : Regs) : Type 0 where
+  pub starts : toNat r.rip ≡ entry
+  pub is_protected : (r.cr0.pe ≡ true) × (r.cr0.pg ≡ false) × (r.cpl ≡ ring0)
+  pub cs : IsFlat code r.cs
+  pub ss : IsFlat data_segment r.ss
+  pub ds : IsFlat data_segment r.ds
+  pub es : IsFlat data_segment r.es
+  pub fs : IsFlat data_segment r.fs
+  pub gs : IsFlat data_segment r.gs
+  pub takes_no_interrupts : (r.systemFlags.ie ≡ false) × (r.systemFlags.vm ≡ false)
+
+-- What Multiboot leaves open and we assume.
+pub record IsUntouched (it : Processor) : Type 0 where
+  -- Caches are on, or the model can't fetch.
+  pub caches : (it.regs.cr0.cd ≡ false) × (it.regs.cr0.nw ≡ false)
+  -- Each could stop the first instructions, before the image could turn it off.
+  pub no_traps : (it.regs.systemFlags.tf ≡ false) × (toNat it.regs.debug.dr7.enables ≡ 0)
+  pub no_extensions : (it.regs.cr4.cet ≡ false) × (it.regs.cr4.fred ≡ false)
+  -- Nothing waits that would interrupt code with interrupts off.
+  pub nothing_waits : (it.apic.nmiPending ≡ false) × (it.apic.initPending ≡ false)
+
+abbrev pub the_processor : X86Machine 1 → Processor
+the_processor s = get s.processors (first 0)
+
+pub record Handoff (base entry : ℕ) (image : List ℕ) (s : X86Machine 1) : Type 0 where
+  pub is_ready : (the_processor s).status ≡ Status.ready
+  -- No store, translation or message is left over from the loader.
+  pub is_fresh : Machine-Fresh s
+  pub registers : IsProtected entry (the_processor s).regs
+  pub others : IsUntouched (the_processor s)
+  -- Memory outside the image may hold anything.
+  pub has_image : (index byte : ℕ)
+      → get_elem? image index ≡ some byte
+      → toNat (get s.mem.contents (base + index)) ≡ byte

@@ -1,0 +1,36 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a machine shows the outside world, which is its use of IO ports.
+
+from Prim.Native.Nat use ℕ
+from X86.Base.Bits use toNat
+from X86.Base.Size use Size32Down
+from X86.Machine.Label use Label
+from X86.Machine.Processor use ProcessorEvent
+from X86.Machine.Request use PlatformReq, Port-Value
+from std.List use List, [], ◌∷◌
+
+pub data PortEvent : Type 0 where
+  wrote : (port : ℕ) (width : Size32Down) (value : ℕ) → PortEvent
+  -- The device chose the value.
+  read : (port : ℕ) (width : Size32Down) (value : ℕ) → PortEvent
+
+abbrev pub wrote_byte : (port value : ℕ) → PortEvent
+wrote_byte port value = wrote port Size32Down.b8 value
+
+abbrev pub read_byte : (port value : ℕ) → PortEvent
+read_byte port value = read port Size32Down.b8 value
+
+-- The event of one step, before those of the later ones.
+abbrev pub before : {n : ℕ} → Label n → List PortEvent → List PortEvent
+before (Label.processor _ (ProcessorEvent.platform (PlatformReq.portOut port value) _)) later =
+    wrote (toNat port.number) port.width (toNat value) ∷ later
+before (Label.processor _ (ProcessorEvent.platform (PlatformReq.portIn port) value)) later =
+    let answer : Port-Value port = value in
+    read (toNat port.number) port.width (toNat answer) ∷ later
+before _ later = later
+
+abbrev pub ports_used : {n : ℕ} → List (Label n) → List PortEvent
+ports_used [] = []
+ports_used (label ∷ labels) = before label (ports_used labels)

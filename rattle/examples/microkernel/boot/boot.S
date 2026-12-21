@@ -47,16 +47,18 @@ start:
 
     movl $pml4, %eax
     movl %eax, %cr3
-    movl %cr4, %eax
-    orl $0x40620, %eax                  # PAE, OSFXSR, OSXMMEXCPT, OSXSAVE
+    # Set each register outright, since the loader promises nothing of the bits that aren't named here.
+    movl $0x40620, %eax                 # PAE, OSFXSR, OSXMMEXCPT, OSXSAVE
     movl %eax, %cr4
     movl $0xc0000080, %ecx              # EFER
-    rdmsr
-    orl $0x900, %eax                    # LME, NXE
+    xorl %edx, %edx
+    movl $0x900, %eax                   # LME, NXE
     wrmsr
-    movl %cr0, %eax
-    andl $0x9ffffff3, %eax              # Not CD, NW, EM or TS
-    orl $0x80010023, %eax               # PG, WP, NE, MP, PE
+    movl $0x277, %ecx                   # PAT: the values after a reset
+    movl $0x00070406, %edx
+    movl %edx, %eax
+    wrmsr
+    movl $0x80010033, %eax              # PG, WP, NE, ET, MP, PE
     movl %eax, %cr0
     lgdt gdt_pointer
     ljmp $8, $long_mode
@@ -75,6 +77,7 @@ long_mode:
     xorl %edx, %edx
     movl $7, %eax
     xsetbv
+    ldmxcsr default_mxcsr(%rip)
 
     # One gate for each of the processor's 32 exceptions.
     leaq idt(%rip), %rdi
@@ -186,6 +189,8 @@ at_text: .asciz " at "
 end_text: .asciz "\n"
 digits: .ascii "0123456789abcdef"
 
+.balign 8
+default_mxcsr: .long 0x1f80             # Mask every exception, and round to nearest.
 .balign 8
 gdt:
     .quad 0
