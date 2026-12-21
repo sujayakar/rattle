@@ -1,0 +1,396 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the machine does after the byte that should have ended it.
+--
+-- The process is over by then, so its own proof says nothing more. But if the next instruction jumps
+-- to itself, then the processor runs that one forever, as it would for a kernel that asks for
+-- nothing. So this follows the machine once more, for such a kernel.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.bare.specs.Lemmas.Alone use
+    IsAlone, IsCalm, IsStaying, IsSteady, IsStill, is_running, is_sound, never_leaves
+from Rattle.bare.specs.Lemmas.Jump use IsThere, JumpsToItself, is_still
+from Rattle.bare.specs.Lemmas.Machine use AllGoOn, CoreIs, Cores, Idling, IsRunning, IsSettled, IsUp
+from Rattle.bare.specs.Lemmas.Numbered use numbered
+from Rattle.bare.specs.Lemmas.PortCalls use UsesPorts, out_call, went_to
+from Rattle.bare.specs.Lemmas.Ports use
+    HasLeft, IsEnding, ServesPort, fetch_keeps_control, port_services, serves_port
+from Rattle.bare.specs.Lemmas.Prepared use prepared_process
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, processor_of
+from Rattle.bare.specs.Lemmas.Runs use Running, Stage, Step
+from Rattle.bare.specs.Lemmas.Safe use Goes, goes, never_traps, shown_along
+from Rattle.bare.specs.Lemmas.Setting use Setup, Surroundings, count_of, pages_in
+from Rattle.x86_processor.specs.Instruction use Registers, has_byte, registers_of
+from Rattle.x86_processor.specs.Lemmas.Text use byte_in_image
+from Rattle.x86_processor.specs.Lemmas.User.Matches use
+    AreValid, BufferMatches, MemoryMatches, Pages, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Memory use patch_has_bytes
+from RattleBehavior.Behavior use Status as Ending
+from RattleFunction.Processor use Cpu, Image
+from RattleFunction.Proofs.Blocks use by_test
+from RattleIntegers.Integer use pos, ℤ
+from RattleLanguage.Options use any, is_some
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Buffered, Holds, Store, patched, seen_by, through
+from RattleThreads.Kernel use transfers
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use Process, Task, absent, answered, code_bytes, in_kernel
+from RattleThreads.Proofs.Solo.Booting use HasCode
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleThreads.Runs use ProcessSteps
+from RattleX86Instructions.Cycle use after_fetch
+from X86.Base.Bits use toNat
+use X86.Base.Lts
+use X86.Base.Table
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Memory use BufferEntry, BufferEntry-bytes
+from X86.State.Regs use Regs
+from X86.Std.BitVec use ext, toNat_lt
+from X86.Std.Fin use Fin
+from std.Bool use cond, false, false≢true, true
+from std.List use List, []
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+pub is_one_byte : (image : Image) (address : ℕ)
+    → has_byte image address 0xEC ≡ true
+    → ¬ (has_byte image address 0xEE ≡ true)
+is_one_byte image address one other =
+    by_option (image.bytes address) (λ missing. grind_qf only (rw missing at one))
+      λ n found. grind_qf only (rw found at one, rw found at other)
+
+-- Memory that the machine still has to write is the kernel's, and no code of it.
+mod _ {pages : Pages} (are_valid : AreValid pages) where
+  abbrev IsCode : (ℕ → ℕ) → Type 0
+  IsCode bytes = ((address : ℕ) → bytes address < 256) × Holds bytes (code_bytes pages.image)
+
+  code_stays : {entries : List BufferEntry} {buffer : List Store} (ram : ℕ → ℕ)
+      → BufferMatches pages entries buffer
+      → IsCode ram
+      → IsCode (through buffer ram)
+  code_stays _ BufferMatches.both_empty holds = holds
+  code_stays ram (BufferMatches.leftover rest) holds = code_stays ram rest holds
+  code_stays ram (BufferMatches.same_store {entry} {it} same rest) holds =
+      code_stays (patched it.patch ram) rest
+        (λ address.
+            by_option (it.patch address) (λ missing. rw missing (holds.0 address))
+              λ n found. rw found (
+                patch_has_bytes are_valid (BufferEntry-bytes entry) it.patch same.patch address n
+                  found),
+          λ address n is_code.
+            by_option (it.patch address) (λ missing. rw missing (holds.1 address n is_code))
+              λ _ found. absurd (
+                grind_qf only (same.is_writable address (ap is_some found),
+                  are_valid.image_is_constant address (ap is_some is_code))))
+
+  stores_fit : {entries : List BufferEntry} {buffer : List Store}
+      → BufferMatches pages entries buffer
+      → (address : ℕ) → any (λ (it : Store). is_some (it.patch address)) buffer ≡ true
+      → pages.is_writable address ≡ true
+  stores_fit BufferMatches.both_empty _ never = absurd (false≢true never)
+  stores_fit (BufferMatches.leftover rest) address is_in =
+      stores_fit rest address (grind_qf only is_in)
+  stores_fit (BufferMatches.same_store {it} same rest) address is_in =
+      by_test (is_some (it.patch address)) (same.is_writable address)
+        λ outside. stores_fit rest address (grind_qf only (is_in, outside))
+
+mod _ {setup : Setup} (uses : UsesPorts setup) where
+  -- An `out` goes on to the next instruction, and nothing else is ever asked for.
+  abbrev Resumes : (before : Registers) (result : ℤ) (after : Registers) → Type 0
+  Resumes before _ after =
+      has_byte setup.host.image (toNat before.rip) 0xEE ≡ true
+      → (toNat after.rip ≡ toNat before.rip + 1) × (went_to before after.rip ≡ after)
+
+  abbrev pub resting : Setup
+  resting = record setup {
+    host = record setup.host {
+      kernel = record { service_at = λ _. none; Resumes = Resumes; Forks = λ _ _. ⊥ };
+    };
+  }
+
+  abbrev pub uses_none : UsesPorts resting
+  uses_none = record {
+    out_name = uses.out_name;
+    in_name = uses.in_name;
+    ends_at = λ _. false;
+    Reports = λ _ _ _. ⊥;
+    Rests = λ _. ⊥;
+    is_call = λ _ service never. absurd (none-ne-some service never);
+    out_row = uses.out_row;
+    in_row = uses.in_row;
+    has_out = uses.has_out;
+    has_in = uses.has_in;
+    allows_out = uses.allows_out;
+    allows_in = uses.allows_in;
+    resumes_out = λ _ _ _ ends _. (ends, refl);
+    resumes_in = λ registers _ _ reads _ writes.
+        absurd (is_one_byte setup.host.image (toNat registers.rip) reads writes);
+  }
+
+  mod _ (cores : Cores setup) (seat : ℕ → Option ThreadId) (are_valid : AreValid (pages_in setup))
+      (maps_nothing : setup.mapped ≡ λ _. false) (core : Fin (count_of setup))
+      (is_only_core : (other : Fin (count_of setup)) → core ≡ other)
+      (seated : seat core.val ≡ some 0)
+      (find_seat : (id : ThreadId)
+        → ((core : Fin (count_of setup)) × (seat core.val ≡ some id))
+          ⊎ ((slot : ℕ) → seat slot ≢ some id))
+      (is_only_seat : (slot : ℕ) (id : ThreadId) → seat slot ≡ some id → 0 ≡ id)
+      (jumps : (place : ℕ) → uses.Rests place → JumpsToItself setup.host.image (place + 1)) where
+    abbrev pub around : (core : Fin (count_of setup)) → Surroundings resting core
+    around core =
+        let it = cores.around core in
+        record {
+          is_table = it.is_table;
+          HasTables = it.HasTables;
+          is_apart = it.is_apart;
+          keeps_tables = it.keeps_tables;
+          IsCalm = it.IsCalm;
+          translates = it.translates;
+          flushes = it.flushes;
+          answers = it.answers;
+          never_early = it.never_early;
+          walks = it.walks;
+          marks_nothing = it.marks_nothing;
+          reads_ahead = it.reads_ahead;
+          evicts = it.evicts;
+          MayArrive = it.MayArrive;
+          no_startup = it.no_startup;
+          arrives = it.arrives;
+          pulses = it.pulses;
+          no_interrupt = it.no_interrupt;
+        }
+
+    pub no_idling : (core : Fin (count_of setup)) → Idling (around core)
+    no_idling _ = record {
+      IsIdle = λ _. ⊥;
+      is_up = λ never. absurd never;
+      is_silent = λ never. absurd never;
+      waits = λ never. absurd never;
+      pulses = λ _ _ never. absurd never;
+    }
+
+    abbrev pub resting_cores : Cores resting
+    resting_cores = record {
+      around = around;
+      services = λ core. port_services uses_none (around core);
+      idling = no_idling;
+      same_tables = cores.same_tables;
+    }
+
+    mod _ {there : X86Machine (count_of setup)} {later : Process (processor_of setup)}
+        {how : Ending} (settled : IsSettled cores seat there later)
+        (left : HasLeft uses (cores.around core) how (Table.get there.processors core)) where
+      abbrev saved : Regs
+      saved = (Table.get there.processors core).regs
+
+      abbrev before : Registers
+      before = registers_of saved.user
+
+      -- What isn't there holds zeros, which nothing can tell.
+      abbrev memory : Buffered
+      memory = record {
+        ram = λ address. cond ((pages_in setup).is_present address) (later.memory.ram address) 0;
+        buffers = later.memory.buffers;
+      }
+
+      abbrev task : Task (processor_of resting)
+      task = in_kernel before (transfers (out_call uses.out_name 0 0)) (answered (pos 0))
+
+      -- A process that has just sent a byte.
+      abbrev pub waiting : Process (processor_of resting)
+      waiting = record (prepared_process {processor = processor_of resting} before memory.ram) {
+        tasks = λ id. elim id [ zero ↦ task | suc _ ↦ absent ];
+        memory = memory;
+      }
+
+      abbrev cpu : Cpu Registers
+      cpu = record { registers = went_to before left.next; bytes = seen_by memory 0 }
+
+      matches : MemoryMatches (pages_in setup) seat (numbered there.mem) memory
+      matches =
+          let old = settled.matches in
+          record {
+            ram = λ address present. old.ram address present ∙ rw present refl;
+            has_image = λ address n is_code.
+                rw ((are_valid.image_is_constant address (ap is_some is_code)).0)
+                  (old.has_image address n is_code);
+            copies = old.copies;
+            one_seat = old.one_seat;
+            buffers = old.buffers;
+            drained = old.drained;
+            free_slots = old.free_slots;
+            devices = old.devices;
+            unseated = old.unseated;
+            spare_frames = old.spare_frames;
+          }
+
+      are_bytes : (address : ℕ) → memory.ram address < 256
+      are_bytes address =
+          by_test ((pages_in setup).is_present address)
+            (λ present. rw present (
+              omega (settled.matches.ram address present,
+                toNat_lt
+                  (Table.get (numbered there.mem).contents (place_of (pages_in setup) address)))))
+            λ absent. rw absent omega
+
+      has_code : HasCode setup.host cpu.bytes
+      has_code =
+          code_stays are_valid memory.ram (matches.buffers core.val 0 seated)
+            (are_bytes, matches.has_image)
+
+      pub is_steady : IsSteady resting.host
+      is_steady = record {
+        code_is_fixed = λ address is_code.
+            let (present, constant) = are_valid.image_is_constant address is_code in
+            (grind_qf only (present, ap (λ it. it address) maps_nothing), grind_qf only constant);
+        writable_is_loaded = λ address writable.
+            grind_qf only (are_valid.writable_is_present address (rw writable),
+              ap (λ it. it address) maps_nothing);
+        requests_are_not_run = λ _ _ _. refl;
+      }
+
+      abbrev pub place : ℕ
+      place = toNat saved.rip + 1
+
+      pub itself : JumpsToItself setup.host.image place
+      itself = jumps (toNat saved.rip) left.rests
+
+      pub is_low : place + 2 < 2 ^ 47
+      is_low =
+          let coded = byte_in_image setup.host.image place 0xEB itself.jumps in
+          let present = (are_valid.image_is_constant place (grind_qf only (coded.0, coded.1))).0 in
+          omega (are_valid.in_user_space place present)
+
+      pub still : IsStill resting.host (IsThere resting.host is_steady place is_low itself)
+      still = is_still resting.host is_steady place is_low itself
+
+      pub is_calm : IsCalm waiting
+      is_calm = record { is_running = refl; is_set_up = refl; maps_nothing = refl }
+
+      here : IsThere resting.host is_steady place is_low itself cpu
+      here = record { is_at = left.is_next; has_code = has_code }
+
+      is_waiting : IsAlone resting.host (still.may cpu here) waiting waiting
+      is_waiting = record {
+        view = cpu.bytes;
+        sees = record {
+          is_from = record {
+            same = refl;
+            not_stable = refl;
+            no_others = λ _. refl;
+            no_other_stores = λ n.
+                settled.matches.unseated (suc n)
+                  λ slot same. absurd (omega (is_only_seat slot (suc n) same));
+          };
+          is_seen = refl;
+          has_code = has_code;
+          stores_fit = λ address is_in.
+              grind_qf only (stores_fit are_valid (matches.buffers core.val 0 seated) address is_in,
+                ap (λ it. it address) maps_nothing);
+        };
+        is_at = (refl,
+            λ after resumed.
+              let (ends, same) = resumed left.was_out in
+              ap (went_to before) (ext left.next after.rip (left.is_next ∙ sym ends)) ∙ same);
+      }
+
+      pub still_waits : {labels : List Middle.Label} {now : Process (processor_of resting)}
+          → ProcessSteps resting.host waiting labels now
+          → IsStaying resting.host still waiting now
+      still_waits reached =
+          never_leaves resting.host still is_steady is_calm reached
+            (record { cpu = cpu; here = here; is_alone = is_waiting })
+
+      abbrev pub resting_runs : Running resting
+      resting_runs = record {
+        cores = resting_cores;
+        seat = seat;
+        are_valid = are_valid;
+        find_seat = find_seat;
+        first = waiting;
+        behaves = λ _ now reached _ id. record {
+          is_sound =
+              let it = still_waits reached in
+              is_sound resting.host (still.may it.cpu it.here) is_steady is_calm now it.is_alone id;
+          is_served = λ _ service _ never. absurd (none-ne-some service never);
+        };
+      }
+
+      serves : ServesPort uses_none saved (Table.get there.processors core).status task true
+      serves =
+          subst⁻¹ (λ status. ServesPort uses_none saved status task true) left.is_status
+            (ServesPort.after_port (after_fetch saved left.next) before _
+              (fetch_keeps_control setup saved left.has_control left.next)
+              (uses_none.resumes_out before left.next left.was_out left.is_next)
+              IsEnding.has_yet_to_drain)
+
+      runs : IsRunning resting_cores seat there waiting λ _. true
+      runs = record {
+        settled = record {
+          same_mapped = sym maps_nothing;
+          matches = matches;
+          has_tables = settled.has_tables;
+          no_shootdowns = settled.no_shootdowns;
+          messages = settled.messages;
+        };
+        unseated = elim [ zero ↦ λ never. absurd (never core.val seated) | suc _ ↦ λ _. refl ];
+        each = λ other.
+            subst
+              (λ other.
+                CoreIs resting_cores seat other (seat other.val) (Table.get there.processors other)
+                  waiting true)
+              (is_only_core other)
+              (subst⁻¹
+                (λ it.
+                  CoreIs resting_cores seat core it (Table.get there.processors core) waiting true)
+                seated (left.has_control, left.is_calm,
+                  IsDoing.in_service (serves_port uses_none (around core) serves)));
+      }
+
+      -- The processor is up, takes no trap and uses no port.
+      pub record IsAtRest (labels : List (Label (count_of setup)))
+          (after : X86Machine (count_of setup)) : Type 0 where
+        pub up : (core : Fin (count_of setup)) → IsUp (Table.get after.processors core)
+        pub never_traps : never_traps resting_runs labels
+        pub goes_on : AllGoOn resting_cores seat labels
+        pub shows_nothing : shown_along resting_runs labels ≡ []
+
+      first_stage : Stage resting_runs there
+      first_stage = record {
+        now = waiting;
+        labels = [];
+        reached = ProcessSteps.stays;
+        has_retired = λ _. true;
+        runs = λ _. runs;
+      }
+
+      pub is_at_rest :
+          {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
+          → Lts.Steps (Step setup) there labels after
+          → IsAtRest labels after
+      unfolding first_stage
+      is_at_rest steps = from_goes (goes resting_runs first_stage refl steps)
+        where
+          from_goes : {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
+              → Goes resting_runs first_stage labels after
+              → IsAtRest labels after
+          from_goes (Goes.runs_on reaches _ all up) = record {
+            up = up;
+            never_traps = reaches.is_quiet;
+            goes_on = all;
+            shows_nothing =
+                sym reaches.shows
+                ∙ ap (λ (it : Process (processor_of resting)). it.trace)
+                    (still_waits reaches.new.reached).is_alone.sees.is_from.same;
+          }
+          from_goes (Goes.ended reaches over _ _ _) =
+              let it = still_waits reaches.new.reached in
+              absurd (
+                none-ne-some _ (
+                  sym (
+                    is_running resting.host (still.may it.cpu it.here) is_steady is_calm
+                      reaches.new.now it.is_alone)
+                  ∙ over))

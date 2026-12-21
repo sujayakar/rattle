@@ -1,15 +1,16 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The compiler's theorem for a machine without Linux: once the kernel's start code has run, the
--- machine does only what the kernel's source does, and in a fair run it does all of that.
+-- The compiler's theorem for a machine without Linux: the machine does only what the kernel's source
+-- does, and in a fair run it does all of that. It holds from where the kernel's start code begins
+-- (`Before`) or from where that has set up memory for `main` (`Prepared`).
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Fairness use fair_run, fair_run_is, link, now_at
 from Rattle.bare.specs.Lemmas.Machine use
     AllGoOn, Cores, EndsLast, HasEnded, IsRunning, IsUp, TellsOf, goes_on_after, shown_in
 from Rattle.bare.specs.Lemmas.PortCalls use makes_exit
-from Rattle.bare.specs.Lemmas.Prepared use follows_once_prepared, prepared_process
+from Rattle.bare.specs.Lemmas.Prepared use prepared_process
 from Rattle.bare.specs.Lemmas.Relation use processor_of
 from Rattle.bare.specs.Lemmas.Runs use Running, Stage, Step, steps_append
 from Rattle.bare.specs.Lemmas.Safe use Goes, goes, never_traps, shown_along, shown_append
@@ -19,22 +20,16 @@ from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid
 from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_own
 from RattleBehavior.Behavior use Behavior, HangingCalls, Ledger, Snapshot, Status as Ending
 from RattleDenotation.Platform use Event
-from RattleInstances.Behavior use Allows, IsSafe, Source, as_loaded
-from RattleInstances.Program use initial_memory
+from RattleInstances.Behavior use Allows, Source
 from RattleLanguage.Options use is_some
-from RattleMachine.Statics use Placement
-from RattleMemory.Memory use Memory, ThreadId
-from RattleMemory.Result use done
+from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use seen_by
-from RattleThreads.Build use Build, Region, source_in
 from RattleThreads.Kernel use Service, ends_process, found_in
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use Process, with_task
 from RattleThreads.Needs use IsNeeded
 from RattleThreads.Proofs.Solo.Systems use by_option
 from RattleThreads.Runs use AsksOnly, FollowsSource, HasStatus, IsShown, LooksLike, ProcessSteps
-from RattleThreads.Start use IsPrepared
-from RattleThreads.Theorem use IsLinked
 use X86.Base.Lts
 use X86.Base.Table
 from X86.Machine.Fair use Fair
@@ -61,16 +56,16 @@ pub data IsRuledOut (source : Source) (service : Service) : Type 0 where
 
 -- A compiled kernel, and what its own proof says of it and of the processors that run it.
 pub record Kernel (setup : Setup) : Type 1 where
-  pub build : Build (processor_of setup)
-  pub same_host : build.host ≡ setup.host
-  pub is_linked : IsLinked build
-  pub is_safe : IsSafe (source_in build)
-  pub never_panics :
-      (seen : Snapshot) → IsShown (source_in build) seen → seen.status ≢ Ending.panicked
+  pub source : Source
+  -- Where it is once a boot loader has started it, or its own start code has run.
+  pub registers : Registers
+  pub ram : ℕ → ℕ
+  pub follows : FollowsSource setup.host source (prepared_process registers ram)
+  pub never_panics : (seen : Snapshot) → IsShown source seen → seen.status ≢ Ending.panicked
   -- MIR may run out of stack at any call, so a kernel has to serve that ending.
   pub serves : (registers : Registers) (service : Service)
       → setup.host.kernel.service_at registers ≡ some service
-      → setup.Serves service ⊎ IsRuledOut (source_in build) service
+      → setup.Serves service ⊎ IsRuledOut source service
   -- The processors, and which task each of them runs.
   pub cores : Cores setup
   pub seat : ℕ → Option ThreadId
@@ -81,31 +76,10 @@ pub record Kernel (setup : Setup) : Type 1 where
   pub ends_well : (core : Fin (count_of setup)) (how : Ending) (c : Processor)
       → (cores.services core).IsOver how c
       → IsFinal how
-  -- What the start code leaves to `main`.
-  pub registers : Registers
-  pub ram : ℕ → ℕ
-  pub main_region : Region
-  pub statics : Memory
-  pub placement : Placement (source_in build).program.declarations.target
-  pub is_initial :
-      initial_memory (as_loaded (source_in build).config (source_in build).program) placement
-      ≡ done statics
-  pub is_prepared :
-      IsPrepared build main_region statics (record { registers = registers; bytes = ram })
 
 mod _ {setup : Setup} (kernel : Kernel setup) where
-  abbrev pub source_of : Source
-  source_of = source_in kernel.build
-
   abbrev pub first_process : Process (processor_of setup)
   first_process = prepared_process kernel.registers kernel.ram
-
-  pub follows : FollowsSource setup.host source_of first_process
-  follows =
-      subst (λ host. FollowsSource host source_of first_process) kernel.same_host
-        (follows_once_prepared kernel.build kernel.main_region kernel.statics kernel.registers
-          kernel.ram kernel.is_linked kernel.placement kernel.is_initial kernel.is_safe
-          kernel.is_prepared)
 
   -- ## What a state of the process shows
 
@@ -150,7 +124,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
                 (service, asks, λ bytes. ap (found_in bytes) same) in
             absurd (
               kernel.never_panics _
-                (follows.is_explained _ panics.later (steps_append reached panics.steps) _
+                (kernel.follows.is_explained _ panics.later (steps_append reached panics.steps) _
                   (looks_like panics.later Ending.panicked _ panics.has_ended refl))
                 refl)
         | inr (IsRuledOut.is_unneeded unneeded) ↦
@@ -163,9 +137,9 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
                 ProcessSteps.stays in
             absurd (
               unneeded bytes (
-                subst (AsksOnly (IsNeeded source_of)) (assigned_own now.tasks id entered) (
-                  follows.is_needed _ (with_task now id entered) (steps_append reached one) running
-                    id)))
+                subst (AsksOnly (IsNeeded kernel.source)) (assigned_own now.tasks id entered) (
+                  kernel.follows.is_needed _ (with_task now id entered) (steps_append reached one)
+                    running id)))
       ]
 
   abbrev pub kernel_runs : Running setup
@@ -176,7 +150,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     find_seat = kernel.find_seat;
     first = first_process;
     behaves = λ labels now reached running id. record {
-      is_sound = follows.is_sound labels now reached running id;
+      is_sound = kernel.follows.is_sound labels now reached running id;
       is_served = is_served labels now reached running id;
     };
   }
@@ -196,7 +170,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     runs_on :
         {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
         (ledger : Ledger)
-        → IsShown source_of
+        → IsShown kernel.source
             (record { status = Ending.running; trace = shown labels; ledger = ledger })
         → never_traps kernel_runs labels
         → AllGoOn kernel.cores kernel.seat labels
@@ -205,7 +179,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     has_ended :
         {early late : List (Label (count_of setup))} {there after : X86Machine (count_of setup)}
         (how : Ending) (now : Process (processor_of setup))
-        → IsShown source_of (record { status = how; trace = shown early; ledger = now.ledger })
+        → IsShown kernel.source (record { status = how; trace = shown early; ledger = now.ledger })
         → never_traps kernel_runs early
         → HasEnded kernel.cores kernel.seat there now how
         → EndsLast kernel.cores kernel.seat how early
@@ -233,12 +207,12 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
             → DoesAsSource labels after
         from_goes (Goes.runs_on reaches running all up) =
             DoesAsSource.runs_on reaches.new.now.ledger
-              (follows.is_explained _ reaches.new.now reaches.new.reached _
+              (kernel.follows.is_explained _ reaches.new.now reaches.new.reached _
                 (looks_like reaches.new.now Ending.running _ running reaches.shows))
               reaches.is_quiet all up
         from_goes (Goes.ended {how} reaches ended left last rest) =
             DoesAsSource.has_ended how reaches.new.now
-              (follows.is_explained _ reaches.new.now reaches.new.reached _ (
+              (kernel.follows.is_explained _ reaches.new.now reaches.new.reached _ (
                 looks_like reaches.new.now how _
                   (has_status reaches.new.now how (kernel.ends_well left.core how _ left.is_over)
                     ended)
@@ -287,7 +261,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
 
     pub record DoesAllOfSource (may_hang : HangingCalls) : Type 0 where
       pub behavior : Behavior
-      pub is_allowed : Allows source_of may_hang behavior
+      pub is_allowed : Allows kernel.source may_hang behavior
       pub is_seen : (time : ℕ) → SeenAt time (behavior time)
 
   mod _ (state : ℕ → X86Machine (count_of setup)) (label : ℕ → Label (count_of setup))
@@ -360,7 +334,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     does_all_of_source fair may_hang = record {
       behavior = λ time. (seen_there (is_at time)).0;
       is_allowed =
-          follows.is_allowed may_hang
+          kernel.follows.is_allowed may_hang
             (fair_run kernel_runs state label step (first_stage started) fair may_hang) _
             (same_run zero)
             λ time.

@@ -70,7 +70,7 @@ from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (setup : Setup) (r : Regs) (kept : HasControl setup r) where
-  fetch_keeps_control : (next : Bits 64) → HasControl setup (after_fetch r next)
+  pub fetch_keeps_control : (next : Bits 64) → HasControl setup (after_fetch r next)
   unfolding control_state
   fetch_keeps_control next =
       let mode =
@@ -86,7 +86,8 @@ mod _ (setup : Setup) (r : Regs) (kept : HasControl setup r) where
 
 mod _ {setup : Setup} (uses : UsesPorts setup) where
   abbrev IsPortCall : Registers → Service → Type 0
-  IsPortCall = PortCall setup.host.image uses.out_name uses.in_name uses.ends_at uses.Reports
+  IsPortCall =
+      PortCall setup.host.image uses.out_name uses.in_name uses.ends_at uses.Reports uses.Rests
 
   -- The events of a request to the platform. The machine never replies to the last one.
   abbrev pub shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event
@@ -160,6 +161,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       pub next : Bits 64
       pub is_status : c.status ≡ Status.running entry (drains (Prog.ret (after_fetch c.regs next)))
       pub is_next : toNat next ≡ toNat c.regs.rip + 1
+      pub rests : uses.Rests (toNat c.regs.rip)
       pub was_out : has_byte setup.host.image (toNat c.regs.rip) 0xEE ≡ true
       pub has_control : HasControl setup c.regs
       pub is_calm : around.IsCalm c.mmu c.readAhead c.apic
@@ -186,6 +188,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
         → uses.ends_at (port_of registers) ≡ true
         → uses.Reports how (port_of registers) (byte_of registers)
+        → uses.Rests (toNat registers.rip)
         → IsAtPort registers saved (ends_process how) (sends (after_fetch saved next))
 
   mod _ {cpu : Cpu Registers} {saved : Regs} {rest : Prog Regs} {has_accessed : Bool}
@@ -218,12 +221,12 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           λ same.
             subst (λ r. IsAtPort cpu.registers saved _ (receives (after_fetch r next))) same
               (at_in next ends has))
-    is_near (PortCall.exits has same_port reports) =
+    is_near (PortCall.exits has same_port reports rests) =
         let (next, ends, near) = nears_out setup.is_kernel inside.attempt has in
         (_, _, near _ inside.gets,
           λ same.
             subst (λ r. IsAtPort cpu.registers saved _ (sends (after_fetch r next))) same
-              (at_exit next ends has same_port reports))
+              (at_exit next ends has same_port reports rests))
 
     never_ends :
         {service : Service} {r : Regs} → IsPortCall cpu.registers service → rest ≢ Prog.ret r
@@ -312,7 +315,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     unfolding asks_for_port
     at_a_port (at_out _ _ _ _) = refl
     at_a_port (at_in _ _ _) = refl
-    at_a_port (at_exit _ _ _ _ _) = refl
+    at_a_port (at_exit _ _ _ _ _ _) = refl
 
     is_allowed_or_port :
         {cpu : Cpu Registers} {service : Service} {request : Req}
@@ -530,7 +533,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
               λ never. absurd (false≢true never))
             called.has_ended (TellsPort.read_byte _ byte) (same_tables same)
             λ _. (kept, stays_calm _)
-      uses_port entry is_task asks (at_exit next ends was_out is_exit reports)
+      uses_port entry is_task asks (at_exit next ends was_out is_exit reports rests)
             Processor-Answer.platform same =
           let ending = makes_exit setup now id tied.is_running is_task _ asks in
           concludes around (rw is_exit refl) refl
@@ -544,6 +547,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
                 next = next;
                 is_status = refl;
                 is_next = ends;
+                rests = rests;
                 was_out = was_out;
                 has_control = kept;
                 is_calm = stays_calm _;
@@ -753,3 +757,10 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     pub shows_as_port : (port_services around).shown_by ≡ shown_by
     unfolding port_services
     shows_as_port = refl
+
+    pub serves_port :
+        {saved : Regs} {status : Status} {task : Task (processor_of setup)} {has_retired : Bool}
+        → ServesPort saved status task has_retired
+        → (port_services around).IsServing saved status task has_retired
+    unfolding port_services
+    serves_port serves = serves

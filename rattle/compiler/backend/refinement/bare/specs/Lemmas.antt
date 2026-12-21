@@ -22,4 +22,8 @@ pub mod PortAttempt
 pub mod PortCalls
 pub mod Ports
 pub mod Prepared
+pub mod Alone
+pub mod Before
+pub mod Jump
 pub mod Kernel
+pub mod Rest

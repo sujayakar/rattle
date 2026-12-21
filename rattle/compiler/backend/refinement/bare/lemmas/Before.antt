@@ -1,0 +1,441 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The start code, which runs before `main`.
+--
+-- If the process follows its source from wherever its start code leaves it, then it does so from the
+-- beginning, since nothing shows before that. The start code ends with a locked instruction, which
+-- empties the store buffer.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.bare.specs.Lemmas.Alone use
+    GoesOn, IsAlone, IsBefore, IsCalm, IsFrom, IsSteady, MayGoOn, asks_nothing, has_only_run,
+    is_about_to, is_running, is_sound, never_stays, on_step
+from Rattle.bare.specs.Lemmas.Prepared use prepared_process
+use RattleBehavior.Behavior as Given
+from RattleBehavior.Behavior use Behavior, HangingCalls, Shows, Snapshot, Status
+from RattleFunction.Processor use Cpu, Processor
+from RattleFunction.Proofs.Blocks use by_test
+from RattleInstances.Behavior use Allows, Source, as_loaded
+from RattleInstances.Fairness use Run
+from RattleInstances.Machine use pauses
+from RattleInstances.Program use initial_memory
+from RattleLanguage.Options use any, is_some
+from RattleMachine.Machine use start
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory, ThreadId
+from RattleMemory.Result use done
+from RattleThreads.Buffers use through
+from RattleThreads.Machine use Host, Label, Process, absent, ready
+from RattleThreads.Proofs.Solo.Boot use first_state
+from RattleThreads.Proofs.Solo.Booting use HasCode
+from RattleThreads.Runs use
+    AsksOnly, FairRun, FollowsSource, HasStatus, IsShown, IsSound, LooksLike, ProcessSteps,
+    is_advance_of, is_landing_of, is_update, may_stay, stays, then_steps
+from RattleThreads.Start use WritesOnly
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.List use List, []
+from std.Option use none, none-ne-some
+from std.Path use ap, refl, subst, subst⁻¹, sym, transport, ◌∙◌, ◌≡◌
+
+mod _ {processor : Processor} {host : Host processor} (steady : IsSteady host) (source : Source)
+    {origin : Process processor} (calm : IsCalm origin)
+    (shows_first : (seen : Snapshot) → LooksLike origin seen → IsShown source seen) where
+  -- All that can be seen of these is the same.
+  looks_alike : {a b : Process processor} {seen : Snapshot}
+      → IsFrom origin a
+      → IsFrom origin b
+      → Given.Status.running ≡ seen.status
+      → LooksLike a seen
+      → LooksLike b seen
+  looks_alike {a} {b} {seen} from_a from_b still looks =
+      let same_ledger : a.ledger ≡ b.ledger =
+        ap (λ (it : Process processor). it.ledger) from_a.same
+        ∙ sym (ap (λ (it : Process processor). it.ledger) from_b.same) in
+      record {
+        status =
+            subst (HasStatus b) still
+              (ap (λ (it : Process processor). it.ended) from_b.same ∙ calm.is_running);
+        trace =
+            ap (λ (it : Process processor). it.trace) from_b.same
+            ∙ sym (ap (λ (it : Process processor). it.trace) from_a.same)
+            ∙ looks.trace;
+        asked = λ resource.
+            transport (λ i. seen.ledger.asked resource ≤ (same_ledger i).asked resource)
+              (looks.asked resource);
+        refused_maps = λ has_size.
+            transport
+              (λ i. (same_ledger i).refused_maps has_size ≤ seen.ledger.refused_maps has_size)
+              (looks.refused_maps has_size);
+        refused_threads =
+            transport (λ i. (same_ledger i).refused_threads ≤ seen.ledger.refused_threads)
+              looks.refused_threads;
+      }
+
+  looks_first : {a : Process processor} {seen : Snapshot}
+      → IsFrom origin a
+      → Given.Status.running ≡ seen.status
+      → LooksLike a seen
+      → LooksLike origin seen
+  looks_first {a} {seen} from_a still looks =
+      let same_ledger : a.ledger ≡ origin.ledger =
+        ap (λ (it : Process processor). it.ledger) from_a.same in
+      record {
+        status = subst (HasStatus origin) still calm.is_running;
+        trace = sym (ap (λ (it : Process processor). it.trace) from_a.same) ∙ looks.trace;
+        asked = λ resource.
+            transport (λ i. seen.ledger.asked resource ≤ (same_ledger i).asked resource)
+              (looks.asked resource);
+        refused_maps = λ has_size.
+            transport
+              (λ i. (same_ledger i).refused_maps has_size ≤ seen.ledger.refused_maps has_size)
+              (looks.refused_maps has_size);
+        refused_threads =
+            transport (λ i. (same_ledger i).refused_threads ≤ seen.ledger.refused_threads)
+              looks.refused_threads;
+      }
+
+  -- ## One instruction
+
+  mod _ {cpu : Cpu processor.Registers} (may : MayGoOn host cpu)
+      (onward : (next : Cpu processor.Registers)
+        → processor.Step host.image may.rights cpu next
+        → WritesOnly may.rights cpu.bytes next.bytes
+        → (after : Process processor) → IsBefore host origin after next
+        → (is_update may.rights ≡ true → after.memory.buffers 0 ≡ [])
+        → FollowsSource host source after) where
+    abbrev IsThere : Process processor → Type 0
+    IsThere = IsAlone host may origin
+
+    record IsPast (last : Process processor) : Type 0 where
+      after : Process processor
+      labels : List Label
+      is_from : IsFrom origin after
+      follows : FollowsSource host source after
+      steps : ProcessSteps host after labels last
+
+    data Crossing (labels : List Label) (last : Process processor) : Type 0 where
+      still_there : any (is_advance_of 0) labels ≡ false → IsThere last → Crossing labels last
+      is_past : IsPast last → Crossing labels last
+
+    crosses : {now last : Process processor} {labels : List Label}
+        → ProcessSteps host now labels last
+        → IsThere now
+        → Crossing labels last
+    crosses stays there = still_there refl there
+    crosses {now} (then_steps id _ move rest) there =
+        elim (on_step host may steady calm now there id move) [
+          | GoesOn.is_there not_now still ↦ elim (crosses rest still) [
+            | still_there not_later it ↦ still_there (λ i. not_now i || not_later i) it
+            | is_past it ↦ is_past it
+          ]
+          | GoesOn.is_past next went wrote is_drained before ↦ is_past (record {
+            after = _;
+            labels = _;
+            is_from = before.sees.is_from;
+            follows = onward next went wrote _ before is_drained;
+            steps = rest;
+          })
+        ]
+
+    always : {first : Process processor} (Holds : Process processor → Type 0)
+        → IsThere first
+        → ((now : Process processor) → IsThere now → Holds now)
+        → ((after : Process processor)
+            → FollowsSource host source after
+            → (labels : List Label) (now : Process processor) → ProcessSteps host after labels now
+            → now.ended ≡ none
+            → Holds now)
+        → (labels : List Label) (now : Process processor) → ProcessSteps host first labels now
+        → now.ended ≡ none
+        → Holds now
+    always _ there while_there afterward _ now path is_alive = elim (crosses path there) [
+      | still_there _ it ↦ while_there now it
+      | is_past it ↦ afterward it.after it.follows it.labels now it.steps is_alive
+    ]
+
+    still_runs : {now : Process processor} {seen : Snapshot}
+        → IsThere now
+        → LooksLike now seen
+        → Given.Status.running ≡ seen.status
+    still_runs {now} {seen} there looks =
+        has_only_run host may steady calm now there seen.status looks.status
+
+    mod _ {may_hang : HangingCalls} (run : FairRun host may_hang) where
+      abbrev IsThereUntil : (end : ℕ) → Type 0
+      IsThereUntil end = (time : ℕ) → time ≤ end → IsThere (run.state time)
+
+      record Passes : Type 0 where
+        end : ℕ
+        earlier : IsThereUntil end
+        then : IsPast (run.state (suc end))
+
+      there_longer :
+          (end : ℕ) → IsThereUntil end → IsThere (run.state (suc end)) → IsThereUntil (suc end)
+      there_longer end earlier still time is_early =
+          by_test (leb time end) (λ holds. earlier time (grind_qf only holds))
+            λ fails.
+              let same : suc end ≡ time = grind_qf only (fails, is_early) in
+              subst (λ it. IsThere (run.state it)) same still
+
+      abbrev HasTurnAt : (time : ℕ) → Type 0
+      HasTurnAt time =
+          is_some (run.state time).ended
+            || any (is_advance_of 0) (run.labels time)
+            || may_stay may_hang ((run.state time).tasks 0)
+          ≡ true
+
+      -- The run gives the task its turn, so it gets past the instruction.
+      waits_for_turn : (turn : ℕ)
+          → HasTurnAt turn
+          → (gap time : ℕ) → time ≤ turn
+          → turn < time + gap
+          → IsThereUntil time
+          → Passes
+      waits_for_turn _ _ zero _ is_later is_near _ = absurd (omega only (is_later, is_near))
+      waits_for_turn turn has_turn (suc gap) time is_later is_near earlier =
+          let there = earlier time omega in
+          elim (crosses (run.steps time) there) [
+            | is_past it ↦ record { end = time; earlier = earlier; then = it }
+            | still_there no_advance still ↦
+                by_test (eqb turn time)
+                  (λ is_now.
+                    let same : turn ≡ time = grind_qf only is_now in
+                    let now = run.state time in
+                    absurd (
+                      grind_qf only (subst HasTurnAt same has_turn, no_advance,
+                        ap is_some (is_running host may steady calm now there),
+                        never_stays host may steady calm now there may_hang)))
+                  λ not_yet.
+                    waits_for_turn turn has_turn gap (suc time) (grind_qf only (not_yet, is_later))
+                      (omega only is_near) (there_longer time earlier still)
+          ]
+
+      passes : IsThere (run.state 0) → Passes
+      passes there =
+          let (turn, _, has_turn) = run.to_threads 0 0 in
+          waits_for_turn turn has_turn (suc turn) 0 omega omega
+            (elim [ zero ↦ λ _. there | suc _ ↦ λ never. absurd (omega only never) ])
+
+      -- The same run, but waiting at `after` until this one gets there.
+      mod _ (end : ℕ) (after : Process processor) (labels : List Label)
+          (steps : ProcessSteps host after labels (run.state (suc end))) where
+        abbrev state_if : (is_early : Bool) (time : ℕ) → Process processor
+        state_if is_early time = cond is_early after (run.state time)
+
+        abbrev labels_if : (is_early stays_early : Bool) (time : ℕ) → List Label
+        labels_if is_early stays_early time =
+            cond stays_early [] (cond is_early labels (run.labels time))
+
+        later_steps : (time : ℕ) (a b : Bool)
+            → leb time end ≡ a
+            → leb (suc time) end ≡ b
+            → ProcessSteps host (state_if a time) (labels_if a b time) (state_if b (suc time))
+        later_steps _ true true _ _ = stays
+        later_steps time true false now next =
+            let same : end ≡ time = grind_qf only (now, next) in
+            subst (λ it. ProcessSteps host after labels (run.state (suc it))) same steps
+        later_steps _ false true now next = absurd (grind_qf only (now, next))
+        later_steps time false false _ _ = run.steps time
+
+        stays_fair : (test : Process processor → List Label → Bool)
+            → ((now : ℕ)
+                → (later : ℕ) × now ≤ later × (test (run.state later) (run.labels later) ≡ true))
+            → (now : ℕ)
+            → (later : ℕ) × now ≤ later
+              × (test
+                    (state_if (leb later end) later)
+                    (labels_if (leb later end) (leb (suc later) end) later)
+                  ≡ true)
+        stays_fair test is_fair now =
+            let (later, is_late, holds) = is_fair (suc end + now) in
+            let a : leb later end ≡ false = grind_qf only is_late in
+            let b : leb (suc later) end ≡ false = grind_qf only is_late in
+            (later, omega only is_late,
+              (λ i. test (state_if (a i) later) (labels_if (a i) (b i) later)) ∙ holds)
+
+        abbrev later_run : FairRun host may_hang
+        later_run = record {
+          state = λ time. state_if (leb time end) time;
+          labels = λ time. labels_if (leb time end) (leb (suc time) end) time;
+          steps = λ time. later_steps time _ _ refl refl;
+          to_threads = λ id.
+              stays_fair
+                (λ now taken.
+                  is_some now.ended
+                  || any (is_advance_of id) taken
+                  || may_stay may_hang (now.tasks id))
+                (run.to_threads id);
+          to_stores = λ id.
+              stays_fair
+                (λ now taken.
+                  is_some now.ended
+                  || any (is_landing_of id) taken
+                  || eqb (length (now.memory.buffers id)) 0)
+                (run.to_stores id);
+        }
+
+      allows : (behavior : Behavior)
+          → ((time : ℕ) → LooksLike (run.state time) (behavior time))
+          → Passes
+          → Allows source may_hang behavior
+      allows behavior looks passes =
+          let past = passes.then in
+          let still_looks : (time : ℕ) (a : Bool)
+              → leb time passes.end ≡ a
+              → LooksLike (cond a past.after (run.state time)) (behavior time) =
+            λ time. elim [
+              | true ↦ λ holds.
+                  let there = passes.earlier time (grind_qf only holds) in
+                  looks_alike there.sees.is_from past.is_from (still_runs there (looks time))
+                    (looks time)
+              | false ↦ λ _. looks time
+            ] in
+          let is_early : leb 0 passes.end ≡ true = grind_qf only tt in
+          past.follows.is_allowed may_hang (later_run passes.end past.after past.labels past.steps)
+            behavior (ap (λ a. cond a past.after (run.state 0)) is_early)
+            λ time. still_looks time _ refl
+
+    pub one_more : (first : Process processor)
+        → IsBefore host origin first cpu
+        → FollowsSource host source first
+    one_more first before =
+        let there = is_about_to host may before in
+        record {
+          is_sound =
+              always (λ now. (id : ThreadId) → IsSound host now id) there
+                (is_sound host may steady calm) λ _ follows. follows.is_sound;
+          is_needed =
+              always (λ now. (id : ThreadId) → AsksOnly _ (now.tasks id)) there
+                (λ now it. asks_nothing host may steady calm now it) λ _ follows. follows.is_needed;
+          is_explained = λ _ now path seen looks. elim (crosses path there) [
+            | still_there _ it ↦
+                let still = still_runs it looks in
+                shows_first seen (looks_first it.sees.is_from still looks)
+            | is_past it ↦ it.follows.is_explained it.labels now it.steps seen looks
+          ];
+          is_allowed = λ _ run behavior is_first looks.
+              allows run behavior looks (passes run (subst IsThere (sym is_first) there));
+        }
+
+-- ## All of it
+
+mod _ {processor : Processor} (host : Host processor)
+    (Then : Cpu processor.Registers → Type 0) where
+  -- The code from here runs on what was loaded, and leaves the processor like that.
+  pub data Leads : Cpu processor.Registers → Type 0 where
+    runs_one : {cpu : Cpu processor.Registers} (may : MayGoOn host cpu)
+        → ((next : Cpu processor.Registers)
+            → processor.Step host.image may.rights cpu next
+            → WritesOnly may.rights cpu.bytes next.bytes
+            → Leads next)
+        → Leads cpu
+    -- This one is locked.
+    runs_last : {cpu : Cpu processor.Registers} (may : MayGoOn host cpu)
+        → is_update may.rights ≡ true
+        → ((next : Cpu processor.Registers)
+            → processor.Step host.image may.rights cpu next
+            → WritesOnly may.rights cpu.bytes next.bytes
+            → Then next)
+        → Leads cpu
+
+pub leads_on :
+    {processor : Processor} (host : Host processor) {Then After : Cpu processor.Registers → Type 0}
+    → ((cpu : Cpu processor.Registers) → Then cpu → After cpu)
+    → {cpu : Cpu processor.Registers} → Leads host Then cpu
+    → Leads host After cpu
+leads_on host onward (runs_one may next) =
+    runs_one may λ after went wrote. leads_on host onward (next after went wrote)
+leads_on _ onward (runs_last may is_locked then) =
+    runs_last may is_locked λ after went wrote. onward after (then after went wrote)
+
+mod _ {processor : Processor} {host : Host processor} (source : Source)
+    (registers : processor.Registers) (ram : ℕ → ℕ) where
+  abbrev origin : Process processor
+  origin = prepared_process registers ram
+
+  -- It is as if the start code had never run.
+  is_afresh : (after : Process processor) (cpu : Cpu processor.Registers)
+      → IsBefore host origin after cpu
+      → after.memory.buffers 0 ≡ []
+      → after ≡ prepared_process cpu.registers cpu.bytes
+  is_afresh after cpu before is_drained = before.sees.is_from.same ∙ λ i. record origin {
+    tasks = same_tasks i;
+    memory = record { ram = same_ram i; buffers = same_buffers i };
+    stable = before.sees.is_from.not_stable i;
+  }
+    where
+      same_tasks : after.tasks ≡ λ id. elim id [ zero ↦ ready cpu.registers | suc _ ↦ absent ]
+      same_tasks i zero = before.is_ready i
+      same_tasks i (suc n) = before.sees.is_from.no_others n i
+
+      same_ram : after.memory.ram ≡ cpu.bytes
+      same_ram = sym (ap (λ it. through it after.memory.ram) is_drained) ∙ before.sees.is_seen
+
+      same_buffers : after.memory.buffers ≡ λ _. []
+      same_buffers i zero = is_drained i
+      same_buffers i (suc n) = before.sees.is_from.no_other_stores n i
+
+  is_calm : IsCalm origin
+  is_calm = record { is_running = refl; is_set_up = refl; maps_nothing = refl }
+
+  mod _ (statics : Memory) (placement : Placement source.program.declarations.target)
+      (is_initial : initial_memory (as_loaded source.config source.program) placement
+        ≡ done statics) where
+    abbrev waits_at_first : Run source.program
+    waits_at_first = record {
+      state = λ _. first_state source statics;
+      step = λ _. pauses (first_state source statics);
+    }
+
+    only_runs : (status : Status) → HasStatus origin status → Status.running ≡ status
+    only_runs Status.running _ = refl
+    only_runs Status.deadlocked stuck = absurd (false≢true (stuck.1 0))
+    only_runs status never = absurd (none-ne-some status never)
+
+    shows_first : (seen : Snapshot) → LooksLike origin seen → IsShown source seen
+    shows_first seen looks = (waits_at_first, 0, (placement, ap (start source.main) is_initial),
+        (transport
+          (λ i.
+            Shows (first_state source statics) (only_runs seen.status looks.status i)
+              (looks.trace i))
+          Given.is_running,
+        λ resource. grind_qf only (looks.asked resource), omega only, omega only))
+
+    abbrev pub FollowsFrom : Cpu processor.Registers → Type 0
+    FollowsFrom cpu = FollowsSource host source (prepared_process cpu.registers cpu.bytes)
+
+    from_there :
+        IsSteady host
+        → {cpu : Cpu processor.Registers} → Leads host FollowsFrom cpu
+        → (now : Process processor) → IsBefore host origin now cpu
+        → FollowsSource host source now
+    from_there steady (runs_one may next) =
+        one_more steady source is_calm shows_first may
+          λ after went wrote now before _. from_there steady (next after went wrote) now before
+    from_there steady (runs_last may is_locked then) =
+        one_more steady source is_calm shows_first may λ after went wrote now before is_drained.
+          subst⁻¹ (FollowsSource host source) (is_afresh now after before (is_drained is_locked))
+            (then after went wrote)
+
+    pub follows_once_led :
+        IsSteady host
+        → HasCode host ram
+        → Leads host FollowsFrom (record { registers = registers; bytes = ram })
+        → FollowsSource host source origin
+    follows_once_led steady has_code leads = from_there steady leads origin (record {
+      sees = record {
+        is_from = record {
+          same = refl;
+          not_stable = refl;
+          no_others = λ _. refl;
+          no_other_stores = λ _. refl;
+        };
+        is_seen = refl;
+        has_code = has_code;
+        stores_fit = λ _ never. absurd (false≢true never);
+      };
+      is_ready = refl;
+    })

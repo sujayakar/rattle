@@ -12,6 +12,9 @@ rattle_library(
     threads = 8,
     deps = [
         "//compiler/backend/refinement/x86:x86_processor",
+        "//compiler/backend/x86/encode/parts",
+        "//compiler/backend/x86/inst:x64",
+        "//compiler/backend/x86/theory/performs:x64_performs",
         "//library/std",
     ],
 )

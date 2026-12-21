@@ -1,0 +1,668 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A process with one task, which runs plain code and asks for nothing. A kernel is like that before
+-- it gets to `main`, and once it has made its last request.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from RattleBehavior.Behavior use HangingCalls, Status, deadlocked, running
+from RattleFunction.Processor use Cpu, Processor, Rights, atomic, plain, reads, updates, writes
+from RattleLanguage.Options use any, is_some
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use
+    Action, Buffered, CanAct, Holds, IsPlain, IsWithin, Log, Permits, Replays, Store, after_action,
+    assigned, lets_read, lets_write, loads, locks, no_patch, patched, read_by, replayed, seen_by,
+    stores, through, written_by
+from RattleThreads.Kernel use Service, changes_pages, claims_stack, transfers
+from RattleThreads.Machine use
+    Host, KernelStep, Label, MayBeAlone, Phase, Process, ProcessStep, Task, UserStep, absent, acts,
+    answered, begins, by_kernel, by_user, code_bytes, entered, enters, executing, flushes,
+    flushes_early, in_kernel, is_new, leaves, ready, resumes, retires, with_action, with_task
+from RattleThreads.Proofs.Solo.Booting use HasCode
+from RattleThreads.Proofs.Solo.Buffer use
+    buffered_after, covers, covers_leak, is_not_empty, not_main, others_after, seen_after,
+    through_leak
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleThreads.Runs use
+    AsksOnly, HasStatus, IsDelivered, IsSound, MayRead, MayWrite, ProcessSteps, is_advance_of,
+    is_being_filled, is_buffered, is_leaving, is_pinned, is_stuck, is_unmapping, is_update,
+    is_waiting_on, may_stay, service_of, stays, then_steps
+from RattleThreads.Start use WritesOnly
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+permits_writes : (rights : Rights) (action : Action)
+    → Permits rights action
+    → IsWithin (written_by action) (lets_write rights)
+permits_writes (plain _ _) _ allowed = allowed.1
+permits_writes (atomic (reads _)) (loads _) _ = λ _ never. never
+permits_writes (atomic (writes _)) (stores _) allowed =
+    λ address is_written. sym (allowed.0 address) ∙ is_written
+permits_writes (atomic (updates _)) (locks _ _) allowed =
+    λ address is_written. sym (allowed.1 address) ∙ is_written
+permits_writes (atomic _) _ never = absurd never
+
+still_writes_only : (rights : Rights) (action : Action) {first now : ℕ → ℕ}
+    → Permits rights action
+    → ((address n : ℕ) → written_by action address ≡ some n → n < 256)
+    → WritesOnly rights first now
+    → WritesOnly rights first (patched (written_by action) now)
+still_writes_only rights action allowed are_bytes so_far address =
+    by_option (written_by action address) (λ missing. rw missing (so_far address))
+      λ n found. inr (permits_writes rights action allowed address (ap is_some found),
+        rw found (are_bytes address n found))
+
+-- A locked instruction waits for the store buffer to empty.
+empties : (rights : Rights) (action : Action) {now : Buffered}
+    → Permits rights action
+    → is_update rights ≡ true
+    → CanAct now 0 action
+    → (after_action now 0 action).buffers 0 ≡ []
+empties (atomic (updates _)) (locks _ _) _ _ can = can.is_drained tt
+empties (atomic (updates _)) (loads _) never _ _ = absurd never
+empties (atomic (updates _)) (stores _) never _ _ = absurd never
+empties (plain _ _) _ _ never _ = absurd (false≢true never)
+empties (atomic (reads _)) _ _ never _ = absurd (false≢true never)
+empties (atomic (writes _)) _ _ never _ = absurd (false≢true never)
+
+abbrev claims_a_stack : Service → Bool
+claims_a_stack (claims_stack _) = true
+claims_a_stack _ = false
+
+mod _ {processor : Processor} where
+  abbrev is_absent : Task processor → Bool
+  is_absent absent = true
+  is_absent _ = false
+
+  is_present :
+      {host : Host processor} {now : Process processor} {id : ThreadId} {task : Task processor}
+      {label : Label} {after : Process processor}
+      → UserStep host now id task label after
+      → is_absent task ≡ false
+  is_present (begins _) = refl
+  is_present _ = refl
+
+  -- It has no request that is yet to be answered.
+  abbrev has_no_request : Task processor → Bool
+  has_no_request (in_kernel _ _ (answered _)) = true
+  has_no_request (in_kernel _ _ _) = false
+  has_no_request _ = true
+
+  kernel_has_request :
+      {host : Host processor} {now : Process processor} {id : ThreadId}
+      {registers : processor.Registers} {service : Service} {phase next : Phase}
+      {after : Process processor}
+      → KernelStep host now id registers service phase next after
+      → has_no_request (in_kernel registers service phase) ≡ false
+  kernel_has_request KernelStep.reserves_pages = refl
+  kernel_has_request _ = refl
+
+  -- A task that is no concern of the kernel's.
+  record IsQuiet (task : Task processor) : Type 0 where
+    asks_nothing : has_no_request task ≡ true
+    keeps_pages : changes_pages (service_of task) ≡ false
+    claims_nothing : claims_a_stack (service_of task) ≡ false
+    pins_nothing : (address : ℕ) → is_pinned task address ≡ false
+    fills_nothing : (address : ℕ) → is_being_filled task address ≡ false
+    waits_on_nothing : (address : ℕ) → is_waiting_on task address ≡ false
+    unmaps_nothing : (address : ℕ) → is_unmapping task address ≡ false
+    gets_nothing : (address : ℕ) → is_new task address ≡ false
+
+  -- What a process needs, apart from its task, to run like this.
+  pub record IsCalm (now : Process processor) : Type 0 where
+    pub is_running : now.ended ≡ none
+    pub is_set_up : now.is_set_up ≡ true
+    pub maps_nothing : now.mapped ≡ λ _. false
+
+  -- The process has only got on with its one task.
+  pub record IsFrom (origin now : Process processor) : Type 0 where
+    pub same : now ≡ record origin { tasks = now.tasks; memory = now.memory; stable = now.stable }
+    pub not_stable : now.stable ≡ λ _ _. false
+    pub no_others : (n : ℕ) → now.tasks (suc n) ≡ absent
+    pub no_other_stores : (n : ℕ) → now.memory.buffers (suc n) ≡ []
+
+mod _ {processor : Processor} (host : Host processor) where
+  -- No code changes, and no request is an ordinary instruction.
+  pub record IsSteady : Type 0 where
+    pub code_is_fixed : (address : ℕ)
+        → is_some (code_bytes host.image address) ≡ true
+        → (host.is_loaded address ≡ true) × (host.is_loaded_writable address ≡ false)
+    pub writable_is_loaded :
+        (address : ℕ) → host.is_loaded_writable address ≡ true → host.is_loaded address ≡ true
+    pub requests_are_not_run : (rights : Rights) (cpu : Cpu processor.Registers)
+        → processor.MayRun host.image rights cpu
+        → host.kernel.service_at cpu.registers ≡ none
+
+  -- The next instruction runs, and only on what was loaded.
+  pub record MayGoOn (cpu : Cpu processor.Registers) : Type 0 where
+    pub rights : Rights
+    pub reads : (address : ℕ) → lets_read rights address ≡ true → host.is_loaded address ≡ true
+    pub writes :
+        (address : ℕ) → lets_write rights address ≡ true → host.is_loaded_writable address ≡ true
+    pub reads_enough : (address : ℕ)
+        → IsPlain rights
+        → lets_write rights address || is_some (code_bytes host.image address) ≡ true
+        → lets_read rights address ≡ true
+    pub may_run : processor.MayRun host.image rights cpu
+
+  -- Its task sees memory like this.
+  pub record Sees (origin now : Process processor) (view : ℕ → ℕ) : Type 0 where
+    pub is_from : IsFrom origin now
+    pub is_seen : seen_by now.memory 0 ≡ view
+    pub has_code : HasCode host view
+    pub stores_fit : (address : ℕ)
+        → is_buffered now.memory 0 address ≡ true
+        → host.is_loaded_writable address ≡ true
+
+  -- It is about to run from here.
+  pub record IsBefore (origin now : Process processor) (cpu : Cpu processor.Registers)
+      : Type 0 where
+    pub sees : Sees origin now cpu.bytes
+    pub is_ready : now.tasks 0 ≡ ready cpu.registers
+
+  mod _ {cpu : Cpu processor.Registers} (may : MayGoOn cpu) where
+    -- The task is at this instruction.
+    abbrev pub IsAt : (view : ℕ → ℕ) → Task processor → Type 0
+    IsAt view (ready registers) = (cpu.registers ≡ registers) × (cpu.bytes ≡ view)
+    IsAt view (executing registers log) =
+        (cpu.registers ≡ registers)
+        × HasCode host cpu.bytes
+        × Replays log cpu.bytes
+        × (replayed log cpu.bytes ≡ view)
+        × WritesOnly may.rights cpu.bytes (replayed log cpu.bytes)
+    IsAt view (in_kernel registers (transfers _) (answered result)) =
+        (cpu.bytes ≡ view)
+        × ((after : processor.Registers)
+            → host.kernel.Resumes registers result after
+            → cpu.registers ≡ after)
+    IsAt _ _ = ⊥
+
+    pub record IsAlone (origin now : Process processor) : Type 0 where
+      pub view : ℕ → ℕ
+      pub sees : Sees origin now view
+      pub is_at : IsAt view (now.tasks 0)
+
+    -- What a step makes of it. Only an instruction that retires is an advance.
+    pub data GoesOn (origin : Process processor) (label : Label) (after : Process processor)
+        : Type 0 where
+      is_there : is_advance_of 0 label ≡ false → IsAlone origin after → GoesOn origin label after
+      is_past : (next : Cpu processor.Registers)
+          → processor.Step host.image may.rights cpu next
+          → WritesOnly may.rights cpu.bytes next.bytes
+          → (is_update may.rights ≡ true → after.memory.buffers 0 ≡ [])
+          → IsBefore origin after next
+          → GoesOn origin label after
+
+    pub is_about_to :
+        {origin now : Process processor} → IsBefore origin now cpu → IsAlone origin now
+    is_about_to before = record {
+      view = cpu.bytes;
+      sees = before.sees;
+      is_at = subst (IsAt cpu.bytes) (sym before.is_ready) (refl, refl);
+    }
+
+    quiet_at : (view : ℕ → ℕ) (task : Task processor) → IsAt view task → IsQuiet task
+    quiet_at _ (ready _) _ = record {
+      asks_nothing = refl;
+      keeps_pages = refl;
+      claims_nothing = refl;
+      pins_nothing = λ _. refl;
+      fills_nothing = λ _. refl;
+      waits_on_nothing = λ _. refl;
+      unmaps_nothing = λ _. refl;
+      gets_nothing = λ _. refl;
+    }
+    quiet_at _ (executing _ _) _ = record {
+      asks_nothing = refl;
+      keeps_pages = refl;
+      claims_nothing = refl;
+      pins_nothing = λ _. refl;
+      fills_nothing = λ _. refl;
+      waits_on_nothing = λ _. refl;
+      unmaps_nothing = λ _. refl;
+      gets_nothing = λ _. refl;
+    }
+    quiet_at _ (in_kernel _ (transfers _) (answered _)) _ = record {
+      asks_nothing = refl;
+      keeps_pages = refl;
+      claims_nothing = refl;
+      pins_nothing = λ _. refl;
+      fills_nothing = λ _. refl;
+      waits_on_nothing = λ _. refl;
+      unmaps_nothing = λ _. refl;
+      gets_nothing = λ _. refl;
+    }
+    quiet_at _ _ never = absurd never
+
+    mod _ (steady : IsSteady) {origin : Process processor} (calm : IsCalm origin) where
+      mod _ (now : Process processor) (alone : IsAlone origin now) where
+        abbrev from : IsFrom origin now
+        from = alone.sees.is_from
+
+        pub is_running : now.ended ≡ none
+        is_running = ap (λ (it : Process processor). it.ended) from.same ∙ calm.is_running
+
+        no_pages : now.mapped ≡ λ _. false
+        no_pages = ap (λ (it : Process processor). it.mapped) from.same ∙ calm.maps_nothing
+
+        no_service : host.kernel.service_at cpu.registers ≡ none
+        no_service = steady.requests_are_not_run may.rights cpu may.may_run
+
+        still_from : (task : Task processor) (action : Action)
+            → IsFrom origin (with_task (with_action now 0 action) 0 task)
+        still_from task action = record {
+          same =
+              ap
+                (λ (it : Process processor). record it {
+                  tasks = assigned now.tasks 0 task;
+                  memory = after_action now.memory 0 action;
+                  stable = now.stable;
+                })
+                from.same;
+          not_stable = from.not_stable;
+          no_others = λ n. not_main now.tasks task n ∙ from.no_others n;
+          no_other_stores = λ n. others_after now.memory action n ∙ from.no_other_stores n;
+        }
+
+        no_longer_stable : assigned now.stable 0 now.mapped ≡ λ _ _. false
+        no_longer_stable =
+            ap (λ it. assigned it 0 now.mapped) from.not_stable
+            ∙ ap (assigned (λ _ _. false) 0) no_pages
+            ∙ λ i id address. both_are_false (eqb id 0) address i
+          where
+            both_are_false : (is_main : Bool) (address : ℕ)
+                → cond {A = ℕ → Bool} is_main (λ _. false) (λ _. false) address ≡ false
+            both_are_false true _ = refl
+            both_are_false false _ = refl
+
+        sees_after : (task : Task processor) (action : Action) (log : Log)
+            → replayed log cpu.bytes ≡ alone.view
+            → CanAct now.memory 0 action
+            → Permits may.rights action
+            → Sees origin
+                (with_task (with_action now 0 action) 0 task)
+                (replayed (action ∷ log) cpu.bytes)
+        sees_after task action log is_view can allowed =
+            let writable : IsWithin (written_by action) host.is_loaded_writable =
+              λ address is_written.
+                may.writes address (permits_writes may.rights action allowed address is_written) in
+            let old : HasCode host (replayed log cpu.bytes) =
+              subst (HasCode host) (sym is_view) alone.sees.has_code in
+            record {
+              is_from = still_from task action;
+              is_seen =
+                  seen_after now.memory action can
+                  ∙ ap (patched (written_by action)) (alone.sees.is_seen ∙ sym is_view);
+              has_code =
+                  (λ address.
+                      by_option (written_by action address) (λ missing. rw missing (old.0 address))
+                        λ n found. rw found (can.writes_bytes address n found),
+                    λ address n is_code.
+                      by_option (written_by action address)
+                        (λ missing. rw missing (old.1 address n is_code))
+                        λ _ found. absurd (
+                          grind_qf only (writable address (ap is_some found),
+                            steady.code_is_fixed address (ap is_some is_code))));
+              stores_fit = λ address is_in. elim (buffered_after now.memory action address is_in) [
+                | inl was_in ↦ alone.sees.stores_fit address was_in
+                | inr is_written ↦ writable address is_written
+              ];
+            }
+
+        finds_replayed : (action : Action) (log : Log)
+            → replayed log cpu.bytes ≡ alone.view
+            → CanAct now.memory 0 action
+            → Holds (replayed log cpu.bytes) (read_by action)
+        finds_replayed action _ is_view can =
+            subst (λ it. Holds it (read_by action)) (alone.sees.is_seen ∙ sym is_view) can.finds
+
+        may_be_alone : (id : ThreadId) (registers : processor.Registers) (log : Log)
+            → IsAt alone.view (executing registers log)
+            → MayBeAlone host (now.stable id) registers log may.rights cpu.bytes
+        may_be_alone _ _ _ it = record {
+          may_run =
+              subst
+                (λ registers.
+                  processor.MayRun host.image may.rights
+                    (record { registers = registers; bytes = cpu.bytes }))
+                it.0 may.may_run;
+          can_read = λ address is_read. rw (may.reads address is_read);
+          can_write = λ address is_written. rw (may.writes address is_written);
+          reads_enough = may.reads_enough;
+          has_bytes = it.1.0;
+          has_image = it.1.1;
+          replays = it.2;
+        }
+
+        on_user_step : {task : Task processor} {label : Label} {after : Process processor}
+            → UserStep host now 0 task label after
+            → IsAt alone.view task
+            → GoesOn origin label after
+        on_user_step (begins {start} _) (at_start, is_view) = is_there refl (record {
+          view = alone.view;
+          sees = record {
+            is_from = record {
+              same =
+                  ap
+                    (λ (it : Process processor). record it {
+                      tasks = assigned now.tasks 0 (executing start []);
+                      memory = now.memory;
+                      stable = assigned now.stable 0 now.mapped;
+                    })
+                    from.same;
+              not_stable = no_longer_stable;
+              no_others = λ n. not_main now.tasks (executing start []) n ∙ from.no_others n;
+              no_other_stores = from.no_other_stores;
+            };
+            is_seen = alone.sees.is_seen;
+            has_code = alone.sees.has_code;
+            stores_fit = alone.sees.stores_fit;
+          };
+          is_at = (at_start, subst (HasCode host) (sym is_view) alone.sees.has_code, tt, is_view,
+              λ _. inl refl);
+        })
+        on_user_step (acts {start} {log} action can explained) it =
+            let allowed = (explained _ _ (may_be_alone 0 start log it)).1 in
+            is_there refl (record {
+              view = replayed (action ∷ log) cpu.bytes;
+              sees = sees_after (executing start (action ∷ log)) action log it.3 can allowed;
+              is_at = (it.0, it.1, (finds_replayed action log it.3 can, it.2), refl,
+                  still_writes_only may.rights action allowed can.writes_bytes it.4);
+            })
+        on_user_step (retires {start} {log} last registers can explained) it =
+            let went = explained _ _ (may_be_alone 0 start log it) in
+            let next : Cpu processor.Registers = record {
+              registers = registers;
+              bytes = replayed (last ∷ log) cpu.bytes;
+            } in
+            is_past next
+              (subst
+                (λ start.
+                  processor.Step host.image may.rights
+                    (record { registers = start; bytes = cpu.bytes }) next)
+                (sym it.0) (went.1 (finds_replayed last log it.3 can, it.2)))
+              (still_writes_only may.rights last went.0 can.writes_bytes it.4)
+              (λ is_locked. empties may.rights last went.0 is_locked can)
+              (record {
+                sees = sees_after (ready registers) last log it.3 can went.0;
+                is_ready = refl;
+              })
+        on_user_step (enters {service} is_service) (at_start, _) = absurd (
+            none-ne-some service (sym no_service ∙ ap host.kernel.service_at at_start ∙ is_service))
+        on_user_step (resumes {after} {service = transfers _} is_resumed) (is_view, goes_to) =
+            is_there refl (record {
+              view = alone.view;
+              sees = record {
+                is_from = still_from (ready after) (loads no_patch);
+                is_seen = alone.sees.is_seen;
+                has_code = alone.sees.has_code;
+                stores_fit = alone.sees.stores_fit;
+              };
+              is_at = (goes_to after is_resumed, is_view);
+            })
+        on_user_step (resumes _) never = absurd never
+        on_user_step leaves never = absurd never
+
+        with_same_view : (ram : ℕ → ℕ) (buffer : List Store)
+            → through buffer ram ≡ seen_by now.memory 0
+            → ((address : ℕ)
+                → covers buffer address ≡ true
+                → is_buffered now.memory 0 address ≡ true)
+            → IsAlone origin (record now {
+              memory = record { ram = ram; buffers = assigned now.memory.buffers 0 buffer };
+            })
+        with_same_view ram buffer same fewer = record {
+          view = alone.view;
+          sees = record {
+            is_from = record {
+              same =
+                  ap
+                    (λ (it : Process processor). record it {
+                      tasks = now.tasks;
+                      memory = record { ram = ram; buffers = assigned now.memory.buffers 0 buffer };
+                      stable = now.stable;
+                    })
+                    from.same;
+              not_stable = from.not_stable;
+              no_others = from.no_others;
+              no_other_stores = λ n. not_main now.memory.buffers buffer n ∙ from.no_other_stores n;
+            };
+            is_seen = same ∙ alone.sees.is_seen;
+            has_code = alone.sees.has_code;
+            stores_fit = λ address is_in. alone.sees.stores_fit address (fewer address is_in);
+          };
+          is_at = alone.is_at;
+        }
+
+        on_main_step : {label : Label} {after : Process processor}
+            → ProcessStep host now 0 label after
+            → GoesOn origin label after
+        on_main_step (by_user is_task move) =
+            on_user_step move (subst (IsAt alone.view) is_task alone.is_at)
+        on_main_step (by_kernel is_task move) = absurd (false≢true (
+              sym (kernel_has_request move)
+              ∙ ap has_no_request (sym is_task)
+              ∙ (quiet_at alone.view (now.tasks 0) alone.is_at).asks_nothing))
+        on_main_step (flushes oldest rest is_buffer) = is_there refl (
+            with_same_view (patched oldest.patch now.memory.ram) rest
+              (ap (λ it. through it now.memory.ram) (sym is_buffer))
+              λ address is_in. ap (λ it. covers it address) is_buffer ∙ grind_qf only is_in)
+        on_main_step (flushes_early older patch newer is_kept is_buffer apart) =
+            let same : through
+                  (older
+                    ++ record { patch = cond is_kept patch no_patch; is_unordered = true } ∷ newer)
+                  (patched patch now.memory.ram)
+                ≡ through (older ++ record { patch = patch; is_unordered = true } ∷ newer)
+                    now.memory.ram =
+              λ i address.
+                through_leak older patch newer is_kept now.memory.ram (patched patch now.memory.ram)
+                  address refl (apart address) i in
+            is_there refl (
+              with_same_view _ _ (same ∙ ap (λ it. through it now.memory.ram) (sym is_buffer))
+                λ address is_in.
+                  ap (λ it. covers it address) is_buffer
+                  ∙ covers_leak older patch newer is_kept address is_in)
+
+        no_other_step : (n : ℕ) {label : Label} {after : Process processor}
+            → ¬ ProcessStep host now (suc n) label after
+        no_other_step n (by_user is_task move) =
+            false≢true (sym (is_present move) ∙ ap is_absent (sym is_task ∙ from.no_others n))
+        no_other_step n (by_kernel is_task _) =
+            false≢true (ap is_absent (sym is_task ∙ from.no_others n))
+        no_other_step n (flushes oldest rest is_buffer) =
+            is_not_empty [] oldest rest (sym is_buffer ∙ from.no_other_stores n)
+        no_other_step n (flushes_early older _ newer _ is_buffer _) =
+            is_not_empty older _ newer (sym is_buffer ∙ from.no_other_stores n)
+
+        pub on_step : (id : ThreadId) {label : Label} {after : Process processor}
+            → ProcessStep host now id label after
+            → GoesOn origin label after
+        on_step zero move = on_main_step move
+        on_step (suc n) move = absurd (no_other_step n move)
+
+        -- ## It is sound
+
+        is_quiet : (id : ThreadId) → IsQuiet (now.tasks id)
+        is_quiet zero = quiet_at alone.view (now.tasks 0) alone.is_at
+        is_quiet (suc n) = subst IsQuiet (sym (from.no_others n)) (record {
+          asks_nothing = refl;
+          keeps_pages = refl;
+          claims_nothing = refl;
+          pins_nothing = λ _. refl;
+          fills_nothing = λ _. refl;
+          waits_on_nothing = λ _. refl;
+          unmaps_nothing = λ _. refl;
+          gets_nothing = λ _. refl;
+        })
+
+        never_pinned : {A : Type 0} (other : ThreadId) (address : ℕ)
+            → is_pinned (now.tasks other) address ≡ true
+            → A
+        never_pinned other address pinned =
+            absurd (false≢true (sym ((is_quiet other).pins_nothing address) ∙ pinned))
+
+        never_filled : {A : Type 0} (other : ThreadId) (address : ℕ)
+            → is_being_filled (now.tasks other) address ≡ true
+            → A
+        never_filled other address filled =
+            absurd (false≢true (sym ((is_quiet other).fills_nothing address) ∙ filled))
+
+        never_asks :
+            {A : Type 0} (id : ThreadId) (registers : processor.Registers) (service : Service)
+            (phase : Phase)
+            → has_no_request {processor = processor} (in_kernel registers service phase) ≡ false
+            → now.tasks id ≡ in_kernel registers service phase
+            → A
+        never_asks id _ _ _ has_request is_task = absurd (false≢true
+              (sym has_request ∙ ap has_no_request (sym is_task) ∙ (is_quiet id).asks_nothing))
+
+        may_read : (id : ThreadId) (address : ℕ)
+            → host.is_loaded address ≡ true
+            → MayRead host now id address
+        may_read _ address is_loaded = record {
+          is_mapped = rw is_loaded;
+          no_race = λ other. never_filled other address;
+        }
+
+        may_write : (id : ThreadId) (address : ℕ)
+            → host.is_loaded_writable address ≡ true
+            → MayWrite host now id address
+        may_write _ address is_loaded = record {
+          is_mapped = rw is_loaded;
+          no_race = λ other. never_pinned other address;
+        }
+
+        may_write_buffered : (id : ThreadId) (address : ℕ)
+            → is_buffered now.memory id address ≡ true
+            → MayWrite host now id address
+        may_write_buffered zero address is_in =
+            may_write 0 address (alone.sees.stores_fit address is_in)
+        may_write_buffered (suc n) address never = absurd (false≢true (
+              ap (any λ (it : Store). is_some (it.patch address)) (sym (from.no_other_stores n))
+              ∙ never))
+
+        is_main : (id : ThreadId) (registers : processor.Registers) (log : Log)
+            → now.tasks id ≡ executing registers log
+            → 0 ≡ id
+        is_main zero _ _ _ = refl
+        is_main (suc n) _ _ is_task =
+            absurd (false≢true (ap is_stuck (sym is_task ∙ from.no_others n)))
+
+        all_delivered : (id : ThreadId) (address : ℕ) → IsDelivered host now id address
+        all_delivered _ address other new =
+            absurd (false≢true (sym ((is_quiet other).gets_nothing address) ∙ new))
+
+        keeps : {A : Type 0} (id : ThreadId) → changes_pages (service_of (now.tasks id)) ≡ true → A
+        keeps id never = absurd (false≢true (sym (is_quiet id).keeps_pages ∙ never))
+
+        main_goes_on : (task : Task processor)
+            → IsAt alone.view task
+            → (is_leaving task ≡ false)
+              × (is_stuck task ≡ false)
+              × ((may_hang : HangingCalls) → may_stay may_hang task ≡ false)
+        main_goes_on (ready _) _ = (refl, refl, λ _. refl)
+        main_goes_on (executing _ _) _ = (refl, refl, λ _. refl)
+        main_goes_on (in_kernel _ (transfers _) (answered _)) _ = (refl, refl, λ _. refl)
+        main_goes_on _ never = absurd never
+
+        pub never_stays : (may_hang : HangingCalls) → may_stay may_hang (now.tasks 0) ≡ false
+        never_stays = (main_goes_on (now.tasks 0) alone.is_at).2
+
+        pub is_sound : (id : ThreadId) → IsSound host now id
+        is_sound id = record {
+          instruction = λ registers log is_task.
+              let main = is_main id registers log is_task in
+              let it : IsAt alone.view (executing registers log) =
+                subst (IsAt alone.view) (ap now.tasks main ∙ is_task) alone.is_at in
+              (may.rights, cpu.bytes, may_be_alone id registers log it,
+                λ address is_read. may_read id address (may.reads address is_read),
+                λ address is_written _. may_write id address (may.writes address is_written),
+                λ address _.
+                  ap (λ (view : ℕ → ℕ). view address)
+                    (it.3 ∙ sym alone.sees.is_seen ∙ ap (seen_by now.memory) main),
+                λ address _. all_delivered id address);
+          update = λ _ _ _ _ new _ _ _ other address both.
+              never_pinned other address (grind_qf only both);
+          is_set_up =
+              λ _ _. ap (λ (it : Process processor). it.is_set_up) from.same ∙ calm.is_set_up;
+          has_stack = keeps id;
+          claims_once = λ registers probe. never_asks id registers _ entered refl;
+          main_stays = λ main.
+              ap (λ it. is_leaving (now.tasks it)) main
+              ∙ (main_goes_on (now.tasks 0) alone.is_at).0;
+          buffer = may_write_buffered id;
+          pins = λ address. never_pinned id address;
+          fills = λ address. never_filled id address;
+          is_found = λ registers _ _ is_task. never_asks id registers _ entered refl is_task;
+          lends = λ registers _. never_asks id registers _ entered refl;
+          gathered = λ registers _ _. never_asks id registers _ _ refl;
+          futex = λ address never.
+              absurd (false≢true (sym ((is_quiet id).waits_on_nothing address) ∙ never));
+          unmapping = λ address never.
+              absurd (false≢true (sym ((is_quiet id).unmaps_nothing address) ∙ never));
+          discarding = λ registers _ _ is_task. never_asks id registers _ entered refl is_task;
+          still_leaving = λ registers _ _ is_task. never_asks id registers _ _ refl is_task;
+          remapping = λ registers _ _. never_asks id registers _ entered refl;
+          uses_delivered = λ address _. all_delivered id address;
+          claims_alone = λ _ _ claims.
+              absurd (false≢true (sym (is_quiet id).claims_nothing ∙ ap claims_a_stack claims));
+        }
+
+        no_needs : {Holds : Service → Type 0} (task : Task processor)
+            → has_no_request task ≡ true
+            → AsksOnly Holds task
+        no_needs (in_kernel _ _ entered) never = absurd (false≢true never)
+        no_needs _ _ = tt
+
+        pub asks_nothing :
+            {Holds : Service → Type 0} (id : ThreadId) → AsksOnly Holds (now.tasks id)
+        asks_nothing id = no_needs (now.tasks id) (is_quiet id).asks_nothing
+
+        pub has_only_run : (status : Status) → HasStatus now status → Status.running ≡ status
+        has_only_run running _ = refl
+        has_only_run deadlocked stuck =
+            absurd (false≢true (sym (main_goes_on (now.tasks 0) alone.is_at).1 ∙ stuck.1 0))
+        has_only_run status never = absurd (none-ne-some status (sym is_running ∙ never))
+
+-- ## Standing still
+
+mod _ {processor : Processor} (host : Host processor) where
+  -- The instruction at such a place leads only to such a place, so the task never leaves.
+  pub record IsStill (Holds : Cpu processor.Registers → Type 0) : Type 0 where
+    pub may : (cpu : Cpu processor.Registers) → Holds cpu → MayGoOn host cpu
+    pub stays : (cpu next : Cpu processor.Registers) (here : Holds cpu)
+        → processor.Step host.image (may cpu here).rights cpu next
+        → Holds next
+
+  -- The task is still at such a place.
+  pub record IsStaying {Holds : Cpu processor.Registers → Type 0} (still : IsStill Holds)
+      (origin now : Process processor) : Type 0 where
+    pub cpu : Cpu processor.Registers
+    pub here : Holds cpu
+    pub is_alone : IsAlone host (still.may cpu here) origin now
+
+  pub never_leaves : {Holds : Cpu processor.Registers → Type 0} (still : IsStill Holds)
+      → IsSteady host
+      → {origin : Process processor} → IsCalm origin
+      → {now last : Process processor} {labels : List Label} → ProcessSteps host now labels last
+      → IsStaying still origin now
+      → IsStaying still origin last
+  never_leaves _ _ _ stays there = there
+  never_leaves still steady {origin} calm {now} (then_steps id _ move rest) there =
+      let may = still.may there.cpu there.here in
+      elim (on_step host may steady calm now there.is_alone id move) [
+        | is_there _ it ↦
+            never_leaves still steady calm rest
+              (record { cpu = there.cpu; here = there.here; is_alone = it })
+        | is_past next went _ _ before ↦
+            let here = still.stays there.cpu next there.here went in
+            never_leaves still steady calm rest (record {
+              cpu = next;
+              here = here;
+              is_alone = is_about_to host (still.may next here) before;
+            })
+      ]

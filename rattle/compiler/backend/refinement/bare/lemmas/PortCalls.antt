@@ -75,23 +75,26 @@ got_byte registers byte = record registers {
 }
 
 -- The instruction at these registers, by the service that it is to the process. A byte sent to such a
--- port ends the machine, and so the process, and tells how.
+-- port ends the machine, and so the process, and tells how. `Rests` is what is known of the code
+-- there, for a machine that doesn't end.
 pub data PortCall (image : Image) (out_name in_name : String) (ends_at : (port : ℕ) → Bool)
-    (Reports : Ending → (port code : ℕ) → Type 0) (registers : Registers) : Service → Type 0 where
+    (Reports : Ending → (port code : ℕ) → Type 0) (Rests : (place : ℕ) → Type 0)
+    (registers : Registers) : Service → Type 0 where
   writes :
       has_byte image (toNat registers.rip) 0xEE ≡ true
       → ends_at (port_of registers) ≡ false
-      → PortCall image out_name in_name ends_at Reports registers
+      → PortCall image out_name in_name ends_at Reports Rests registers
           (transfers (out_call out_name (port_of registers) (byte_of registers)))
   reads :
       has_byte image (toNat registers.rip) 0xEC ≡ true
-      → PortCall image out_name in_name ends_at Reports registers
+      → PortCall image out_name in_name ends_at Reports Rests registers
           (transfers (in_call in_name (port_of registers)))
   exits : {how : Ending}
       → has_byte image (toNat registers.rip) 0xEE ≡ true
       → ends_at (port_of registers) ≡ true
       → Reports how (port_of registers) (byte_of registers)
-      → PortCall image out_name in_name ends_at Reports registers (ends_process how)
+      → Rests (toNat registers.rip)
+      → PortCall image out_name in_name ends_at Reports Rests registers (ends_process how)
 
 -- What the instruction at these registers asks for. It is the same whatever memory holds, as the
 -- arguments are in registers.
@@ -106,11 +109,12 @@ pub record UsesPorts (setup : Setup) : Type 1 where
   pub in_name : String
   pub ends_at : (port : ℕ) → Bool
   pub Reports : Ending → (port code : ℕ) → Type 0
+  pub Rests : (place : ℕ) → Type 0
   pub is_call : (registers : Registers) (service : Service)
       → setup.host.kernel.service_at registers ≡ some service
       → setup.Serves service
-      → (wanted : Service) × PortCall setup.host.image out_name in_name ends_at Reports registers
-          wanted
+      → (wanted : Service) × PortCall setup.host.image out_name in_name ends_at Reports Rests
+          registers wanted
         × ((bytes : ℕ → ℕ) → found_in bytes service ≡ wanted)
   pub out_row : SystemCall
   pub in_row : SystemCall

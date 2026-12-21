@@ -1,0 +1,101 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- An instruction that jumps to itself.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.bare.specs.Lemmas.Alone use IsSteady, IsStill
+from Rattle.parts.specs.Lay use lay_head
+from Rattle.parts.specs.Lemmas.Rows use encodes
+from Rattle.x64.specs.Exec use exec
+from Rattle.x64.specs.State use Core
+from Rattle.x64.types use Inst, Rel
+from Rattle.x64_performs.specs.Lemmas.Performs use view
+from Rattle.x86_processor.specs.Instruction use Host, MayRun, Registers, Step, has_byte
+from Rattle.x86_processor.specs.Lemmas.Attempt use permissions
+from Rattle.x86_processor.specs.Lemmas.Execute use
+    HasInst, core_of, executes, runs_baseline, shows_its_core
+from Rattle.x86_processor.specs.Lemmas.Rows use Shows
+from Rattle.x86_processor.specs.Lemmas.Text use byte_in_image
+from Rattle.x86_processor.specs.Processor use Abi, x86
+from RattleFunction.Processor use Cpu, Image, Rights, plain
+from RattleIntegers.Integer use negsuc
+from RattleLanguage.Options use is_some
+from RattleThreads.Machine use Host as Executable, code_bytes
+from RattleThreads.Proofs.Solo.Booting use HasCode
+from X86.Base.Bits use toNat
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+-- `jmp` with the distance -2, which is its own length.
+abbrev itself : Inst
+itself = Inst.Jmp (Rel.Short (negsuc 1))
+
+pub record JumpsToItself (image : Image) (place : ℕ) : Type 0 where
+  pub jumps : has_byte image place 0xEB ≡ true
+  pub back : has_byte image (place + 1) 0xFE ≡ true
+
+has_itself : {chip : Host} {image : Image} {place : ℕ}
+    → place + 2 < 2 ^ 47
+    → JumpsToItself image place
+    → HasInst chip image place itself (place + 2)
+unfolding lay_head
+has_itself {chip} {image} {place} is_low it = record {
+  bytes = [ 0xEB, 0xFE ];
+  in_image = elim [
+    | zero ↦ λ _.
+        let same : place + 0 ≡ place = omega in
+        let (byte, is_code) = byte_in_image image place 0xEB it.jumps in
+        rw same (byte, is_code, omega)
+    | suc zero ↦ λ _.
+        let (byte, is_code) = byte_in_image image (place + 1) 0xFE it.back in (byte, is_code, omega)
+    | suc (suc _) ↦ λ never. absurd (omega only never)
+  ];
+  ends = (refl, is_low);
+  encodes = ((encodes itself grind_qf tt).0, record { fit = grind_qf; real = tt });
+  can_run = runs_baseline chip itself refl refl;
+  is_simple = refl;
+}
+
+mod _ {chip : Host} {abi : Abi} (host : Executable (x86 chip abi)) (steady : IsSteady host)
+    (place : ℕ) (is_low : place + 2 < 2 ^ 47) (it : JumpsToItself host.image place) where
+  pub record IsThere (cpu : Cpu Registers) : Type 0 where
+    pub is_at : toNat cpu.registers.rip ≡ place
+    pub has_code : HasCode host cpu.bytes
+
+  abbrev rights : Rights
+  rights = plain (λ address. is_some (code_bytes host.image address)) λ _. false
+
+  lands : (core : Core) → exec itself (place + 2) core ≡ some (record { core = core; pc = place })
+  unfolding exec
+  lands core = grind_qf
+
+  pub is_still : IsStill host IsThere
+  is_still = record {
+    may = λ cpu there. record {
+      rights = rights;
+      reads = λ address is_code. (steady.code_is_fixed address is_code).0;
+      writes = λ _ never. absurd (cc only never);
+      reads_enough = λ _ _ is_code. is_code;
+      may_run = (runs cpu there).0;
+    };
+    stays = λ cpu next there step.
+        let shows = (runs cpu there).1 next step in
+        record { is_at = shows.rip; has_code = grind_qf };
+  }
+    where
+      runs : (cpu : Cpu Registers)
+          → IsThere cpu
+          → MayRun chip host.image rights cpu
+            × ((next : Cpu Registers)
+                → Step chip host.image rights cpu next
+                → Shows chip view
+                    (record (core_of cpu) { perm = permissions host.image rights })
+                    place next)
+      runs cpu there =
+          executes {core = core_of cpu} rights (has_itself is_low it)
+            (subst (λ pc. Shows chip view (core_of cpu) pc cpu) there.is_at
+              (shows_its_core chip cpu))
+            tt (lands _)
