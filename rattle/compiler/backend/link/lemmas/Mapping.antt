@@ -1,12 +1,12 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Linux maps the segments that our headers describe.
+-- The segments that our headers describe are the body, wherever the file is, and Linux maps them.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.link.specs.Internal.Bytes use HasAt
-from Rattle.link.specs.Internal.Elf use
-    Bounds, CanWrite, MapsBody, Sections, bounds_of, headers_with, rights_in
+from Rattle.link.specs.Internal.Elf use CanWrite, MapsBody, rights_in
+from Rattle.link.specs.Internal.Headers use Bounds, Sections, bounds_of, headers_with
 from Rattle.link.specs.Internal.Sections use in_pages, locals_end, padded_total, size_in, start_of
 from Rattle.link.specs.Lemmas.Alignment use is_pages
 from Rattle.link.specs.Lemmas.Parsing use
@@ -14,13 +14,15 @@ from Rattle.link.specs.Lemmas.Parsing use
     parsed
 from Rattle.link.specs.Lemmas.Sections use start_of-first
 from Rattle.link.specs.Loading use
-    FitsIn, HasByte, HasBytes, IsStaticPie, WhenLoaded, file_of, writable
+    FitsIn, HasByte, HasBytes, IsPlaced, IsStaticPie, WhenLinuxLoads, WhenPlaced,
+    file_of
 from Rattle.link.specs.Types.SectionSizes use Sizes
 from Rattle.link.types use
     Bss, Data, Pointers, Rodata, Tables, Text, ThreadLocals, section-Section as Section
 from RattleLemmas.Lists use get_or_zero
 from RattleLemmas.Quantifiers use All
 use X86.Base.Bits
+from X86.Base.Table use get
 from X86.Init use Option, none, some, ◌∈◌
 use X86.Std.BitVec
 use X86User.Abi.Elf
@@ -31,10 +33,10 @@ from X86User.Linux.Execve.Loaded use
     EntryRegs, Launch, Launch-InterpreterFor, ProcessImage, ProcessImage-MappedAs,
     ProcessImage-Valid, ProcessImage-machine, ProcessImage-state, State-pageIn, WellFormed
 use X86User.Linux.Mm.PageRange
-from X86User.Linux.State use Boot, spaces
+from X86User.Linux.State use Boot, normal, spaces
 from native.List use get_or-eq_default, length
 from native.Nat use add-zero, mod-eq_of_lt
-from std.Bool use false, true, ◌&&◌
+from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, ◌≡◌
@@ -62,6 +64,26 @@ mapped_above_null :
 unfolding ProcessImage-machine ProcessImage-state State-pageIn spaces PageRange.valid
 mapped_above_null _ _ _ address _ well_formed (_, page) =
     grind_qf only (well_formed.pages 0 (address / 4096) _ page).0
+
+abbrev IsPageOf :
+    ProcessImage → (address frame : ℕ) → (may_read may_write may_execute : Bool) → Type 0
+IsPageOf process address frame may_read may_write may_execute =
+    get process.pages (address / 4096)
+    ≡ some
+        (record {
+          frame = frame;
+          readable = may_read;
+          writable = may_write;
+          executable = may_execute;
+          state = normal;
+        })
+
+readable_page :
+    (process : ProcessImage) {address frame : ℕ} {may_write may_execute : Bool} (may_read : Bool)
+    → may_read ≡ true
+    → IsPageOf process address frame may_read may_write may_execute
+    → IsPageOf process address frame true may_write may_execute
+readable_page process may_read is_true page = rw is_true at page
 
 contains_own : (s : Elf.Segment) (at : ℕ)
     → s.addr ≤ at
@@ -202,11 +224,12 @@ mod _ {bytes body : List ℕ} {sizes : Sizes} {entry : ℕ} (sections : Sections
       covers.in_file, covers.has_zeros, can_write.size, File-get-at has_body i,
       get_or-eq_default body 0 {n = i})
 
-  mod _ (is_bytes : All (λ byte. byte < 256) body) {boot : Boot} {launch : Launch}
-      {process : ProcessImage}
-      (valid : ProcessImage-Valid process boot (file_of bytes) launch) where
+  -- ## A file at an address that suits it
+
+  mod _ (is_bytes : All (λ byte. byte < 256) body) {process : ProcessImage}
+      (placed : IsPlaced bytes process) where
     is_ours : process.program.elf ≡ ours
-    is_ours = cc only (parses, valid.parsed.1)
+    is_ours = cc only (parses, placed.parses)
 
     maps_byte : (section : Section) (i : ℕ)
         → start_of sizes section ≤ 4096 + i
@@ -227,18 +250,10 @@ mod _ {bytes body : List ℕ} {sizes : Sizes} {entry : ℕ} (sections : Sections
           is_listed = rw is_ours covers.is_listed;
           contains = contains_own s (4096 + i) in_segment below;
           is_at = refl;
-          is_byte = rw (valid.parsed.0, segment_byte covers i in_segment below, BitVec.toNat_ofNat,
+          is_byte = rw (placed.file, segment_byte covers i in_segment below, BitVec.toNat_ofNat,
               mod-eq_of_lt is_small);
           has_rights = covers.rights;
         }
-
-    is_mapped : {address byte : ℕ}
-        → HasByte process address writable byte
-        → ProcessImage-MappedAs process address true false
-    is_mapped has =
-        let (frame, page, _, _) =
-          valid.segments has.segment has.offset has.is_listed has.contains in
-        (frame, rw (has.has_rights.0, has.has_rights.1, has.has_rights.2, has.is_at) at page)
 
     maps_part : (section : Section) (start : ℕ) (part : List ℕ)
         → start_of sizes section ≤ start
@@ -256,58 +271,94 @@ mod _ {bytes body : List ℕ} {sizes : Sizes} {entry : ℕ} (sections : Sections
                 (segment_for sizes section).1.contains)));
     }
 
+  -- The end of the memory is a page's end already.
+  stops_at_end : Elf.stop ours ≡ locals_end sizes
+  unfolding Elf.stop Segment-pageEnd
+  stops_at_end = grind_qf only sizes.fits
+
+  pub headers_place_body :
+      All (λ byte. byte < 256) body → WhenPlaced bytes (MapsBody sizes entry body)
+  headers_place_body is_bytes process placed =
+      let same = is_ours is_bytes placed in
+      record {
+        base = process.program.base;
+        is_aligned = (placed.is_aligned.0,
+            rw (same, has_alignment (bounds_of sizes) entry (bounds_are_in_order sizes)) at
+              placed.is_aligned.1);
+        in_user_space = rw (same, stops_at_end) at placed.in_user_space;
+        is_above_null = placed.is_above_null;
+        has_part = maps_part is_bytes placed;
+        starts = rw same at placed.starts;
+      }
+
+  -- ## Linux finds such an address
+
+  mod _ {boot : Boot} {launch : Launch} {process : ProcessImage}
+      (valid : ProcessImage-Valid process boot (file_of bytes) launch) where
+    loads_ours : process.program.elf ≡ ours
+    loads_ours = cc only (parses, valid.parsed.1)
+
+    is_mapped : (section : Section) (offset : ℕ)
+        → let s = (segment_for sizes section).0 in
+          s.addr ≤ offset
+          → offset < s.addr + s.memSize
+          → ProcessImage-MappedAs process (process.program.base + offset) s.writable s.executable
+    is_mapped section offset above below =
+        let (s, covers) = segment_for sizes section in
+        let (frame, page, _, _) =
+          valid.segments s offset (rw loads_ours covers.is_listed)
+            (contains_own s offset above below) in
+        (frame, readable_page process _ covers.rights.0 page)
+
     -- The headers are mapped at the base, and page zero never is.
     is_above_null :
         WellFormed (ProcessImage-machine process boot launch) → 4096 ≤ process.program.base
     unfolding segment_for flag_bits
     is_above_null well_formed =
-        let s = (segment_for sizes Pointers).0 in
-        let (frame, page, _, _) =
-          valid.segments s 0 (rw is_ours (segment_for sizes Pointers).1.is_listed)
-            (contains_own s 0 omega omega) in
         omega only (
-          mapped_above_null boot launch process (process.program.base + 0) s well_formed
-            (frame, page))
+          mapped_above_null boot launch process (process.program.base + 0)
+            (segment_for sizes Pointers).0 well_formed (is_mapped Pointers 0 omega omega))
+
+    in_user_space : process.program.base + Elf.stop process.program.elf + 4096 ≤ 2 ^ 47
+    unfolding segment_for flag_bits
+    in_user_space =
+        let last = locals_end sizes - 1 in
+        rw (loads_ours, stops_at_end) (
+          omega only (
+            mapped_in_user_space boot launch process _ (process.program.base + last) valid
+              (is_mapped Data last omega omega)))
 
     starts_at_zero : Elf.start process.program.elf ≡ 0
     unfolding Elf.start Segment-pageStart
-    starts_at_zero = rw is_ours
+    starts_at_zero = rw loads_ours
 
     is_at_base : Elf.Image-place process.program ≡ process.program.base
     unfolding Elf.Image-place Image-start
     is_at_base =
         let no_skew : Elf.skew process.program.elf process.program.file ≡ 0 =
-          rw (is_ours, valid.parsed.0)
+          rw (loads_ours, valid.parsed.0)
             (has_no_skew (bounds_of sizes) entry sections has_headers (bounds_are_in_order sizes)
               can_write.has_entry (omega only (has_body.fits, can_write.size))) in
         rw (no_skew, starts_at_zero, add-zero, add-zero)
 
-    is_aligned : process.program.base % sizes.align ≡ 0
-    is_aligned =
-        rw (is_at_base, is_ours, has_alignment (bounds_of sizes) entry (bounds_are_in_order sizes))
-          at (valid.aligned (rw is_ours))
+    is_aligned : process.program.base % Elf.maxAlignment process.program.elf ≡ 0
+    is_aligned = rw is_at_base at (valid.aligned (rw loads_ours))
 
-    starts_at_entry : EntryRegs (process.program.base + entry) process.regs
+    starts_at_entry :
+        EntryRegs (process.program.base + process.program.elf.entry) process.regs
     unfolding Image-entry
     starts_at_entry =
         let is_static =
           no_interpreter launch process.program.elf process.interpreter valid.interpreter
-            (rw is_ours) in
-        rw (is_static, is_ours) at valid.regs
+            (rw loads_ours) in
+        rw is_static at valid.regs
 
-  pub headers_map_body :
-      All (λ byte. byte < 256) body → WhenLoaded bytes (MapsBody sizes entry body)
-  unfolding segment_for
-  headers_map_body is_bytes boot launch process valid well_formed =
-      let last = locals_end sizes - 4097 in
-      let has_last = is_mapped is_bytes valid (maps_byte is_bytes valid Data last omega omega) in
-      record {
-        base = process.program.base;
-        is_aligned = (valid.placed.0, is_aligned is_bytes valid);
-        in_user_space = omega only (
-            mapped_in_user_space boot launch process _ (process.program.base + (4096 + last)) valid
-              has_last);
-        is_above_null = is_above_null is_bytes valid well_formed;
-        has_part = maps_part is_bytes valid;
-        starts = starts_at_entry is_bytes valid;
-      }
+  pub linux_places : WhenLinuxLoads bytes (IsPlaced bytes)
+  linux_places boot launch process valid well_formed = record {
+    file = valid.parsed.0;
+    parses = valid.parsed.1;
+    is_aligned = (valid.placed.0, is_aligned valid);
+    is_above_null = is_above_null valid well_formed;
+    in_user_space = in_user_space valid;
+    starts = starts_at_entry valid;
+  }

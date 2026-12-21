@@ -689,7 +689,7 @@ pub backed_is_executable :
     (given : Behavior.Source) (objects : List Object) (bytes : List ℕ) (can_link : CanLink objects)
     → Loading.IsStaticPie bytes
     → (Known : Symbol → (offset : ℕ) → Type 0)
-    → Loading.WhenLoaded bytes
+    → Loading.WhenLinuxLoads bytes
         (λ process. (it : HasProgram objects process) × HasOffsets Known it.offset)
     → (runtime : IsServed given objects)
     → All (FitsRoom given.program.declarations) (definitions_of objects)

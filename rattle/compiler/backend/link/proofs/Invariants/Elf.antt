@@ -10,7 +10,7 @@ pub mod BuildId
 from Prim.Native.Nat use ◌-◌
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.link.crate.given {𝓁} as goal
-from Rattle.link.specs.Internal.Elf use encode_segment
+from Rattle.link.specs.Internal.Headers use encode_segment
 from RattleLemmas.Lists use flat_map
 from native.List use take
 from std.List use ◌++◌

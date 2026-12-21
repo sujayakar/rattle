@@ -1,19 +1,20 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- How Linux loads a file. We have no ELF reader of our own: all of this is in terms of the x86
--- model's `execve`.
+-- What is in memory once a file is there, and how Linux loads one. We have no ELF reader of our
+-- own: all of this is in terms of the x86 model's `execve`.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.base.specs.Text use Bytes
+from Rattle.link.specs.Internal.Headers use HasHeaders
 from RattleLemmas.Lists use get_or_zero
 from RattleLemmas.Quantifiers use All
 use X86.Base.Bits
 from X86.Init use none, some, ◌∈◌
 from X86User.Abi.Elf use
-    Elf, File, Kind, Segment, Segment-byte, Segment-contains, parse, start, stop
+    Elf, File, Kind, Segment, Segment-byte, Segment-contains, maxAlignment, parse, start, stop
 from X86User.Linux.Execve.Loaded use
-    Launch, ProcessImage, ProcessImage-Valid, ProcessImage-machine, WellFormed
+    EntryRegs, Launch, ProcessImage, ProcessImage-Valid, ProcessImage-machine, WellFormed
 from X86User.Linux.State use Boot
 from native.List use length
 from std.Bool use Bool, false, true, ◌&&◌
@@ -39,12 +40,35 @@ FitsIn size bytes = (elf : Elf) → parse (file_of bytes) ≡ some elf → stop 
 
 -- `P` holds of every process that `execve` may make of the file. The two premises are how the model
 -- defines `Loaded`.
-abbrev pub WhenLoaded : (bytes : Bytes) (P : ProcessImage → Type 0) → Type 0
-WhenLoaded bytes P =
+abbrev pub WhenLinuxLoads : (bytes : Bytes) (P : ProcessImage → Type 0) → Type 0
+WhenLinuxLoads bytes P =
     (boot : Boot) (launch : Launch) (process : ProcessImage)
     → ProcessImage-Valid process boot (file_of bytes) launch
     → WellFormed (ProcessImage-machine process boot launch)
     → P process
+
+-- The file is at an address that suits it, and starts at its entry point, however it got there. So
+-- a machine without Linux can have this too: `process` stands for any memory with the file at
+-- `base`.
+pub record IsPlaced (bytes : Bytes) (process : ProcessImage) : Type 0 where
+  pub file : process.program.file ≡ file_of bytes
+  pub parses : parse (file_of bytes) ≡ some process.program.elf
+  pub is_aligned :
+      (process.program.base % 4096 ≡ 0)
+      × (process.program.base % maxAlignment process.program.elf ≡ 0)
+  pub is_above_null : 4096 ≤ process.program.base
+  pub in_user_space : process.program.base + stop process.program.elf + 4096 ≤ 2 ^ 47
+  pub starts : EntryRegs (process.program.base + process.program.elf.entry) process.regs
+
+abbrev pub WhenPlaced : (bytes : Bytes) (P : ProcessImage → Type 0) → Type 0
+WhenPlaced bytes P = (process : ProcessImage) → IsPlaced bytes process → P process
+
+-- `P` holds once the file is in memory, whoever puts it there. The headers are for a loader other
+-- than Linux, which can read off them where everything goes.
+pub record WhenLoaded (bytes : Bytes) (P : ProcessImage → Type 0) : Type 0 where
+  pub by_linux : WhenLinuxLoads bytes P
+  pub by_others : WhenPlaced bytes P
+  pub has_headers : HasHeaders bytes
 
 -- What may be done with a byte, besides reading it.
 pub record Rights : Type 0 where

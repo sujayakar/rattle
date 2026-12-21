@@ -133,7 +133,7 @@ compiled_is_executable given objects bytes can_link is_pie when_loaded runtime f
       is_compiled =
     backed_is_executable given objects bytes can_link is_pie (λ _ _. Unit)
       (λ boot launch process valid formed.
-        (when_loaded boot launch process valid formed, λ _ _. tt))
+        (when_loaded.by_linux boot launch process valid formed, λ _ _. tt))
       (is_served runtime) fit instances
       λ host launch size is_host follows mapped same has_instances _.
         let (compiled, has_thunk) =

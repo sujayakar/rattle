@@ -6,7 +6,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.limits.specs.TheConstants use MAX_IMAGE_BYTES
 from Rattle.link.specs.Internal.Bytes use HasAt
-from Rattle.link.specs.Internal.Elf use
+from Rattle.link.specs.Internal.Headers use
     Bounds, Sections, encode_segment, headers_with, read_only_segment, segments, text_segment,
     writable_segment
 from Rattle.link.specs.Lemmas.Bytes use HasAt-move, HasAt-right, HasAt-slice

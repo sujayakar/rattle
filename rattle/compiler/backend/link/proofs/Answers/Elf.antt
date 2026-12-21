@@ -12,11 +12,12 @@ use Rattle.goal_lemmas.specs.Bridge {𝓁} as bridge
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.link.crate.needs {𝓁} as goal
 from Rattle.link.specs.Internal.Bytes use HasAt
-from Rattle.link.specs.Internal.Elf use all_sections, bounds_of, headers
+from Rattle.link.specs.Internal.Headers use all_sections, bounds_of, headers
 from Rattle.link.specs.Lemmas.Bytes use
     HasAt-in_left, HasAt-move, HasAt-right, HasAt-self, HasAt-take, HasAt-trans
 from Rattle.link.specs.Lemmas.Lists use flat_map-item
-from Rattle.link.specs.Lemmas.Mapping use headers_are_static_pie, headers_fit, headers_map_body
+from Rattle.link.specs.Lemmas.Mapping use
+    headers_are_static_pie, headers_fit, headers_place_body, linux_places
 from Rattle.link.specs.TheConstants use elf-format-IDENTIFICATION as IDENTIFICATION
 from native.List use take_of_length-le
 from std.List use [], append_assoc, ◌++◌, ◌∷◌
@@ -109,8 +110,24 @@ elf-write-returns-clause-loads known =
     let has_body : HasAt file 4096 known.args.body =
       HasAt-move (HasAt-right page known.args.body has_start)
         (omega only known.first_page.ensures.len) in
-    headers_map_body (all_sections known.offset.result) known.requires has_headers has_body
-      known.append.ensures.in_range
+    let places =
+      headers_place_body (all_sections known.offset.result) known.requires has_headers has_body
+        known.append.ensures.in_range in
+    record {
+      by_linux = λ boot launch process valid well_formed.
+          places process
+            (linux_places (all_sections known.offset.result) known.requires has_headers has_body
+              boot launch process valid well_formed);
+      by_others = places;
+      has_headers = record {
+        sizes = known.args.sizes.now;
+        entry = known.args.entry;
+        sections = all_sections known.offset.result;
+        has_headers = has_headers;
+        has_entry = known.requires.has_entry;
+        has_sections = omega only (has_body.fits, known.requires.size);
+      };
+    }
 
 pub elf-write_header-returns : goal.elf-write_header-returns-goal
 elf-write_header-returns known =

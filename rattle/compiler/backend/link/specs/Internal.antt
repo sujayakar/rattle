@@ -4,6 +4,7 @@
 pub mod Bytes
 pub mod Contents
 pub mod Elf
+pub mod Headers
 pub mod Layout
 pub mod Measure
 pub mod Names

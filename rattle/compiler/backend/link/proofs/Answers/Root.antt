@@ -10,6 +10,7 @@ from Rattle.link.specs.Lemmas.Program use can_link, can_write, has_program, has_
 from Rattle.link.specs.Lemmas.Sections use size_is_small
 from Rattle.link.specs.Lemmas.Stubs use can_lay_out_first, gets_stubs, stays_small
 from Rattle.link.types use Data, Pointers, Rodata, Text
+from X86User.Linux.Execve.Loaded use ProcessImage
 from std.Path use refl
 
 pub link-returns-in_err-layout-clause-succeeds :
@@ -154,12 +155,21 @@ write-returns-clause-succeeds known =
       λ _. refl)
 
 pub write-returns-clause-loads : goal.write-returns-clause-loads-goal
-write-returns-clause-loads known = λ boot launch process valid well_formed.
+write-returns-clause-loads known =
     let parts = (rw known.in_ok-pointers.is at known.new-pointers.ensures).parts in
-    has_program known.args.objects.now known.requires parts.pointers parts.rodata parts.text
-      parts.variables ((rw known.in_ok-check.is at known.check.ensures.value).0 refl)
-      (rw (known.join_sections-body.ensures.value, known.sizes.ensures.value,
+    let maps =
+      rw (known.join_sections-body.ensures.value, known.sizes.ensures.value,
           known.sizes-2.ensures.value, known.address-entry.ensures.value,
           known.joined.ensures.value, known.joined-2.ensures.value, known.joined-3.ensures.value,
           known.joined-4.ensures.value)
-        at (known.write.ensures.loads boot launch process valid well_formed))
+        at known.write.ensures.loads in
+    let has = λ (process : ProcessImage).
+      has_program known.args.objects.now known.requires parts.pointers parts.rodata parts.text
+        parts.variables {process = process}
+        ((rw known.in_ok-check.is at known.check.ensures.value).0 refl) in
+    record {
+      by_linux = λ boot launch process valid well_formed.
+          has process (maps.by_linux boot launch process valid well_formed);
+      by_others = λ process placed. has process (maps.by_others process placed);
+      has_headers = maps.has_headers;
+    }
