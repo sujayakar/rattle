@@ -998,3 +998,13 @@ mod _ where
       let a0 : 𝟘 ≤ abs b = linear (≤±-abs b) (reify atom) in
       let gd : 𝟘 ≤ whole 5 / 3 * det - abs b = linear (of_≡ hd & X0 & ab) (reify atom) in
       linear (≤±-mul _ _ _ _ (≤±-abs b) (≤±-abs b) & a0 ✕ gd) (reify atom)
+
+  -- `shear_nu` in general, for a d that also carries b's own rounding (d c ≈ Δb + the division's):
+  -- d² c² ≤ ν² det gives d² IW ≤ ν² IC.
+  pub shear_nu2 : (c det d ν Di IC : ℝ) → c * IC ≡ 𝟙 → 𝟘 ≤ IC → det * Di ≡ 𝟙 → 𝟘 ≤ Di
+      → d * d * (c * c) ≤ ν * ν * det
+      → d * d * (c * Di) ≤ ν * ν * IC
+  shear_nu2 c det d ν Di IC hc IC0 hD Di0 hd =
+      let DI : 𝟘 ≤ Di * IC = linear (Di0 ✕ IC0) (reify atom) in
+      let g : 𝟘 ≤ ν * ν * det - d * d * (c * c) = linear hd (reify atom) in
+      linear (g ✕ DI & multiple (d * d * c * Di) (of_≡ hc) & multiple (ν * ν * IC) (of_≡ hD)) (reify atom)
