@@ -41,7 +41,6 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
 from RattleLemmas.Text use codes
-from RattleLinux.SystemCalls use linux_calls
 from RattleTables.Requests use Needs
 from RattleTables.Table use IsIn, function_item, scope_item, startup_item
 from native.List use length
@@ -190,4 +189,3 @@ mod _ (program : Program) (choices : Choices) (definitions : List Definition) wh
 pub record FitsBackend (source : Behavior.Source) : Type 0 where
   pub is_for_x86 : source.program.declarations.target ≡ x86_64
   pub depth_fits : source.program.declarations.limits.max_type_depth < 2 ^ 32
-  pub has_calls : source.program.system_calls ≡ linux_calls

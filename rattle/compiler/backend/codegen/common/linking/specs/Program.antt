@@ -19,6 +19,7 @@ from RattleDenotation.Program use Program
 from RattleInstances.Calls use CallOnly
 from RattleLanguage.Syntax use FunctionId, StaticId, ThreadLocal, Ty, u8
 from RattleLanguage.Types use scalar
+from RattleLinux.SystemCalls use linux_calls
 from RattleTables.Table use IsIn
 from std.Bool use Bool, true
 from std.List use List, []
@@ -33,6 +34,7 @@ DeclaresLocals program objects =
 
 pub record HoldsProgram (source : Behavior.Source) (objects : List Object) : Type 1 where
   pub fits : FitsBackend source
+  pub has_calls : source.program.system_calls ≡ linux_calls
   pub choices : Choices
   pub code : HoldsCode source.program choices (definitions_of objects)
   pub statics : HoldsStatics source.program (definitions_of objects)

@@ -187,11 +187,8 @@ mod _ (limits : CompilationConfig) (config : RuntimeConfig) (sides : Sides)
       subst (λ all. Backend.IsExecutableOf (declaring source all) (file_of bytes)) same
         (objects_run_with_copies source objects bytes
           (record {
-            fits = record {
-              is_for_x86 = refl;
-              depth_fits = linked.runtime.depth_fits;
-              has_calls = refl;
-            };
+            fits = record { is_for_x86 = refl; depth_fits = linked.runtime.depth_fits };
+            has_calls = refl;
             foreign = has_foreign;
             choices = chosen;
             code = code;
