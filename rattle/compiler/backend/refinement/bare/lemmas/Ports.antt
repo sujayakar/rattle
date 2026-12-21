@@ -85,13 +85,16 @@ mod _ (setup : Setup) (r : Regs) (kept : HasControl setup r) where
   byte_keeps_control byte = kept
 
 mod _ {setup : Setup} (uses : UsesPorts setup) where
+  abbrev IsPortCall : Registers → Service → Type 0
+  IsPortCall = PortCall setup.host.image uses.out_name uses.in_name uses.ends_at uses.Reports
+
   -- The events of a request to the platform. The machine never replies to the last one.
   abbrev pub shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event
   shown_by id (PlatformReq.portOut port byte) _ =
       cond (uses.ends_at (toNat port.number)) []
-        (shown_as id (out_call (toNat port.number) (toNat byte)) (pos 0))
+        (shown_as id (out_call uses.out_name (toNat port.number) (toNat byte)) (pos 0))
   shown_by id (PlatformReq.portIn port) byte =
-      shown_as id (in_call (toNat port.number)) (pos (toNat byte))
+      shown_as id (in_call uses.in_name (toNat port.number)) (pos (toNat byte))
   shown_by _ _ _ = []
 
   -- A step uses ports only a byte at a time, and only a byte to a port that ends the machine ends the
@@ -129,7 +132,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     before_port :
         {entry : EntryPoint} {rest : Prog Regs} {has_accessed : Bool} (cpu : Cpu Registers)
         (service : Service)
-        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
+        → IsPortCall cpu.registers service
         → AsksFor setup cpu.registers service
         → Holds cpu.bytes (code_bytes setup.host.image)
         → InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes saved false
@@ -170,13 +173,13 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
         → uses.ends_at (port_of registers) ≡ false
         → IsAtPort registers saved
-            (transfers (out_call (port_of registers) (byte_of registers)))
+            (transfers (out_call uses.out_name (port_of registers) (byte_of registers)))
             (sends (after_fetch saved next))
     at_in : (next : Bits 64)
         → toNat next ≡ toNat registers.rip + 1
         → has_byte setup.host.image (toNat registers.rip) 0xEC ≡ true
         → IsAtPort registers saved
-            (transfers (in_call (port_of registers)))
+            (transfers (in_call uses.in_name (port_of registers)))
             (receives (after_fetch saved next))
     at_exit : {how : Ending} (next : Bits 64)
         → toNat next ≡ toNat registers.rip + 1
@@ -198,7 +201,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
 
     -- Whatever the port is for, the instruction is near it.
     is_near : {service : Service}
-        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
+        → IsPortCall cpu.registers service
         → (asked : PlatformReq) × (next : PlatformReq-Ans asked → Prog Regs) × IsNear inside.attempt
             next Now
           × (saved ≡ inside.attempt.start
@@ -222,17 +225,15 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
             subst (λ r. IsAtPort cpu.registers saved _ (sends (after_fetch r next))) same
               (at_exit next ends has same_port reports))
 
-    never_ends : {service : Service} {r : Regs}
-        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
-        → rest ≢ Prog.ret r
+    never_ends :
+        {service : Service} {r : Regs} → IsPortCall cpu.registers service → rest ≢ Prog.ret r
     never_ends call ended =
         let (_, next, near, _) = is_near call in
         never_returns inside.attempt next
           (subst (λ it. IsNear inside.attempt next (record Now { rest = it })) ended near)
 
-    never_exits : {service : Service} {how : Exit}
-        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
-        → rest ≢ Prog.exit how
+    never_exits :
+        {service : Service} {how : Exit} → IsPortCall cpu.registers service → rest ≢ Prog.exit how
     never_exits call left =
         let (_, next, near, _) = is_near call in
         never_faults inside.attempt next inside.paging
@@ -320,7 +321,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           false
           (Prog.ask request later)
           has_accessed)
-        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
+        → IsPortCall cpu.registers service
         → IsAllowed inside.attempt (Prog.ask request later)
           ⊎ (asks_for_port (Prog.ask request later) ≡ true)
     is_allowed_or_port inside call =
@@ -501,8 +502,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       uses_port entry is_task asks (at_out next ends has other) Processor-Answer.platform same =
           let r = after_fetch c.regs next in
           let called =
-            makes_call setup now id tied.is_running is_task "outb" _ uses.out_row (pos 0) asks
-              uses.has_out (λ trace. uses.allows_out trace _ _) refl in
+            makes_call setup now id tied.is_running is_task uses.out_name _ uses.out_row (pos 0)
+              asks uses.has_out (λ trace. uses.allows_out trace _ _) refl in
           concludes around (rw other refl) refl
             (follows_move (λ how. HasLeft around how _) true called (same_matches same)
               (λ _. IsDoing.in_service (
@@ -516,8 +517,9 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
             same =
           let r = after_fetch c.regs next in
           let called =
-            makes_call setup now id tied.is_running is_task "inb" _ uses.in_row (pos (toNat byte))
-              asks uses.has_in (λ trace. uses.allows_in trace _ byte) (byte_fits byte) in
+            makes_call setup now id tied.is_running is_task uses.in_name _ uses.in_row
+              (pos (toNat byte)) asks uses.has_in (λ trace. uses.allows_in trace _ byte)
+              (byte_fits byte) in
           concludes around refl refl
             (follows_move (λ how. HasLeft around how _) true called (same_matches same)
               (λ _. IsDoing.in_service (
@@ -556,7 +558,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           {cpu : Cpu Registers} {service : Service} {request : Req}
           {later : Req-Ans request → Prog Regs} {has_accessed : Bool} {answer : Req-Ans request}
           {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ} (entry : EntryPoint)
-          → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
+          → IsPortCall cpu.registers service
           → AsksFor setup cpu.registers service
           → Holds cpu.bytes (code_bytes setup.host.image)
           → now.tasks id ≡ Task.ready cpu.registers

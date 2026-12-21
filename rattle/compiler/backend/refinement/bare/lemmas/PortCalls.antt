@@ -53,11 +53,12 @@ calls name arguments = record {
   lent = none;
 }
 
-abbrev pub out_call : (port byte : ℕ) → Transfer
-out_call port byte = calls "outb" [ port, byte ]
+-- Each kernel says by which names its source makes the two calls.
+abbrev pub out_call : (name : String) (port byte : ℕ) → Transfer
+out_call name port byte = calls name [ port, byte ]
 
-abbrev pub in_call : (port : ℕ) → Transfer
-in_call port = calls "inb" [ port ]
+abbrev pub in_call : (name : String) (port : ℕ) → Transfer
+in_call name port = calls name [ port ]
 
 abbrev pub answers_with : Transfer → ℤ → Exchange
 answers_with it result = record { request = request_for it []; received = []; result = result }
@@ -75,21 +76,22 @@ got_byte registers byte = record registers {
 
 -- The instruction at these registers, by the service that it is to the process. A byte sent to such a
 -- port ends the machine, and so the process, and tells how.
-pub data PortCall (image : Image) (ends_at : (port : ℕ) → Bool)
+pub data PortCall (image : Image) (out_name in_name : String) (ends_at : (port : ℕ) → Bool)
     (Reports : Ending → (port code : ℕ) → Type 0) (registers : Registers) : Service → Type 0 where
   writes :
       has_byte image (toNat registers.rip) 0xEE ≡ true
       → ends_at (port_of registers) ≡ false
-      → PortCall image ends_at Reports registers
-          (transfers (out_call (port_of registers) (byte_of registers)))
+      → PortCall image out_name in_name ends_at Reports registers
+          (transfers (out_call out_name (port_of registers) (byte_of registers)))
   reads :
       has_byte image (toNat registers.rip) 0xEC ≡ true
-      → PortCall image ends_at Reports registers (transfers (in_call (port_of registers)))
+      → PortCall image out_name in_name ends_at Reports registers
+          (transfers (in_call in_name (port_of registers)))
   exits : {how : Ending}
       → has_byte image (toNat registers.rip) 0xEE ≡ true
       → ends_at (port_of registers) ≡ true
       → Reports how (port_of registers) (byte_of registers)
-      → PortCall image ends_at Reports registers (ends_process how)
+      → PortCall image out_name in_name ends_at Reports registers (ends_process how)
 
 -- What the instruction at these registers asks for. It is the same whatever memory holds, as the
 -- arguments are in registers.
@@ -100,21 +102,24 @@ AsksFor setup registers wanted =
 
 -- All that the kernel asks of the machine is port I/O.
 pub record UsesPorts (setup : Setup) : Type 1 where
+  pub out_name : String
+  pub in_name : String
   pub ends_at : (port : ℕ) → Bool
   pub Reports : Ending → (port code : ℕ) → Type 0
   pub is_call : (registers : Registers) (service : Service)
       → setup.host.kernel.service_at registers ≡ some service
       → setup.Serves service
-      → (wanted : Service) × PortCall setup.host.image ends_at Reports registers wanted
+      → (wanted : Service) × PortCall setup.host.image out_name in_name ends_at Reports registers
+          wanted
         × ((bytes : ℕ → ℕ) → found_in bytes service ≡ wanted)
   pub out_row : SystemCall
   pub in_row : SystemCall
-  pub has_out : setup.host.system_calls "outb" ≡ some out_row
-  pub has_in : setup.host.system_calls "inb" ≡ some in_row
+  pub has_out : setup.host.system_calls out_name ≡ some out_row
+  pub has_in : setup.host.system_calls in_name ≡ some in_row
   pub allows_out : (trace : List Event) (port byte : ℕ)
-      → out_row.allows trace (answers_with (out_call port byte) (pos 0)) ≡ true
+      → out_row.allows trace (answers_with (out_call out_name port byte) (pos 0)) ≡ true
   pub allows_in : (trace : List Event) (port : ℕ) (byte : Bits 8)
-      → in_row.allows trace (answers_with (in_call port) (pos (toNat byte))) ≡ true
+      → in_row.allows trace (answers_with (in_call in_name port) (pos (toNat byte))) ≡ true
   pub resumes_out : (registers : Registers) (next : Bits 64)
       → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
       → toNat next ≡ toNat registers.rip + 1
