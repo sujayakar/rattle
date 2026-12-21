@@ -1008,3 +1008,25 @@ mod _ where
       let DI : 𝟘 ≤ Di * IC = linear (Di0 ✕ IC0) (reify atom) in
       let g : 𝟘 ≤ ν * ν * det - d * d * (c * c) = linear hd (reify atom) in
       linear (g ✕ DI & multiple (d * d * c * Di) (of_≡ hc) & multiple (ν * ν * IC) (of_≡ hD)) (reify atom)
+
+  -- x / y against X / Y for x, y within α X, β Y (X ≥ 0, Y > 0, β ≤ 1/2): within 2 (α + β) of it,
+  -- relatively; for iw = c / det and ic = 1 / c against the exact form of the float rows.
+  pub quotient_close : (X Y Yi x y k α β : ℝ) → 𝟘 ≤ X → 𝟘 ≤ Yi → Y * Yi ≡ 𝟙 → y * k ≡ 𝟙 → 𝟘 ≤ k
+      → 𝟘 ≤ α → 𝟘 ≤ β → β ≤ 𝟙 / 2 → x - X ≤± α * X → y - Y ≤± β * Y
+      → x * k - X * Yi ≤± whole 2 * (α + β) * (X * Yi)
+  quotient_close X Y Yi x y k α β X0 Yi0 hY hy k0 α0 β0 β2 hx hyY =
+      let Y0 : 𝟘 ≤ Y = linear (multiple Y (of_≡ hY) & square Y ✕ Yi0) (reify atom) in
+      let e1 = ≤±-mul _ _ _ _ hx (≤±_self _ Y0) in
+      let e2 = ≤±-mul _ _ _ _ (≤±_self _ X0) hyY in
+      let E1 : x * Y - X * y ≤± (α + β) * X * Y = linear (e1 & e2) (reify atom) in
+      let kY0 : 𝟘 ≤ k * Yi = linear (k0 ✕ Yi0) (reify atom) in
+      let E2 = ≤±-mul _ _ _ _ (≤±_self _ kY0) E1 in
+      let E3 : x * k - X * Yi ≤± (α + β) * X * k =
+        linear (E2 & multiple (x * k) (of_≡ hY) & multiple (X * Yi) (of_≡ hy) & multiple ((α + β) * X * k) (of_≡ hY)) (reify atom) in
+      let b2 : 𝟘 ≤ 𝟙 / 2 - β = linear β2 (reify atom) in
+      let half : 𝟘 ≤ y - Y / 2 = linear (hyY & b2 ✕ Y0) (reify atom) in
+      let kh : 𝟘 ≤ k * (y - Y / 2) = linear (k0 ✕ half) (reify atom) in
+      let kY2 : 𝟘 ≤ whole 2 - k * Y = linear (kh & of_≡ hy) (reify atom) in
+      let k2 : 𝟘 ≤ whole 2 * Yi - k = linear (kY2 ✕ Yi0 & multiple k (of_≡ hY)) (reify atom) in
+      let aX : 𝟘 ≤ (α + β) * X = linear (α0 ✕ X0 & β0 ✕ X0) (reify atom) in
+      linear (E3 & aX ✕ k2) (reify atom)
