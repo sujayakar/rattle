@@ -2046,9 +2046,19 @@ What remains for `stands`, in order (each a lemma in proofs/Projecting.antt like
    (proved: Rot(q)ᵀ of a row error E is within 2 E per coordinate, by q's norm; facts'
    `turn_moves` would give 51 E, which the budget can't afford), then the per-coordinate scale
    product;
-3. a, b, c, det (Lagrange), s = b/c, w, iw, ic, and the q error: plain's `gram_perturb`,
-   `inverse_perturb`, `rows_share` (plain/proofs/Forms.antt, Weights.antt) to be moved to facts;
-   the identity is `facts/specs/Sheared.antt`;
+3. a, b, c, det (Lagrange), s = b/c, w, iw, ic, and the q error, in three steps, each a proved
+   lemma now: (i) the spec's q against the exact inverse Gram form of the float rows a1, a2:
+   `rows_share` (moved to facts/specs/Conic.antt with `gram_perturb`, `pd2`, `inverse_perturb`;
+   `rows_squares` puts the rows in its form); (ii)–(iii) the stored fields against that form's
+   exact S = B/C, IW = C/D, IC = 1/C (D = A C − B², which Lagrange makes det's exact value):
+   `fields_share` (ν + ν² + η (1 + ν + ν²) of q), with ν from `shear_nu2` (d² c² ≤ ν² det, d the
+   shear's error with b's own rounding) or `shear_nu` + `shear_room` (b² ≤ (5/3) |b| det), and η
+   from `quotient_close` (x / y from x, y relatively within α, β: 2 (α + β)) plus the f32 casts;
+   `sheared` (facts) turns the fields' form into the Gram form. Still to do: the float a, b, c,
+   det against A, B, C, D (dot products relative 3u; det relative about u |a1| |a2|, which is
+   2⁻³² at `Modest`: the cross products cancel, but det ≥ |a1 × a2|² + 0.6 |a1| |a2| absorbs
+   it). Plain's `dot_wide`, `cross_coord`, `gram_det`, `det_close` do this, but over plain's
+   `Dotted`; fast's `dot` has no contract yet (a contract-only change, `Dotted`-like);
 4. `ln` (atanh series, FACT reach) and the fade; the reach clauses;
 5. colour: `unseen` is done; the norm, `shade` (FMA chains) and plain's harmonics bounds.
 
@@ -2067,4 +2077,6 @@ exists; 23:59 stands stated; 00:05–00:09 the centre; 00:11 unseen; 00:13 rotat
 00:19 limits (and the second move to facts); 00:22 these notes; 00:23 Is, Is-min, Is-max,
 Is-clamp moved to facts; 00:24 merge of main's `Tame` (d09c9b105), `Modest` from model; 00:26
 jentry_real, jentry_float; 00:27 kx_real; 00:28 clamp_real; 00:31 `Turned` at 2⁻⁴⁵, turn_close;
-00:32 these notes (round 2).
+00:32 these notes (round 2); 00:33 scaled_real, rows_squares; 00:34 the Conic move; 00:35 u_real,
+row_real; 00:36 fields_share; 00:38 shear_nu, shear_room, shear_nu2; 00:39 quotient_close; 00:40
+these notes.
