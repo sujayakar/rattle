@@ -11,7 +11,6 @@ from Rattle.object.specs.Object use Definition
 from Rattle.object.types use symbol-Symbol as Symbol
 from Rattle.runtime_theory.specs.Lemmas.Bounds use beside_bounds, bounds_keep_bytes, with_bounds
 from Rattle.runtime_theory.specs.Lemmas.Bridge use AreBytes, stored_byte
-from Rattle.runtime_theory.specs.Lemmas.Environment use bounds_of, ram_has_bytes, ram_of
 from Rattle.runtime_theory.specs.Lemmas.Memory.Items use
     Mapped, Owns, all_entries, bounds_range, final_ram, first_stack, has_entries, has_item,
     has_no_pointer, image_of, is_below_stack, is_fixed, is_in_item, is_not_bounds,
@@ -88,8 +87,7 @@ mod _ (at : ℕ) (space : Space) (bytes : ℕ → ℕ) where
         word (at + 16) omega ∙ load-stored 8 _ _ _ ∙ omega only are_words)
 
 abbrev pub bounded_ram : Mapped → (address : ℕ) → ℕ
-bounded_ram mapped =
-    with_bounds (bounds_range mapped).start (bounds_of mapped.is_valid) (ram_of mapped.process)
+bounded_ram mapped = with_bounds (bounds_range mapped).start mapped.around.bounds mapped.around.ram
 
 mod _ (mapped : Mapped) (space : Space) where
   -- Linux gave this stack, and the tables follow the settings and the slots.
@@ -117,8 +115,8 @@ mod _ (mapped : Mapped) (space : Space) where
   prepared_has_bytes it = filling_keeps_bytes mapped.program.base (all_entries mapped) launched (
       settings_keep_bytes _ space _ λ address.
         grind_qf only
-          (bounds_keep_bytes (bounds_range mapped).start (bounds_of mapped.is_valid) _
-              (ram_has_bytes mapped.process) address,
+          (bounds_keep_bytes (bounds_range mapped).start mapped.around.bounds _
+              mapped.around.has_bytes address,
             it.has_bytes address))
 
   pub settings_are_present : (address : ℕ)
@@ -198,14 +196,14 @@ mod _ (mapped : Mapped) (space : Space) where
         → in_range (bounds_range mapped) address ≡ false
         → prepared_ram address ≡ final_ram mapped address
     keeps_file address present outside no_bound =
-        filling_is_pointwise mapped.program.base (all_entries mapped) launched
-          (ram_of mapped.process) address
+        filling_is_pointwise mapped.program.base (all_entries mapped) launched mapped.around.ram
+          address
           (launch_keeps address present outside
-            ∙ beside_bounds _ (bounds_of mapped.is_valid) _ address no_bound)
+            ∙ beside_bounds _ mapped.around.bounds _ address no_bound)
 
     pub keeps_stack : (address : ℕ)
         → in_range (first_stack mapped) address ≡ true
-        → prepared_ram address ≡ ram_of mapped.process address
+        → prepared_ram address ≡ mapped.around.ram address
     keeps_stack address inside =
         let is_unowned : (item : Definition) → ¬ (Owns mapped item address) =
           λ _ owns. cc only (inside, is_below_stack mapped owns) in
@@ -214,7 +212,7 @@ mod _ (mapped : Mapped) (space : Space) where
         keeps_file address (grind_qf only inside) (grind_qf only never)
           (is_not_bounds mapped address (is_unowned _))
         ∙ has_no_pointer mapped address (λ item owns. absurd (is_unowned item owns))
-            (ram_of mapped.process)
+            mapped.around.ram
 
     pub bounds_are_set : (address : ℕ)
         → in_range (bounds_range mapped) address ≡ true
@@ -292,6 +290,6 @@ mod _ (mapped : Mapped) (space : Space) where
           grind_qf only (inside, (owns_settings mapped address also).is_inside,
             (item_is_inside mapped mapped.has_settings.0).0) in
         launch_keeps address (grind_qf only inside) (grind_qf only never)
-        ∙ beside_bounds _ (bounds_of mapped.is_valid) _ address (
+        ∙ beside_bounds _ mapped.around.bounds _ address (
             is_not_bounds mapped address λ owns.
               grind_qf only (inside, owns.is_inside, (item_is_inside mapped owns.is_item).0))

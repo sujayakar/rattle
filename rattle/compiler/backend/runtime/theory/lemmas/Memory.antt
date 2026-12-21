@@ -3,6 +3,7 @@
 
 -- The loaded executable's memory.
 
+pub mod ByLinux
 pub mod Locals
 pub mod Holes
 pub mod FirstMemory

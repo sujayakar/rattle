@@ -3,8 +3,7 @@
 
 -- Linking objects of either backend gives an executable of their MIR.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.assembler.specs.Assembler use ◌▹◌
+from Prim.Native.Nat use ℕ
 from Rattle.link.specs.Link use CanLink, definitions_of
 use Rattle.link.specs.Loading
 from Rattle.link.specs.Memory use HasProgram
@@ -15,7 +14,6 @@ from Rattle.linux.specs.Lemmas.Executable use chip_of
 from Rattle.linux.specs.Lemmas.Instances use with_no_instances
 from Rattle.linux.specs.Settings use launched
 from Rattle.object.specs.Object use Definition, Object
-from Rattle.runtime_theory.specs.Lemmas.Runs use ◌◁◌
 from Rattle.runtime_theory.specs.Lemmas.Theorem use compiled_is_executable
 from Rattle.runtime_theory.specs.Lemmas.Theorem.Compiled use IsCompiled
 from Rattle.x64_linking.specs.Fills use HoldsFills, holes_of
@@ -32,10 +30,8 @@ use RattleBehavior.Behavior
 from RattleInstances.Declaring use declaring
 from RattleInstances.Program use no_instances
 from RattleLanguage.Value use fits
-from RattleMemory.Result use ◌>>=◌
-from std.Bool use true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Bool use true
+from std.List use List, ◌∷◌
 from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 linked_run_with_copies :
@@ -62,8 +58,8 @@ linked_run_with_copies source objects bytes holds can_link is_static loads =
       })
       (locals_fit source.program objects can_link holds.code.thread_local holds.locals)
       holds.choices.tables.copies
-      λ _ _ size is_host follows mapped same has_copies.
-        let run = launched mapped.launch size source in
+      λ _ launch size is_host follows mapped same has_copies.
+        let run = launched launch size source in
         let fits : FitsBackend run = record {
           is_for_x86 = holds.fits.is_for_x86;
           depth_fits = holds.fits.depth_fits;

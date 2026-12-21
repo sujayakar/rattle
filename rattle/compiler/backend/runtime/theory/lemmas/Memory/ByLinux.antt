@@ -1,0 +1,152 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What Linux leaves in memory.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.link.specs.Link use CanLink, definitions_of, is_from_linux
+use Rattle.link.specs.Loading
+from Rattle.link.specs.Memory use HasProgram
+from Rattle.object.specs.Contents use pointers_of, size_of
+from Rattle.object.specs.Object use Definition, Object
+from Rattle.object.types use
+    LocalsEnd, LocalsStart, symbol-Symbol as Symbol, symbol-Symbol as Symbols
+from Rattle.runtime.specs.Inputs use IsInputBounds
+from Rattle.runtime.specs.Object use IsSettings
+from Rattle.runtime_theory.specs.Lemmas.Environment use
+    bounds_of, lists_are_below, lists_start, pointer_is_below_top, pointer_is_high, ram_has_bytes,
+    ram_of, segment_is_below, strings_are_above, strings_are_below, strings_start, top_is_low
+from Rattle.runtime_theory.specs.Lemmas.Memory.FirstMemory.Strings use
+    is_either, lists_symbol, strings_symbol
+from Rattle.runtime_theory.specs.Lemmas.Memory.Items use Mapped, Surroundings
+from Rattle.runtime_theory.specs.Lemmas.Memory.Lists use IsIn, length-replicate
+from Rattle.runtime_theory.specs.Lemmas.Memory.Pointers use PointerFits
+from Rattle.runtime_theory.specs.Lemmas.Vdso.Loaded use MappedVdso
+from RattleInstances.Program use Instances
+from RattleLanguage.Bytes use range
+from RattleLemmas.Quantifiers use All
+from X86.Base.Bits use toNat
+use X86.Base.Table
+use X86User.Abi.Elf
+from X86User.Linux.Execve.Loaded use
+    Launch, ProcessImage, ProcessImage-Valid, ProcessImage-byteAt, ProcessImage-rsp
+from X86User.Linux.State use Boot, UserPage-promised
+from X86User.Machine.AddressSpace use Mapping-allows, lookup
+from std.Bool use true
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, ◌≡◌
+
+pub ram_holds :
+    {process : ProcessImage} {boot : Boot} {file : Elf.File} {launch : Launch} {address n : ℕ}
+    {rights : Loading.Rights}
+    → ProcessImage-Valid process boot file launch
+    → Loading.HasByte process address rights n
+    → ram_of process address ≡ n
+unfolding ProcessImage-byteAt lookup Mapping-allows UserPage-promised
+ram_holds valid has =
+    let (_, page, contents, _) = valid.segments has.segment has.offset has.is_listed has.contains in
+    rw (← has.is_at, Table.get_ofFn, rw has.has_rights.0 at page, contents) has.is_byte
+
+pub record ByLinux : Type 0 where
+  pub objects : List Object
+  pub process : ProcessImage
+  pub boot : Boot
+  pub file : Elf.File
+  pub launch : Launch
+  pub is_valid : ProcessImage-Valid process boot file launch
+  pub program : HasProgram objects process
+  pub has_strings : program.offset strings_symbol ≡ strings_start is_valid - program.base
+  pub has_lists : program.offset lists_symbol ≡ lists_start is_valid - program.base
+  pub can_link : CanLink objects
+  pub pointers_fit :
+      All
+        (λ it. All (PointerFits (size_of it.contents)) (pointers_of it.contents))
+        (definitions_of objects)
+  pub tables : ℕ
+  pub settings : Definition
+  pub has_settings : IsIn (definitions_of objects) settings × IsSettings tables settings
+  pub input_bounds : (it : Definition) × IsIn (definitions_of objects) it × IsInputBounds it
+  pub instances : Instances
+  pub vdso : MappedVdso process
+
+mod _ (by_linux : ByLinux) where
+  abbrev pub start : ℕ
+  start = ProcessImage-rsp by_linux.process
+
+  abbrev pub strings : ℕ
+  strings = strings_start by_linux.is_valid
+
+  abbrev pub image_end : ℕ
+  image_end = by_linux.program.base + by_linux.program.offset (Symbols.Marker LocalsEnd)
+
+  pub stack_is_above : image_end ≤ start
+  stack_is_above =
+      let program = by_linux.program in
+      let bounds = program.has_bounds in
+      let locals =
+        program.offset (Symbols.Marker LocalsEnd) - program.offset (Symbols.Marker LocalsStart) in
+      let last =
+        program.locals_are_zeros.byte (locals - 1)
+          (rw length-replicate (omega only bounds.has_locals)) in
+      omega only (last.is_at, bounds.has_locals,
+        segment_is_below by_linux.is_valid last.segment last.offset last.is_listed last.contains)
+
+  pub above_the_stack : start < strings
+  above_the_stack = strings_are_above by_linux.is_valid
+
+  abbrev pub around_of : Surroundings by_linux.process
+  around_of = record {
+    ram = ram_of by_linux.process;
+    has_bytes = ram_has_bytes by_linux.process;
+    holds = ram_holds by_linux.is_valid;
+    stack = range start (by_linux.process.stackTop - start);
+    is_low = omega only (pointer_is_below_top by_linux.is_valid, pointer_is_high by_linux.is_valid,
+        top_is_low by_linux.is_valid);
+    vdso = by_linux.vdso.bytes;
+    vdso_is_low = by_linux.vdso.is_low;
+    bounds = bounds_of by_linux.is_valid;
+    stack_limit = toNat by_linux.launch.stackLimit;
+  }
+
+  pub strings_are_placed :
+      (by_linux.program.base + by_linux.program.offset strings_symbol ≡ strings)
+      × (image_end ≤ strings)
+  strings_are_placed = omega only (by_linux.has_strings, stack_is_above, above_the_stack)
+
+  pub lists_are_placed :
+      by_linux.program.base + by_linux.program.offset lists_symbol ≡ lists_start by_linux.is_valid
+  lists_are_placed = omega only (by_linux.has_lists, stack_is_above)
+
+  pub inputs_are_inside : (symbol : Symbol)
+      → is_from_linux symbol ≡ true
+      → by_linux.program.base + by_linux.program.offset symbol ≤ strings
+  inputs_are_inside symbol is =
+      let address = λ (symbol : Symbol). by_linux.program.base + by_linux.program.offset symbol in
+      elim (is_either symbol is) [
+        | inl same ↦ omega only (ap address same, strings_are_placed)
+        | inr same ↦ omega only (ap address same, lists_are_placed, strings_are_placed,
+            lists_are_below by_linux.is_valid)
+      ]
+
+  pub strings_are_low : strings < 2 ^ 47
+  strings_are_low = omega only (strings_are_below by_linux.is_valid, top_is_low by_linux.is_valid)
+
+  abbrev pub mapped_of : Mapped
+  mapped_of = record {
+    objects = by_linux.objects;
+    process = by_linux.process;
+    around = around_of;
+    program = by_linux.program;
+    end = strings;
+    end_is_low = (strings_are_placed.1, strings_are_low);
+    is_above = stack_is_above;
+    inputs_are_inside = inputs_are_inside;
+    can_link = by_linux.can_link;
+    pointers_fit = by_linux.pointers_fit;
+    tables = by_linux.tables;
+    settings = by_linux.settings;
+    has_settings = by_linux.has_settings;
+    input_bounds = by_linux.input_bounds;
+    instances = by_linux.instances;
+  }
