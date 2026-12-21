@@ -37,7 +37,9 @@ from Rattle.facts.specs.Estimates use fifth_value
 from Rattle.facts.specs.Exists use projects
 from Rattle.lemmas.specs.Prelude use multiple, square, to_≡, ◌✕◌
 from Rattle.lemmas.specs.Reals use bit
-from reals.Field.Size use ≤±_self
+from reals.Field.Size use ≤±_self, ≤±_stable
+from Rattle.model.specs.Space use clamp, neg
+from Rattle.facts.specs.Box use clamp_cases, clamp_relative
 from RattleFloats.Proofs.ErrorFree use Good
 from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsQuotient, IsSum
 from Rattle.facts.specs.Sums use difference_relative, inverse_of, product_relative, quotient_relative
@@ -790,3 +792,30 @@ mod _ where
       let afk : abs (F * kc) ≤ F * K * (𝟙 + whole 3 * bit 53) + F * bit 120 =
         abs-≤ _ _ (linear (FE & FK0 & F0) (reify atom)) in
       linear (ex & afk & FE & FK0 & F0 & f1) (reify atom)
+
+  -- The clamped u as `project` finds it, against the spec's: the view's limit l is within 2⁻⁴⁹ of
+  -- L = 13 W / (20 F) (`Limits`), and u within e (1 + |U|) of U. The clamps are within 2⁻⁴⁵, and
+  -- the spec's is at most 6, as W ≤ 8 F (`TameCamera`).
+  pub clamp_real : (F Fi W L l U uc e : ℝ)
+      → bit 3 ≤ F → F * Fi ≡ 𝟙 → 𝟘 ≤ W → W ≤ whole 8 * F → L * (whole 20 * F) ≡ whole 13 * W
+      → abs (l * (whole 20 * F) - whole 13 * W) ≤ whole 13 * W / 562949953421312
+      → 𝟘 ≤ e → e ≤ bit 50 → uc - U ≤± e * (𝟙 + abs U)
+      → (clamp (neg l) l uc - clamp (neg L) L U ≤± bit 45) × (clamp (neg L) L U ≤± whole 6) × (𝟘 ≤ l)
+  clamp_real F Fi W L l U uc e f0 fi w0 wF ld lc e0 e1 hu =
+      let Fi0 : 𝟘 ≤ Fi = linear (multiple Fi (of_≡ fi) & square Fi & square Fi ✕ f0) (reify atom) in
+      let L0 : 𝟘 ≤ L = linear (multiple Fi (of_≡ ld) & multiple L (of_≡ fi) & w0 ✕ Fi0) (reify atom) in
+      let L1 : L ≤ whole 6 = linear (multiple Fi (of_≡ ld) & multiple L (of_≡ fi) & Fi0 ✕ wF & of_≡ fi) (reify atom) in
+      let P = ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ lc) (≤±_self _ Fi0) in
+      let dl : l - L ≤± L * (𝟙 / 562949953421312) =
+        linear (P & multiple Fi (of_≡ ld) & multiple L (of_≡ fi) & multiple l (of_≡ fi)) (reify atom) in
+      let l0 : 𝟘 ≤ l = linear (dl & L0) (reify atom) in
+      let cr = clamp_relative L l U uc (L * (𝟙 / 562949953421312)) e L0 l0 e0 (linear e1 (reify atom)) dl hu in
+      let eL : e * L ≤ whole 6 * bit 50 = linear (e1 ✕ L0 & L1) (reify atom) in
+      let dL : L * (𝟙 / 562949953421312) ≤ whole 12 * bit 50 = linear L1 (reify atom) in
+      let near : clamp (neg l) l uc - clamp (neg L) L U ≤± bit 45 = linear (cr & eL & dL & e1) (reify atom) in
+      let cb : clamp (neg L) L U ≤± whole 6 =
+        clamp_cases L U (≤±_stable _ _) L0
+          (λ eq _. linear (of_≡ eq & L1 & L0) (reify atom))
+          (λ eq lo hi. linear (of_≡ eq & lo & hi & L1) (reify atom))
+          (λ eq _. linear (of_≡ eq & L1 & L0) (reify atom)) in
+      (near, cb, l0)
