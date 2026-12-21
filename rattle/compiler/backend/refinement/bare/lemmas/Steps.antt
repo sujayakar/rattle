@@ -1,0 +1,357 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The process follows every step of a processor that runs one of its tasks.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Answers use
+    Accesses, IsJustified, IsMatched, answer_is_matched, may_translate
+from Rattle.bare.specs.Lemmas.Control use runs_as_boot
+from Rattle.bare.specs.Lemmas.Follows use Follows, IsFollowed, stands_still
+from Rattle.bare.specs.Lemmas.Instructions use
+    EachExecutes, follows_answer, follows_beginning, follows_commit, is_justified, keeps_control,
+    never_exits
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count_of, pages_in
+from Rattle.bare.specs.Lemmas.Unasked use Arrives, Executes, IsBusy, StaysPut, stays_or_executes
+from Rattle.x86_processor.specs.Instruction use MayResume, Registers, registers_of, registers_with
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Log
+from RattleThreads.Kernel use Service
+from RattleThreads.Machine use Process, Task
+from RattleThreads.Proofs.Solo.Systems use by_option
+from X86.Base.Address use PAddr
+use X86.Config.Config
+from X86.Config.Config use CpuModel
+from X86.Config.Profile use Profile
+from X86.Cycle use instructionCycle
+from X86.Init use eqNat
+from X86.Isa use x86Isa
+from X86.Machine.Memory use MemEvent, Memory
+use X86.Machine.Mmu
+use X86.Machine.Processor
+from X86.Machine.Processor use
+    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-ofTranslation,
+    Status
+from X86.Machine.Prog use Exit, Prog
+from X86.Machine.Request use Req, Req-Ans
+from X86.Machine.Step use Processor-Answer, Processor-Step
+from X86.Proofs.Bare use x86Isa_plain
+use X86.Sem.Sem
+from X86.State.Regs use Regs
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+from std.Bool use Bool, false, false≢true, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is_commit : ProcessorEvent → Bool
+is_commit (ProcessorEvent.commit _ _) = true
+is_commit _ = false
+
+translation_is_no_commit :
+    (event : Option MemEvent) → is_commit (ProcessorEvent-ofTranslation event) ≡ false
+unfolding ProcessorEvent-ofTranslation
+translation_is_no_commit none = refl
+translation_is_no_commit (some _) = refl
+
+answer_is_no_commit :
+    {profile : Profile} {cpu : CpuModel} {is_ram : PAddr → Bool} {c : Processor} {request : Req}
+    {answer : Req-Ans request} {event : ProcessorEvent} {after : Processor}
+    → Processor-Answer profile cpu is_ram c request answer event after
+    → is_commit event ≡ false
+answer_is_no_commit (Processor-Answer.translate _) = translation_is_no_commit _
+answer_is_no_commit (Processor-Answer.translatePhysical _) = translation_is_no_commit _
+answer_is_no_commit _ = refl
+
+same_rest : {first second : EntryPoint} {rest other : Prog Regs}
+    → Status.running first rest ≡ Status.running second other
+    → rest ≡ other
+same_rest {rest} same = ap rest_of same
+  where
+    rest_of : Status → Prog Regs
+    rest_of (Status.running _ it) = it
+    rest_of _ = rest
+
+same_result : {r other : Regs} → Prog.ret r ≡ Prog.ret other → r ≡ other
+same_result {r} same = ap result_of same
+  where
+    result_of : Prog Regs → Regs
+    result_of (Prog.ret it) = it
+    result_of _ = r
+
+mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
+    {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)} {id : ThreadId} where
+  -- The process has followed a step, and unless it has ended, all is as before the next one.
+  pub record Outcome (IsServing : ServiceRelation setup) (had_retired commits : Bool)
+      (after : Processor) (memory : Memory ℕ) : Type 0 where
+    pub follows :
+        Follows setup IsServing seat now id had_retired commits after.regs after.status memory
+    pub goes_on :
+        follows.later.ended ≡ none
+        → HasControl setup after.regs
+          × around.IsCalm after.mmu after.readAhead after.apic
+          × around.HasTables memory.contents
+
+mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core) where
+  -- What the lemmas need of the services that the kernel asks of the machine.
+  pub record Services : Type 1 where
+    pub IsServing : ServiceRelation setup
+    pub begins :
+        {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
+        {slot : ℕ} {id : ThreadId} {saved : Regs} {resumes : Bool}
+        (tied : IsTied setup real seat now slot id)
+        → HasControl setup saved
+        → MayResume resumes saved.user
+        → now.tasks id ≡ Task.ready (registers_with resumes saved.user)
+        → (service : Service)
+        → setup.host.kernel.service_at (registers_with resumes saved.user) ≡ some service
+        → IsServing saved
+            (Status.running EntryPoint.instruction
+              (Sem.run instructionCycle (setup.chip.config.cfg.cpu core) saved))
+            (Task.ready (registers_with resumes saved.user))
+            false
+    pub is_busy :
+        {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
+        {slot : ℕ} {id : ThreadId} {c : Processor} {had_retired : Bool}
+        (tied : IsTied setup real seat now slot id)
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → IsServing c.regs c.status (now.tasks id) had_retired
+        → IsBusy setup core around c
+    pub follows :
+        {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
+        {slot : ℕ} {id : ThreadId} {c : Processor} {event : ProcessorEvent} {after : Processor}
+        {memory : Memory ℕ} {had_retired : Bool} (tied : IsTied setup real seat now slot id)
+        → around.HasTables real.contents
+        → IsBusy setup core around c
+        → IsServing c.regs c.status (now.tasks id) had_retired
+        → Executes setup core c event after
+        → Accesses setup slot event real memory
+        → Outcome around {seat = seat} {now = now} {id = id} IsServing had_retired
+            (is_commit event)
+            after memory
+
+  mod _ (services : Services) {real : Memory ℕ} {seat : ℕ → Option ThreadId}
+      {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
+      (tied : IsTied setup real seat now slot id) where
+    abbrev Doing : Regs → Status → Task (processor_of setup) → Bool → Type 0
+    Doing = IsDoing setup services.IsServing (now.stable id)
+
+    abbrev pub Next : (had_retired commits : Bool) → Processor → Memory ℕ → Type 0
+    Next = Outcome around {seat = seat} {now = now} {id = id} services.IsServing
+
+    -- ## The steps of an instruction
+
+    is_making :
+        {saved : Regs} {rest : Prog Regs} {start : Registers} {log : Log}
+        (within : (address : ℕ) → now.stable id address ≡ true → setup.mapped address ≡ true)
+        (is_task : now.tasks id ≡ Task.executing start log)
+        → EachExecutes services.IsServing tied within is_task saved rest
+        → (request : Req) (next : Req-Ans request → Prog Regs) → rest ≡ Prog.ask request next
+        → IsJustified tied saved request next
+    is_making {saved} within is_task each request next same =
+        is_justified services.IsServing tied within is_task
+          (subst (EachExecutes services.IsServing tied within is_task saved) same each)
+
+    busy_with :
+        {c : Processor} {had_retired : Bool} {status : Status} {task : Task (processor_of setup)}
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → c.status ≡ status
+        → now.tasks id ≡ task
+        → Doing c.regs status task had_retired
+        → IsBusy setup core around c
+    busy_with {c} kept calm is_status _ (IsDoing.is_between _) = record {
+      has_control = kept;
+      is_calm = calm;
+      never_stops = λ _ never. cc only (is_status, never);
+      may_translate = λ asking. cc only (is_status, asking);
+      never_physical = λ never. cc only (is_status, never);
+    }
+    busy_with {c} kept calm is_status is_task (IsDoing.in_instruction within each) = record {
+      has_control = kept;
+      is_calm = calm;
+      never_stops = λ _ never. cc only (is_status, never);
+      may_translate = λ asking.
+          may_translate tied _ _ _
+            (is_making within is_task each _ _ (same_rest (sym is_status ∙ asking)));
+      never_physical = λ asking.
+          (is_making within is_task each (Req.translatePhysical _ _) _
+            (same_rest (sym is_status ∙ asking))).allowed;
+    }
+    busy_with {c} kept calm is_status _ (IsDoing.after_last_access _) = record {
+      has_control = kept;
+      is_calm = calm;
+      never_stops = λ _ never. cc only (is_status, never);
+      may_translate = λ asking. absurd (cc only (same_rest (sym is_status ∙ asking)));
+      never_physical = λ asking. absurd (cc only (same_rest (sym is_status ∙ asking)));
+    }
+    busy_with {c} {had_retired} {task} kept calm is_status is_task (IsDoing.in_service serving) =
+        services.is_busy tied kept calm (
+          subst⁻¹ (λ it. services.IsServing c.regs it (now.tasks id) had_retired) is_status
+            (subst⁻¹ (λ it. services.IsServing c.regs _ it had_retired) is_task serving))
+
+    pub is_busy : {c : Processor} {had_retired : Bool}
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → Doing c.regs c.status (now.tasks id) had_retired
+        → IsBusy setup core around c
+    is_busy kept calm doing = busy_with kept calm refl refl doing
+
+    outcome : {had_retired commits : Bool} {after : Processor} {memory : Memory ℕ}
+        → IsFollowed {IsServing = services.IsServing} tied had_retired commits after.regs
+            after.status memory
+        → HasControl setup after.regs
+        → around.IsCalm after.mmu after.readAhead after.apic
+        → around.HasTables memory.contents
+        → Next had_retired commits after memory
+    outcome follows kept calm tables = record {
+      follows = follows;
+      goes_on = λ _. (kept, calm, tables);
+    }
+
+    starts : {c : Processor} {resumes : Bool} {memory : Memory ℕ}
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → around.HasTables memory.contents
+        → real ≡ memory
+        → MayResume resumes c.regs.user
+        → now.tasks id ≡ Task.ready (registers_with resumes c.regs.user)
+        → Next false false
+            (Processor.enter c x86Isa (setup.chip.config.cfg.cpu core) EntryPoint.instruction)
+            memory
+    unfolding Processor.enter
+    starts {c} {resumes} {memory} kept calm tables same may is_task =
+        subst⁻¹
+          (λ rest.
+            Next false false (record c { status = Status.running EntryPoint.instruction rest })
+              memory)
+          (x86Isa_plain c.regs (runs_as_boot c.regs setup.boot kept ∙ setup.runs_plainly) _)
+          (outcome
+            (subst (IsFollowed {IsServing = services.IsServing} tied false false c.regs _) same (
+              by_option (setup.host.kernel.service_at (registers_with resumes c.regs.user))
+                (follows_beginning services.IsServing tied core EntryPoint.instruction c.regs kept
+                  may is_task)
+                λ service asks.
+                  stands_still tied false is_task tied.matches
+                    (IsDoing.in_service (services.begins tied kept may is_task service asks)) refl
+                    λ never. absurd (false≢true never)))
+            kept calm tables)
+
+    commits_late : {r last : Regs} {memory : Memory ℕ}
+        → now.tasks id ≡ Task.ready (registers_of r.user)
+        → r ≡ last
+        → real ≡ memory
+        → IsFollowed {IsServing = services.IsServing} tied true true last Status.ready memory
+    commits_late {r} {last} {memory} is_task ended same =
+        subst
+          (λ it. IsFollowed {IsServing = services.IsServing} tied true true it Status.ready memory)
+          ended
+          (subst (IsFollowed {IsServing = services.IsServing} tied true true r Status.ready) same (
+            stands_still tied false is_task tied.matches (IsDoing.is_between λ set. set) refl
+              λ _. refl))
+
+    pub follows_execution :
+        {c : Processor} {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ}
+        {had_retired : Bool} {status : Status} {task : Task (processor_of setup)}
+        → around.HasTables real.contents
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → c.status ≡ status
+        → now.tasks id ≡ task
+        → Doing c.regs status task had_retired
+        → Executes setup core c event after
+        → Accesses setup slot event real memory
+        → Next had_retired (is_commit event) after memory
+    unfolding ProcessorEvent-access
+    follows_execution tables kept calm _ is_task (IsDoing.is_between may) (Executes.begins _) same =
+        starts kept calm (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables) same
+          may is_task
+    follows_execution _ _ _ is_status _ (IsDoing.is_between _) (Executes.is_answered asking _) _ =
+        absurd (cc only (is_status, asking))
+    follows_execution _ _ _ is_status _ (IsDoing.is_between _) (Executes.retires asking) _ =
+        absurd (cc only (is_status, asking))
+    follows_execution _ _ _ is_status _ (IsDoing.is_between _) (Executes.exits _ asking) _ =
+        absurd (cc only (is_status, asking))
+    follows_execution {c} {memory} tables kept calm is_status is_task
+          (IsDoing.in_instruction within each)
+          (Executes.is_answered {entry} {next} {answer} {after} asking answered) served =
+        let same = same_rest (sym is_status ∙ asking) in
+        let own = subst (EachExecutes services.IsServing tied within is_task c.regs) same each in
+        let (matched, still_calm, still_tables) =
+          answer_is_matched tied around tables next kept calm answered served
+            (is_justified services.IsServing tied within is_task own) in
+        outcome
+          (subst⁻¹
+            (λ commits.
+              IsFollowed {IsServing = services.IsServing} tied false commits after.regs
+                (Status.running entry (next answer)) memory)
+            (answer_is_no_commit answered)
+            (follows_answer services.IsServing tied within is_task entry kept own matched))
+          (keeps_control services.IsServing tied within is_task entry kept own matched) still_calm
+          still_tables
+    follows_execution tables kept calm is_status is_task
+          (IsDoing.in_instruction {entry} {rest} within each) (Executes.retires {r} asking) same =
+        let own =
+          subst (EachExecutes services.IsServing tied within is_task _)
+            (same_rest (sym is_status ∙ asking)) each in
+        let (follows, control) = follows_commit services.IsServing tied within is_task kept own in
+        outcome
+          (subst (IsFollowed {IsServing = services.IsServing} tied false true r Status.ready) same
+            follows)
+          control calm (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables)
+    follows_execution _ _ _ is_status is_task (IsDoing.in_instruction within each)
+          (Executes.exits how asking) _ =
+        absurd (
+          never_exits services.IsServing tied within is_task how (
+            subst (EachExecutes services.IsServing tied within is_task _)
+              (same_rest (sym is_status ∙ asking)) each))
+    follows_execution _ _ _ is_status _ (IsDoing.in_instruction _ _) (Executes.begins ready) _ =
+        absurd (cc only (is_status, ready))
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) (Executes.begins ready) _ =
+        absurd (cc only (is_status, ready))
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _)
+          (Executes.is_answered asking _) _ =
+        absurd (cc only (same_rest (sym is_status ∙ asking)))
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) (Executes.exits _ asking) _ =
+        absurd (cc only (same_rest (sym is_status ∙ asking)))
+    follows_execution tables kept calm is_status is_task (IsDoing.after_last_access control)
+          (Executes.retires asking) same =
+        let ended = same_result (same_rest (sym is_status ∙ asking)) in
+        outcome (commits_late is_task ended same) (subst (HasControl setup) ended control) calm
+          (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables)
+    follows_execution {c} {had_retired} {task} tables kept calm is_status is_task
+          (IsDoing.in_service serving) executes served =
+        services.follows tied tables
+          (busy_with kept calm is_status is_task (IsDoing.in_service serving))
+          (subst⁻¹ (λ it. services.IsServing c.regs it (now.tasks id) had_retired) is_status
+            (subst⁻¹ (λ it. services.IsServing c.regs _ it had_retired) is_task serving))
+          executes served
+
+    -- ## Any step
+
+    pub follows_step :
+        {c : Processor} {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ}
+        {had_retired : Bool}
+        → around.HasTables real.contents
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → Doing c.regs c.status (now.tasks id) had_retired
+        → Processor-Step x86Isa setup.chip.config.cfg.profile
+            (setup.chip.config.cfg.cpu core)
+            (Config.isRam setup.chip.config.cfg)
+            c event after
+        → Accesses setup slot event real memory
+        → Arrives setup core around event
+        → Next had_retired (is_commit event) after memory
+          ⊎ (StaysPut setup core around {seat = seat} now c after memory)
+    follows_step tables kept calm doing step served arrives =
+        elim (stays_or_executes setup core around now tied tables (is_busy kept calm doing) step
+          served arrives) [
+            | inl still ↦ inr still
+            | inr executes ↦
+                inl (follows_execution tables kept calm refl refl doing executes served)
+          ]

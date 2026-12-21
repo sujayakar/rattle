@@ -1,0 +1,349 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The process follows a processor through a compiled instruction.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Answers use IsJustified, IsMatched
+from Rattle.bare.specs.Lemmas.Control use stays_set_up
+from Rattle.bare.specs.Lemmas.Follows use IsFollowed, stands_still, takes_step
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, count_of, pages_in
+from Rattle.x86_processor.specs.Instruction use
+    Answers, Attempt, GetsTo, Host, IsAllowed, KeepsControl, MayResume, MayRun, Progress, Registers,
+    at_first, control_state, is_access, registers_of, registers_with
+from Rattle.x86_processor.specs.Lemmas.User.Alone use Effect, nothing, persisted
+from Rattle.x86_processor.specs.Lemmas.User.Answer use nothing_can_act
+from Rattle.x86_processor.specs.Lemmas.User.Executing use
+    HasStablePages, WritesBytes, access_is_permitted, alone_has_rights, attempt_is_safe, goes_on,
+    has_stepped, is_tame_after, may_retire, permitted_reads, silent_does_nothing, starts_executing,
+    was_alone
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches, Pages
+from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_other, assigned_own
+from Rattle.x86_processor.specs.Lemmas.User.Thread use InAttempt, IsExecuting
+from RattleFunction.Processor use Cpu, Image, Rights
+from RattleLanguage.Options use is_some
+from RattleLists.Cases use by_test
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use
+    Action, CanAct, Holds, IsPlain, Log, Permits, after_action, assigned, read_by, replayed, seen_by
+from RattleThreads.Machine use
+    Label, MayBeAlone, MayRetire, Process, ProcessStep, Task, UserStep as TaskStep
+from RattleThreads.Runs use ProcessSteps
+from X86.Base.Address use Contents
+use X86.Config.Config
+from X86.Cycle use instructionCycle
+from X86.Machine.Memory use Memory
+from X86.Machine.Processor use EntryPoint, Status
+from X86.Machine.Prog use Exit, Prog
+from X86.Machine.Request use Req, Req-Ans
+use X86.Sem.Sem
+from X86.State.Interrupt use Exception
+from X86.State.Regs use Regs
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+has_retired_or_not :
+    (rest : Prog Regs) → ((r : Regs) × (rest ≡ Prog.ret r)) ⊎ ((r : Regs) → rest ≢ Prog.ret r)
+has_retired_or_not (Prog.ret r) = inl (r, refl)
+has_retired_or_not _ = inr λ _ never. cc never
+
+not_allowed :
+    {machine : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
+    (attempt : Attempt machine image rights cpu) (exit : Exit)
+    → attempt.may_page ≡ false
+    → ¬ IsAllowed attempt (Prog.exit exit)
+not_allowed _ (Exit.raise (Exception.pageFault _ _ _)) never_pages allowed =
+    false≢true (sym never_pages ∙ allowed.1)
+not_allowed _ _ _ never = never
+
+-- Only `persisted` changes what a fault restores, and then no fault can come first.
+effect_keeps_control :
+    {machine : Host} {pages : Pages} {image : Image} {rights : Rights} {cpu : Cpu Registers}
+    {may_page has_accessed : Bool} {saved new_saved : Regs} {contents : Contents} {request : Req}
+    {next : Req-Ans request → Prog Regs} {answer : Req-Ans request} {action : Action}
+    (attempt : Attempt machine image rights cpu)
+    → Effect machine pages may_page saved request answer new_saved action
+    → GetsTo attempt (record {
+      rest = Prog.ask request next;
+      saved = saved;
+      contents = contents;
+      has_accessed = has_accessed;
+    })
+    → ((later : Progress) → GetsTo attempt later → KeepsControl attempt later.saved)
+    → control_state new_saved ≡ control_state saved
+effect_keeps_control _ persisted gets keeps =
+    keeps _ (GetsTo.continues gets Answers.saves) ∙ sym (keeps _ gets)
+effect_keeps_control _ _ _ _ = refl
+
+mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
+    {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
+    (tied : IsTied setup real seat now slot id) where
+  -- ## An instruction starts
+
+  pub follows_beginning :
+      (core : Fin (count_of setup)) (entry : EntryPoint) (r : Regs) {resumes : Bool}
+      → HasControl setup r
+      → MayResume resumes r.user
+      → now.tasks id ≡ Task.ready (registers_with resumes r.user)
+      → setup.host.kernel.service_at (registers_with resumes r.user) ≡ none
+      → IsFollowed {IsServing = IsServing} tied false false r
+          (Status.running entry (Sem.run instructionCycle (setup.chip.config.cfg.cpu core) r))
+          real
+  follows_beginning core entry r {resumes} kept may is_task asks =
+      let start = registers_with resumes r.user in
+      let task : Task (processor_of setup) = Task.executing start [] in
+      let held : HasStablePages setup.chip setup.abi setup.host setup.frame_of setup.is_spare
+          setup.mapped setup.mapped =
+        record { are_valid = tied.are_valid; are_mapped = λ _ mapped. mapped } in
+      let stable : assigned now.stable id now.mapped id ≡ setup.mapped =
+        assigned_own now.stable id now.mapped ∙ tied.same_mapped in
+      record {
+        labels = [ Label.other_step ];
+        later = record now {
+          tasks = assigned now.tasks id task;
+          stable = assigned now.stable id now.mapped;
+        };
+        steps =
+            ProcessSteps.then_steps id tied.is_running
+              (ProcessStep.by_user is_task (TaskStep.begins asks)) ProcessSteps.stays;
+        same_mapped = refl;
+        others = λ other differs. (assigned_other now.tasks id task other differs,
+            assigned_other now.stable id now.mapped other differs);
+        matches = tied.matches;
+        has_retired = false;
+        doing = λ _.
+            rw (stable, assigned_own now.tasks id task)
+              (IsDoing.in_instruction held.are_mapped λ _ _ alone.
+                starts_executing held alone core r (stays_set_up setup r kept) may at_first
+                  (λ address. (alone.has_bytes address, λ _. refl)) false);
+        on_retiring = λ never. never;
+        on_commit = λ never. absurd (false≢true never);
+      }
+
+  -- ## Partway through an instruction
+
+  mod _ (within : (address : ℕ) → now.stable id address ≡ true → setup.mapped address ≡ true) where
+    held :
+        HasStablePages setup.chip setup.abi setup.host setup.frame_of setup.is_spare setup.mapped
+          (now.stable id)
+    held = record { are_valid = tied.are_valid; are_mapped = within }
+
+    mod _ {start : Registers} {log : Log} (is_task : now.tasks id ≡ Task.executing start log) where
+      -- Whatever the instruction may touch and finds there, it has got to `rest`.
+      abbrev pub EachExecutes : (saved : Regs) → Prog Regs → Type 0
+      EachExecutes saved rest =
+          (rights : Rights) (bytes : ℕ → ℕ)
+          → MayBeAlone setup.host (now.stable id) start log rights bytes
+          → IsExecuting setup.chip setup.host.image setup.frame_of rights start bytes log saved
+              false rest
+
+      witness :
+          (rights : Rights) × (bytes : ℕ → ℕ) × MayBeAlone setup.host
+            (now.stable id)
+            start log rights bytes
+      witness = let found = tied.is_sound.instruction _ _ is_task in (found.0, found.1, found.2)
+
+      pub is_justified : {saved : Regs} {request : Req} {next : Req-Ans request → Prog Regs}
+          → EachExecutes saved (Prog.ask request next)
+          → IsJustified tied saved request next
+      is_justified each =
+          let under_way = each _ _ witness.2 in
+          record {
+            rights = witness.0;
+            last = _;
+            current = _;
+            has_accessed = _;
+            inside = under_way.inside;
+            fits = alone_has_rights held witness.2;
+            allowed = (attempt_is_safe held witness.2 under_way.retries under_way.inside).1;
+          }
+
+      -- It never traps, since nothing is paged out.
+      pub never_exits : {saved : Regs} (exit : Exit) → ¬ EachExecutes saved (Prog.exit exit)
+      never_exits exit each =
+          let under_way = each _ _ witness.2 in
+          let safe = attempt_is_safe held witness.2 under_way.retries under_way.inside in
+          not_allowed under_way.inside.attempt exit under_way.inside.paging safe.1
+
+      -- ## It retires without another access
+
+      pub follows_commit : {saved r : Regs}
+          → HasControl setup saved
+          → EachExecutes saved (Prog.ret r)
+          → IsFollowed {IsServing = IsServing} tied false true r Status.ready real
+            × HasControl setup r
+      follows_commit {r} kept each =
+          let ended = each _ _ witness.2 in
+          let safe = attempt_is_safe held witness.2 ended.retries ended.inside in
+          (takes_step tied (Label.advancing id) nothing (Task.ready (registers_of r.user)) is_task
+              (TaskStep.retires nothing _ (nothing_can_act _ _) λ rights bytes alone.
+                let own = each rights bytes alone in
+                (may_retire held alone own,
+                  λ _.
+                    has_stepped held alone own.retries own.inside λ address. (own.tame address).1))
+              tied.matches (IsDoing.is_between λ set. set) (λ never. absurd (false≢true never))
+              (inl refl),
+            safe.1 ∙ sym safe.0 ∙ kept)
+
+      mod _ {saved new_saved : Regs} {request : Req} {next : Req-Ans request → Prog Regs}
+          {answer : Req-Ans request} {new_memory : Memory ℕ} (entry : EntryPoint)
+          (kept : HasControl setup saved) (each : EachExecutes saved (Prog.ask request next)) where
+        -- ## A request that is no access
+
+        follows_silent :
+            is_access request ≡ false
+            → IsMatched tied saved request answer new_saved new_memory
+            → IsFollowed {IsServing = IsServing} tied false false new_saved
+                (Status.running entry (next answer))
+                new_memory
+        follows_silent silent (action, effect, _, matches) =
+            let is_nothing = silent_does_nothing effect silent in
+            stands_still tied false is_task
+              (subst
+                (λ it.
+                  MemoryMatches (pages_in setup) seat new_memory (after_action now.memory id it))
+                is_nothing matches)
+              (IsDoing.in_instruction within λ rights bytes alone.
+                let old = each rights bytes alone in
+                record {
+                  last = old.last;
+                  retries = old.retries;
+                  has_accessed = _;
+                  inside =
+                      goes_on held alone old
+                        (subst
+                          (Effect setup.chip (pages_in setup) false saved request answer new_saved)
+                          is_nothing effect)
+                        λ _ _ never. cc never;
+                  tame = old.tame;
+                  is_plain =
+                      λ accessed. old.is_plain (ap (◌|| old.has_accessed) (sym silent) ∙ accessed);
+                })
+              refl λ never. absurd (false≢true never)
+
+        -- What it reads is what a lone run would read.
+        ends_in : {action : Action}
+            → Effect setup.chip (pages_in setup) false saved request answer new_saved action
+            → CanAct now.memory id action
+            → InAttempt setup.chip setup.host.image setup.frame_of witness.0
+                (each _ _ witness.2).last
+                (replayed (action ∷ log) witness.1)
+                new_saved false
+                (next answer)
+                (is_access request || (each _ _ witness.2).has_accessed)
+        unfolding witness
+        ends_in {action} effect can =
+            let under_way = each _ _ witness.2 in
+            goes_on held witness.2 under_way effect λ address byte found.
+              by_test (is_access request)
+                (λ accesses.
+                  let reads =
+                    permitted_reads _ _
+                      (access_is_permitted held witness.2 under_way effect accesses).0 in
+                  (tied.is_sound.instruction _ _ is_task).5 address
+                    (reads address (ap is_some found))
+                  ∙ can.finds address byte found)
+                λ silent.
+                  let is_nothing = silent_does_nothing effect silent in
+                  absurd (cc only (ap (λ it. read_by it address) is_nothing, found))
+
+        pub keeps_control :
+            IsMatched tied saved request answer new_saved new_memory → HasControl setup new_saved
+        unfolding MayRun
+        keeps_control (_, effect, _, _) =
+            let under_way = each _ _ witness.2 in
+            effect_keeps_control under_way.inside.attempt effect under_way.inside.gets
+              (λ later gets. (witness.2.may_run.1 _ _ later under_way.retries gets).0)
+            ∙ kept
+
+        -- ## An access
+
+        last_access_retires : {action : Action}
+            → Effect setup.chip (pages_in setup) false saved request answer new_saved action
+            → is_access request ≡ true
+            → WritesBytes action
+            → (r : Regs) → next answer ≡ Prog.ret r
+            → MayRetire setup.host (now.stable id) start log action (registers_of r.user)
+        last_access_retires {action} effect accesses small r retired rights bytes alone =
+            let under_way = each rights bytes alone in
+            ((access_is_permitted held alone under_way effect accesses).0,
+              λ replays.
+                has_stepped held alone under_way.retries
+                  (subst
+                    (λ rest.
+                      InAttempt setup.chip setup.host.image setup.frame_of rights under_way.last
+                        (replayed (action ∷ log) bytes) new_saved false rest
+                        (is_access request || under_way.has_accessed))
+                    retired (goes_on held alone under_way effect replays.0))
+                  λ address. (is_tame_after held alone under_way effect small address).1)
+
+        follows_access :
+            is_access request ≡ true
+            → IsMatched tied saved request answer new_saved new_memory
+            → IsFollowed {IsServing = IsServing} tied false false new_saved
+                (Status.running entry (next answer))
+                new_memory
+        follows_access accesses (action, effect, can, matches) =
+            elim (has_retired_or_not (next answer)) [
+              | inl (r, retired) ↦
+                  let under_way = each _ _ witness.2 in
+                  let ended = ends_in effect can in
+                  let safe = attempt_is_safe held witness.2 under_way.retries ended in
+                  let last = subst (IsAllowed ended.attempt) retired safe.1 in
+                  let control = keeps_control (action, effect, can, matches) in
+                  takes_step tied (Label.advancing id) action (Task.ready (registers_of r.user))
+                    is_task
+                    (TaskStep.retires action _ can
+                      (last_access_retires effect accesses can.writes_bytes r retired))
+                    matches
+                    (subst⁻¹
+                      (λ rest.
+                        IsDoing setup IsServing (now.stable id) new_saved
+                          (Status.running entry rest) (Task.ready (registers_of r.user)) true)
+                      retired (IsDoing.after_last_access (last ∙ sym safe.0 ∙ control)))
+                    (λ _. refl) (inl refl)
+              | inr goes_further ↦
+                  let permitted =
+                    λ (rights : Rights) (bytes : ℕ → ℕ)
+                        (alone : MayBeAlone setup.host (now.stable id) start log rights bytes).
+                      access_is_permitted held alone (each rights bytes alone) effect accesses in
+                  let is_plain : (rights : Rights) (bytes : ℕ → ℕ)
+                      → MayBeAlone setup.host (now.stable id) start log rights bytes
+                      → IsPlain rights =
+                    λ rights bytes alone. elim ((permitted rights bytes alone).1) [
+                      | inl it ↦ it
+                      | inr (r, retired) ↦ absurd (goes_further r retired)
+                    ] in
+                  takes_step tied Label.other_step action (Task.executing start (action ∷ log))
+                    is_task
+                    (TaskStep.acts action can λ rights bytes alone.
+                      (is_plain rights bytes alone, (permitted rights bytes alone).0))
+                    matches
+                    (IsDoing.in_instruction within λ rights bytes later.
+                      let alone = was_alone later in
+                      let old = each rights bytes alone in
+                      record {
+                        last = old.last;
+                        retries = old.retries;
+                        has_accessed = _;
+                        inside = goes_on held alone old effect later.replays.0;
+                        tame = is_tame_after held alone old effect can.writes_bytes;
+                        is_plain = λ _. is_plain rights bytes alone;
+                      })
+                    (λ never. absurd (false≢true never)) (inr (refl, refl))
+            ]
+
+        pub follows_answer :
+            IsMatched tied saved request answer new_saved new_memory
+            → IsFollowed {IsServing = IsServing} tied false false new_saved
+                (Status.running entry (next answer))
+                new_memory
+        follows_answer matched =
+            by_test (is_access request) (λ accesses. follows_access accesses matched)
+              λ silent. follows_silent silent matched

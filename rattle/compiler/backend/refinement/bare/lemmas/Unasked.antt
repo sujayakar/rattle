@@ -1,0 +1,214 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A processor's steps are those of its instruction and those that it takes unasked. The second
+-- kind leaves alone all that the process can see.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Answers use Accesses, is_shown
+from Rattle.bare.specs.Lemmas.Control use runs_as_boot, same_paging
+from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
+from Rattle.bare.specs.Lemmas.Relation use IsTied, processor_of
+from Rattle.bare.specs.Lemmas.Setting use
+    HasControl, IsShown, MayTranslate, Setup, Surroundings, count_of, is_read, pages_in
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from RattleLists.Cases use same_some
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Machine use Process
+from X86.Base.Address use Contents, PAddr
+from X86.Base.Bits use Bits
+use X86.Config.Config
+from X86.Init use eqNat
+from X86.Isa use x86Isa
+from X86.Machine.Memory use Agent, MemEvent, Memory, Serve, eqAgent
+use X86.Machine.Mmu
+from X86.Machine.Mmu use Mmu
+use X86.Machine.Processor
+from X86.Machine.Processor use
+    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate,
+    Req-lookup, Status, Status-accepts
+from X86.Machine.Prog use Exit, Prog, Stop
+use X86.Machine.ReadAhead
+from X86.Machine.Request use Req, Req-Ans
+from X86.Machine.Step use Processor-Answer, Processor-Step
+from X86.Proofs.Bare use leases_plain, useLease_none
+from X86.State.Apic use ApicSignal
+from X86.State.Mode use Regs-paging, Regs-runsPlainly
+from X86.State.Regs use Regs
+from X86.State.Translation use Access, AccessKind, Lookup, Translation
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+use X86.Std.Option as O
+from std.Bool use false, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (setup : Setup) (core : Fin (count_of setup)) where
+  -- One step of what the processor was told to do.
+  pub data Executes (c : Processor) : ProcessorEvent → Processor → Type 0 where
+    begins :
+        c.status ≡ Status.ready
+        → Executes c ProcessorEvent.tau
+            (Processor.enter c x86Isa (setup.chip.config.cfg.cpu core) EntryPoint.instruction)
+    is_answered :
+        {entry : EntryPoint} {request : Req} {next : Req-Ans request → Prog Regs}
+        {answer : Req-Ans request} {event : ProcessorEvent} {after : Processor}
+        → c.status ≡ Status.running entry (Prog.ask request next)
+        → Processor-Answer setup.chip.config.cfg.profile
+            (setup.chip.config.cfg.cpu core)
+            (Config.isRam setup.chip.config.cfg)
+            c request answer event after
+        → Executes c event (record after {
+          status = Status.running entry (next answer);
+          readAhead = O.bind c.readAhead λ it.
+              ReadAhead.after it (Regs-paging c.regs) (ProcessorEvent-isWalkUpdate event) request;
+        })
+    retires : {entry : EntryPoint} {r : Regs}
+        → c.status ≡ Status.running entry (Prog.ret r)
+        → Executes c (ProcessorEvent.commit entry r) (record c { regs = r; status = Status.ready })
+    exits : {entry : EntryPoint} {event : ProcessorEvent} {after : Processor} (how : Exit)
+        → c.status ≡ Status.running entry (Prog.exit how)
+        → Executes c event after
+
+  mod _ (around : Surroundings setup core) where
+    abbrev pub Arrives : ProcessorEvent → Type 0
+    Arrives (ProcessorEvent.receive signal) = around.MayArrive signal
+    Arrives _ = Unit
+
+    -- What the processor is doing, as far as its unasked steps depend on it.
+    pub record IsBusy (c : Processor) : Type 0 where
+      pub has_control : HasControl setup c.regs
+      pub is_calm : around.IsCalm c.mmu c.readAhead c.apic
+      pub never_stops : (stop : Stop) → c.status ≢ Status.stopped stop
+      pub may_translate :
+          {entry : EntryPoint} {address : Bits 64} {access : Access}
+          {next : Translation → Prog Regs}
+          → c.status ≡ Status.running entry (Prog.ask (Req.translate address access) next)
+          → MayTranslate setup address access
+      pub never_physical :
+          {entry : EntryPoint} {place : PAddr} {kind : AccessKind} {next : Translation → Prog Regs}
+          → c.status ≢ Status.running entry (Prog.ask (Req.translatePhysical place kind) next)
+
+    mod _ {seat : ℕ → Option ThreadId} (now : Process (processor_of setup)) where
+      pub record StaysPut (c after : Processor) (memory : Memory ℕ) : Type 0 where
+        pub same_regs : after.regs ≡ c.regs
+        pub same_status : after.status ≡ c.status
+        pub is_calm : around.IsCalm after.mmu after.readAhead after.apic
+        pub matches : MemoryMatches (pages_in setup) seat memory now.memory
+        pub has_tables : around.HasTables memory.contents
+
+      mod _ {real : Memory ℕ} {slot : ℕ} {id : ThreadId} (tied : IsTied setup real seat now slot id)
+          (tables : around.HasTables real.contents) where
+        stays_put : {c after : Processor}
+            → after.regs ≡ c.regs
+            → after.status ≡ c.status
+            → around.IsCalm after.mmu after.readAhead after.apic
+            → {memory : Memory ℕ} → real ≡ memory
+            → StaysPut c after memory
+        stays_put {c} {after} same_regs same_status is_calm same = record {
+          same_regs = same_regs;
+          same_status = same_status;
+          is_calm = is_calm;
+          matches =
+              subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) same tied.matches;
+          has_tables = subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables;
+        }
+
+        by_reading : {c after : Processor} {event : MemEvent} {memory : Memory ℕ}
+            → after.regs ≡ c.regs
+            → after.status ≡ c.status
+            → is_read event ≡ true
+            → around.IsCalm after.mmu after.readAhead after.apic
+            → Serve setup.chip.config.cfg.profile real (Agent.processor slot) event memory
+            → StaysPut c after memory
+        by_reading same_regs same_status reads is_calm served =
+            let (matches, same) = read_matches tied.are_valid tied.matches reads served in
+            record {
+              same_regs = same_regs;
+              same_status = same_status;
+              is_calm = is_calm;
+              matches = matches;
+              has_tables = subst⁻¹ around.HasTables same tables;
+            }
+
+        asked_for :
+            {c : Processor} {entry : EntryPoint} {request : Req}
+            {next : Req-Ans request → Prog Regs} {looked_up : Lookup}
+            → IsBusy c
+            → c.status ≡ Status.running entry (Prog.ask request next)
+            → Req-lookup request ≡ some looked_up
+            → (address : Bits 64) × (access : Access) × (looked_up ≡ Lookup.linear address access)
+              × MayTranslate setup address access
+        unfolding Req-lookup
+        asked_for {request = Req.translate address access} busy asking same =
+            (address, access, sym (same_some same), busy.may_translate asking)
+        asked_for {request = Req.translatePhysical _ _} busy asking _ =
+            absurd (busy.never_physical asking)
+        asked_for _ _ never = absurd (cc never)
+
+        pub stays_or_executes :
+            {c : Processor} {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ}
+            → IsBusy c
+            → Processor-Step x86Isa setup.chip.config.cfg.profile
+                (setup.chip.config.cfg.cpu core)
+                (Config.isRam setup.chip.config.cfg)
+                c event after
+            → Accesses setup slot event real memory
+            → Arrives event
+            → StaysPut c after memory ⊎ Executes c event after
+        unfolding ProcessorEvent-access
+        stays_or_executes _ (Processor-Step.start ready) _ _ = inr (Executes.begins ready)
+        stays_or_executes _ (Processor-Step.answer asking answer) _ _ =
+            inr (Executes.is_answered asking answer)
+        stays_or_executes {c} busy (Processor-Step.answerEarly {q} {a} {e} {x} _ held answer) _ _ =
+            absurd (
+              cc only (answer,
+                around.never_early q
+                  (subst (λ it. around.IsCalm c.mmu it c.apic) held busy.is_calm)))
+        stays_or_executes _ (Processor-Step.commit finished) _ _ = inr (Executes.retires finished)
+        stays_or_executes _ (Processor-Step.stop {s} stopping) _ _ =
+            inr (Executes.exits (Exit.stop s) stopping)
+        stays_or_executes _ (Processor-Step.resume resuming) _ _ =
+            inr (Executes.exits Exit.resume resuming)
+        stays_or_executes _ (Processor-Step.raise {e} raised) _ _ =
+            inr (Executes.exits (Exit.raise e) raised)
+        stays_or_executes busy (Processor-Step.wake waiting) _ _ =
+            absurd (busy.never_stops _ waiting)
+        stays_or_executes {c} busy (Processor-Step.interrupt admitted accepted) _ _ = absurd (
+            around.no_interrupt c _ busy.has_control busy.is_calm admitted busy.never_stops
+              accepted)
+        stays_or_executes busy Processor-Step.receive same arrives =
+            inl (stays_put refl refl (around.arrives busy.is_calm arrives) same)
+        stays_or_executes _ (Processor-Step.lose _ _) _ arrives =
+            absurd (around.no_startup _ arrives)
+        stays_or_executes {c} busy (Processor-Step.walk fill) served _ =
+            let paging = same_paging c.regs setup.boot busy.has_control in
+            let (_, seen, shown) = is_shown tied around tables served in
+            let (reads, calm) = around.walks seen busy.is_calm (rw paging at fill) shown in
+            inl (by_reading refl refl reads calm served)
+        stays_or_executes {c} busy (Processor-Step.setDirty asking marked lookup) _ _ =
+            let paging = same_paging c.regs setup.boot busy.has_control in
+            let (_, _, same, may) = asked_for busy asking lookup in
+            absurd (around.marks_nothing tables busy.is_calm (rw (paging, same) at marked) may)
+        stays_or_executes {c} busy (Processor-Step.readAhead _ asking step) served _ =
+            let paging = same_paging c.regs setup.boot busy.has_control in
+            let (_, seen, shown) = is_shown tied around tables served in
+            let (reads, calm) =
+              around.reads_ahead seen busy.is_calm (rw paging at step) (busy.may_translate asking)
+                shown in
+            inl (by_reading refl refl reads calm served)
+        stays_or_executes busy (Processor-Step.evict evicted) same _ =
+            inl (stays_put refl refl (around.evicts busy.is_calm evicted) same)
+        stays_or_executes busy (Processor-Step.prefetch _ _) served _ =
+            let (matches, same) = copy_matches tied.are_valid tied.matches served in
+            inl (record {
+              same_regs = refl;
+              same_status = refl;
+              is_calm = busy.is_calm;
+              matches = matches;
+              has_tables = subst⁻¹ around.HasTables same tables;
+            })
+        stays_or_executes {c} busy (Processor-Step.lease used) _ _ =
+            let plain = runs_as_boot c.regs setup.boot busy.has_control ∙ setup.runs_plainly in
+            absurd (cc only (used, useLease_none c (leases_plain c plain) _))

@@ -1,0 +1,470 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A processor's answer to a request of compiled code is one that the process allows.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Control use same_paging
+from Rattle.bare.specs.Lemmas.Relation use IsTied, processor_of
+from Rattle.bare.specs.Lemmas.Setting use
+    HasControl, IsRight, IsShown, IsShownIfAny, MayTranslate, Setup, Surroundings, count_of,
+    is_read, pages_in
+from Rattle.x86_processor.specs.Instruction use
+    Attempt, IsAllowed, IsGranted, KeepsControl, ReadsGate, Registers, control_state, grants
+from Rattle.x86_processor.specs.Lemmas.User.Alone use
+    Effect, HasRights, IsReading, action_is_granted, chose, faulted, fence_action, fenced, flushed,
+    got_code, granted_has_right, granted_is_readable, granted_place, loaded, nothing, persisted,
+    picked, stored, translated, updated, value_is_granted
+from Rattle.x86_processor.specs.Lemmas.User.Answer use nothing_can_act
+from Rattle.x86_processor.specs.Lemmas.User.Matches use
+    AreValid, IsPatchFor, MemoryMatches, has_right, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Memory use
+    after_fence, buffered_address, fence_matches, fetch_matches, patch_for, patch_for_is_right,
+    patch_has_bytes, patch_is_held, store_matches, update_matches, view_matches
+from Rattle.x86_processor.specs.Lemmas.User.Thread use InAttempt
+from RattleFunction.Processor use Cpu, Rights
+from RattleLanguage.Options use is_some
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use
+    Action, Buffered, CanAct, Holds, IsWithin, Patch, after_action, no_patch, seen_by
+from RattleThreads.Machine use Process
+from RattleX86Process.Proofs.Memory use get-view_unwritten, get-write_unwritten
+from RattleX86Words.Proofs.Lists use not-mem-nil
+from X86.Base.Address use
+    Bytes, Bytes-loc, Contents, Contents-holds, Loc, Loc-Value, Loc-place, PAddr, newBytes
+from X86.Base.Bits use Bits, toNat
+use X86.Base.Table
+use X86.Config.Config
+from X86.Config.Profile use Profile
+from X86.Init use eqNat, !◌, ◌∈◌
+from X86.Machine.Memory use
+    Agent, BufferEntry-bytes, BufferEntry-isWrite, Fence, MemEvent, Memory, RmwKind, Serve,
+    StoreKind, addPrefetched, enqueue, eqAgent, land, noteWrites, overwrite, setBuffer,
+    setPrefetched, view, x86Memory
+use X86.Machine.Mmu
+from X86.Machine.Mmu use Mmu
+use X86.Machine.Processor
+from X86.Machine.Processor use
+    Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate,
+    ProcessorEvent-ofTranslation
+from X86.Machine.Prog use Prog
+use X86.Machine.ReadAhead
+from X86.Machine.Request use Req, Req-Ans
+from X86.Machine.Step use Processor-Answer
+from X86.Proofs.Bytes use Contents-holds_place, Loc-newBytes_change, Loc-place_loc
+from X86.State.Mode use Regs-paging
+from X86.State.Regs use Regs
+from X86.State.Translation use Access, AccessKind, Lookup, PageFaultCause, TlbOp, Translation
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+use X86.Std.Option as O
+from std.Bool use Bool, false, false≢true, true
+from std.List use []
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- How an event changes memory, if it is an access.
+abbrev pub ByAccess : Setup → (slot : ℕ) → Option MemEvent → (before after : Memory ℕ) → Type 0
+ByAccess setup slot (some it) before after =
+    Serve setup.chip.config.cfg.profile before (Agent.processor slot) it after
+ByAccess _ _ none before after = before ≡ after
+
+abbrev pub Accesses : Setup → (slot : ℕ) → ProcessorEvent → (before after : Memory ℕ) → Type 0
+Accesses setup slot event = ByAccess setup slot (ProcessorEvent-access event)
+
+-- The bytes that an access writes at once.
+changed_by : MemEvent → Loc
+changed_by (MemEvent.rmw _ changes) = Bytes-loc (newBytes changes)
+changed_by (MemEvent.walkUpdate changes) = Bytes-loc (newBytes changes)
+changed_by _ = []
+
+contents_outside :
+    {profile : Profile} {real : Memory ℕ} {agent : Agent ℕ} {event : MemEvent} {after : Memory ℕ}
+    → Serve profile real agent event after
+    → (it : PAddr) → ¬ (it ∈ changed_by event)
+    → Table.get after.contents it ≡ Table.get real.contents it
+unfolding changed_by noteWrites setPrefetched land overwrite addPrefetched enqueue setBuffer
+contents_outside {real} (Serve.rmw _ changes _ _) it outside =
+    get-write_unwritten real.contents (newBytes changes) it outside
+contents_outside {real} (Serve.walkUpdate changes _ _) it outside =
+    get-write_unwritten real.contents (newBytes changes) it outside
+contents_outside (Serve.load _ _ _) _ _ = refl
+contents_outside (Serve.store _ _) _ _ = refl
+contents_outside (Serve.buffered _) _ _ = refl
+contents_outside (Serve.lfence _) _ _ = refl
+contents_outside (Serve.drain _) _ _ = refl
+contents_outside Serve.discardPrefetch _ _ = refl
+contents_outside Serve.discardRewritten _ _ = refl
+contents_outside (Serve.fetch _) _ _ = refl
+contents_outside (Serve.fetchEarly _ _ _ _ _ _ _) _ _ = refl
+contents_outside (Serve.fetchKeeping _ _) _ _ = refl
+contents_outside (Serve.fetchPatched _ _ _) _ _ = refl
+contents_outside (Serve.fetchRewritten _ _ _) _ _ = refl
+contents_outside (Serve.fetchUnsettled _ _ _) _ _ = refl
+contents_outside (Serve.prefetch _) _ _ = refl
+contents_outside (Serve.walkRead _ _) _ _ = refl
+contents_outside (Serve.walkReadPastBuffer _ _ _) _ _ = refl
+
+ok_or_fault : {cause : PageFaultCause} {place : PAddr}
+    → Translation.pageFault cause ≡ Translation.ok place
+    → ⊥
+ok_or_fault same = subst IsFault same tt
+  where
+    IsFault : Translation → Type 0
+    IsFault (Translation.pageFault _) = Unit
+    IsFault _ = ⊥
+
+load_finds : {profile : Profile} {before after : Memory ℕ} {agent : Agent ℕ} {bytes : Bytes}
+    → Serve profile before agent (MemEvent.load bytes) after
+    → (before ≡ after) × (Contents-holds (view before agent) bytes ≡ true)
+load_finds (Serve.load _ _ current) = (refl, current)
+
+fence_can_act : (memory : Buffered) (id : ThreadId) (fence : Fence)
+    → CanAct memory id (fence_action fence)
+      × (after_fence memory id fence ≡ after_action memory id (fence_action fence))
+fence_can_act _ _ (Fence.buffered _) =
+    (record {
+      finds = λ _ _ never. cc;
+      writes_bytes = λ _ _ never. cc;
+      is_drained = λ never. absurd never;
+    },
+      refl)
+fence_can_act memory id _ = (nothing_can_act memory id, refl)
+
+mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
+    {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
+    (tied : IsTied setup real seat now slot id) where
+  -- Some attempt has got to this request, and may make it.
+  pub record IsJustified (saved : Regs) (request : Req) (next : Req-Ans request → Prog Regs)
+      : Type 0 where
+    pub rights : Rights
+    pub last : Cpu Registers
+    pub current : ℕ → ℕ
+    pub has_accessed : Bool
+    pub inside :
+        InAttempt setup.chip setup.host.image setup.frame_of rights last current saved false
+          (Prog.ask request next)
+          has_accessed
+    pub fits : HasRights (pages_in setup) rights
+    pub allowed : IsAllowed inside.attempt (Prog.ask request next)
+
+  mod _ {saved : Regs} {request : Req} {next : Req-Ans request → Prog Regs}
+      (why : IsJustified saved request next) where
+    justified_place : (kind : AccessKind) (loc : Loc)
+        → IsGranted why.inside.attempt kind loc
+        → (it : PAddr) → it ∈ loc
+        → (address : ℕ) × (place_of (pages_in setup) address ≡ it)
+          × (grants setup.host.image why.rights kind address ≡ true)
+    justified_place = granted_place tied.are_valid why.fits why.inside
+
+    has_patch : (kind : AccessKind) (bytes : Bytes)
+        → IsGranted why.inside.attempt kind (Bytes-loc bytes)
+        → IsPatchFor (pages_in setup) bytes (patch_for (pages_in setup) bytes)
+    has_patch kind bytes allowed = patch_for_is_right tied.are_valid bytes λ it listed.
+        let (address, placed, may) = justified_place kind _ allowed it listed in
+        (address, placed,
+          why.fits.to_read address
+            (granted_is_readable setup.host.image why.rights kind address may))
+
+    value_has_patch : (kind : AccessKind) (loc : Loc) (value : Loc-Value loc)
+        → IsGranted why.inside.attempt kind loc
+        → IsPatchFor
+            (pages_in setup)
+            (Loc-place loc value)
+            (patch_for (pages_in setup) (Loc-place loc value))
+    value_has_patch kind loc value allowed =
+        has_patch kind _
+          (subst⁻¹ (IsGranted why.inside.attempt kind) (Loc-place_loc loc value) allowed)
+
+    is_reading : (kind : AccessKind) (loc : Loc) (value : Loc-Value loc)
+        → IsGranted why.inside.attempt kind loc
+        → Contents-holds (view real (Agent.processor slot)) (Loc-place loc value) ≡ true
+        → IsReading setup.chip
+            (pages_in setup)
+            loc value
+            (patch_for (pages_in setup) (Loc-place loc value))
+          × Holds (seen_by now.memory id) (patch_for (pages_in setup) (Loc-place loc value))
+    is_reading kind loc value allowed current =
+        let is_patch = value_has_patch kind loc value allowed in
+        let holds = patch_is_held tied.are_valid _ _ is_patch _ current in
+        (record {
+          seen = _;
+          is_read = (Contents-holds_place _ loc refl value).0 current;
+          is_patch = is_patch;
+          holds = holds;
+        },
+          λ address byte found.
+            sym (
+              view_matches tied.are_valid tied.matches slot id tied.seated address
+                (is_patch.is_present address (ap is_some found)))
+            ∙ holds address byte found)
+
+  -- The process can take the same action, and then still matches.
+  abbrev pub IsMatched : (saved : Regs) (request : Req) → Req-Ans request → Regs → Memory ℕ → Type 0
+  IsMatched saved request answer new_saved memory =
+      (action : Action) × Effect setup.chip (pages_in setup) false saved request answer new_saved
+        action
+      × CanAct now.memory id action
+      × MemoryMatches (pages_in setup) seat memory (after_action now.memory id action)
+
+  same_memory :
+      {saved new_saved : Regs} {request : Req} {answer : Req-Ans request} {memory : Memory ℕ}
+      → real ≡ memory
+      → Effect setup.chip (pages_in setup) false saved request answer new_saved nothing
+      → IsMatched saved request answer new_saved memory
+  same_memory same effect = (nothing, effect, nothing_can_act _ _,
+      subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) same tied.matches)
+
+  translation_is_right : {saved : Regs} (address : Bits 64) (access : Access) (found : Translation)
+      → IsRight setup address access found
+      → Effect setup.chip
+          (pages_in setup)
+          false saved
+          (Req.translate address access)
+          found saved nothing
+  translation_is_right address access (Translation.ok it) right =
+      translated (λ may. grind_qf only (right.0 may)) λ reads. cc (right.2 reads).1
+  translation_is_right address access (Translation.pageFault _) right =
+      faulted λ may. absurd (ok_or_fault (right.0 may))
+  translation_is_right _ _ Translation.unmodelled right = absurd (right.1 refl)
+
+  -- A justified translation is one that compiled code may ask for.
+  pub may_translate :
+      {saved : Regs} (address : Bits 64) (access : Access) (next : Translation → Prog Regs)
+      → IsJustified saved (Req.translate address access) next
+      → MayTranslate setup address access
+  may_translate address access _ why = elim why.allowed [
+    | inl is_plain ↦ inl (is_plain.0 ∙ ap !◌ setup.is_kernel, is_plain.1,
+        granted_has_right why.fits access.kind (toNat address) is_plain.2.1)
+    | inr reads ↦ inr reads
+  ]
+
+  mod _ {core : Fin (count_of setup)} (around : Surroundings setup core)
+      (tables : around.HasTables real.contents) where
+    view_has_tables : (agent : Agent ℕ) → around.HasTables (view real agent)
+    view_has_tables agent =
+        around.keeps_tables real.contents (view real agent)
+          (λ it is_table. get-view_unwritten real agent it λ entry listed inside.
+            let (address, placed, writable, _, _, _, _, _) =
+              buffered_address tied.are_valid tied.matches agent entry listed it inside in
+            false≢true
+              (sym (around.is_apart address writable) ∙ ap around.is_table placed ∙ is_table))
+          tables
+
+    writes_no_table : {agent : Agent ℕ} {event : MemEvent} {after : Memory ℕ}
+        → Serve setup.chip.config.cfg.profile real agent event after
+        → ((it : PAddr) → it ∈ changed_by event → around.is_table it ≡ false)
+        → around.HasTables after.contents
+    writes_no_table {after} served apart =
+        around.keeps_tables real.contents after.contents
+          (λ it is_table.
+            contents_outside served it λ changed. false≢true (sym (apart it changed) ∙ is_table))
+          tables
+
+    pub is_shown : {agent : Agent ℕ} {event : MemEvent} {after : Memory ℕ}
+        → Serve setup.chip.config.cfg.profile real agent event after
+        → (seen : Contents) × around.HasTables seen × IsShown seen event
+    is_shown (Serve.load _ _ current) = (_, view_has_tables _, current)
+    is_shown (Serve.walkRead _ current) = (_, view_has_tables _, current)
+    is_shown (Serve.walkReadPastBuffer _ _ current) = (_, tables, current)
+    is_shown (Serve.walkUpdate _ _ current) = (_, tables, current)
+    is_shown {event = MemEvent.fetch _ _} _ = (_, tables, tt)
+    is_shown (Serve.store _ _) = (_, tables, tt)
+    is_shown (Serve.rmw _ _ _ _) = (_, tables, tt)
+    is_shown (Serve.buffered _) = (_, tables, tt)
+    is_shown (Serve.lfence _) = (_, tables, tt)
+    is_shown (Serve.drain _) = (_, tables, tt)
+    is_shown Serve.discardPrefetch = (_, tables, tt)
+    is_shown Serve.discardRewritten = (_, tables, tt)
+    is_shown (Serve.prefetch _) = (_, tables, tt)
+
+    abbrev Matched : (c : Processor) (request : Req)
+        → Req-Ans request
+        → ProcessorEvent
+        → Processor
+        → Memory ℕ
+        → Type 0
+    Matched c request answer event after memory =
+        IsMatched c.regs request answer after.regs memory
+        × around.IsCalm after.mmu
+            (O.bind c.readAhead λ it.
+              ReadAhead.after it (Regs-paging c.regs) (ProcessorEvent-isWalkUpdate event) request)
+            after.apic
+        × around.HasTables memory.contents
+
+    pub answer_is_matched :
+        {c after : Processor} {request : Req} {answer : Req-Ans request} {event : ProcessorEvent}
+        {memory : Memory ℕ} (next : Req-Ans request → Prog Regs)
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → Processor-Answer setup.chip.config.cfg.profile
+            (setup.chip.config.cfg.cpu core)
+            (Config.isRam setup.chip.config.cfg)
+            c request answer event after
+        → Accesses setup slot event real memory
+        → IsJustified c.regs request next
+        → Matched c request answer event after memory
+    unfolding ProcessorEvent-ofTranslation ProcessorEvent-isWalkUpdate Processor.changeTlb
+        ProcessorEvent-access BufferEntry-isWrite BufferEntry-bytes changed_by
+    answer_is_matched {c} next kept calm = by_answer next
+      where
+        same : Regs-paging c.regs ≡ Regs-paging setup.boot
+        same = same_paging c.regs setup.boot kept
+
+        stays_calm : {mmu : Mmu} (request : Req)
+            → around.IsCalm mmu c.readAhead c.apic
+            → around.IsCalm mmu
+                (O.bind c.readAhead λ it. ReadAhead.after it (Regs-paging c.regs) false request)
+                c.apic
+        stays_calm request calm = rw same (around.answers request calm)
+
+        is_silent :
+            {mmu : Mmu} {request : Req} {answer : Req-Ans request} {memory : Memory ℕ}
+            {new_saved : Regs}
+            → real ≡ memory
+            → Effect setup.chip (pages_in setup) false c.regs request answer new_saved nothing
+            → around.IsCalm mmu c.readAhead c.apic
+            → IsMatched c.regs request answer new_saved memory
+              × around.IsCalm mmu
+                  (O.bind c.readAhead λ it. ReadAhead.after it (Regs-paging c.regs) false request)
+                  c.apic
+              × around.HasTables memory.contents
+        is_silent unchanged effect calm = (same_memory unchanged effect, stays_calm _ calm,
+            subst (λ (it : Memory ℕ). around.HasTables it.contents) unchanged tables)
+
+        writes_nothing : (it : PAddr) → it ∈ [] → around.is_table it ≡ false
+        writes_nothing _ never = absurd (not-mem-nil never)
+
+        by_translation :
+            {address : Bits 64} {access : Access} {event : Option MemEvent} {found : Translation}
+            {mmu : Mmu} {memory : Memory ℕ}
+            → Mmu.Translate setup.chip.config.cfg.profile
+                (setup.chip.config.cfg.cpu core)
+                (Config.isRam setup.chip.config.cfg)
+                (Regs-paging c.regs)
+                c.mmu
+                (Lookup.linear address access)
+                event found mmu
+            → Accesses setup slot (ProcessorEvent-ofTranslation event) real memory
+            → MayTranslate setup address access
+            → Matched c
+                (Req.translate address access)
+                found
+                (ProcessorEvent-ofTranslation event)
+                (record c { mmu = mmu })
+                memory
+        by_translation {event = none} looked_up unchanged may =
+            let (_, after_calm, right) =
+              around.translates tables calm (rw same at looked_up) may tt in
+            is_silent unchanged (translation_is_right _ _ _ right) after_calm
+        by_translation {event = some _} looked_up served may =
+            let (_, seen_tables, shown) = is_shown served in
+            let (silent, _, _) =
+              around.translates seen_tables calm (rw same at looked_up) may shown in
+            absurd (cc silent)
+
+        by_answer :
+            {after : Processor} {request : Req} {answer : Req-Ans request} {event : ProcessorEvent}
+            {memory : Memory ℕ} (next : Req-Ans request → Prog Regs)
+            → Processor-Answer setup.chip.config.cfg.profile
+                (setup.chip.config.cfg.cpu core)
+                (Config.isRam setup.chip.config.cfg)
+                c request answer event after
+            → Accesses setup slot event real memory
+            → IsJustified c.regs request next
+            → Matched c request answer event after memory
+        by_answer _ (Processor-Answer.any small) unchanged _ =
+            is_silent unchanged (picked small) calm
+        by_answer _ (Processor-Answer.choice admitted) unchanged _ =
+            is_silent unchanged (chose λ taken. rw taken at admitted) calm
+        by_answer _ (Processor-Answer.translate {la} {acc} looked_up) served why =
+            by_translation looked_up served (may_translate la acc _ why)
+        by_answer _ (Processor-Answer.fetch {loc}) served why =
+            let fetching =
+              fetch_matches tied.are_valid tied.matches slot id tied.seated served λ it listed.
+                let (address, placed, may) =
+                  justified_place why AccessKind.execute loc why.allowed it listed in
+                (address, placed, grind_qf only may) in
+            ((nothing, got_code fetching.1, nothing_can_act _ _, fetching.0), stays_calm _ calm,
+              writes_no_table served writes_nothing)
+        by_answer _ (Processor-Answer.load {loc} {v}) served why =
+            let finding = load_finds served in
+            let reading = is_reading why AccessKind.read loc v why.allowed finding.1 in
+            ((_, loaded reading.0,
+                record {
+                  finds = reading.1;
+                  writes_bytes = λ _ _ never. cc never;
+                  is_drained = λ never. absurd never;
+                },
+                subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) finding.0
+                  tied.matches),
+              stays_calm _ calm, writes_no_table served writes_nothing)
+        by_answer _ (Processor-Answer.store {kind = StoreKind.nonTemporal}) _ why =
+            absurd why.allowed
+        by_answer next (Processor-Answer.store {kind} {bytes}) served why =
+            let is_patch = has_patch why AccessKind.write bytes why.allowed in
+            let within =
+              (action_is_granted tied.are_valid why.fits why.inside (Req.store kind bytes) next _ _
+                _ (stored is_patch) why.allowed).1 in
+            ((_, stored is_patch,
+                record {
+                  finds = λ _ _ never. cc never;
+                  writes_bytes = patch_has_bytes tied.are_valid _ _ is_patch;
+                  is_drained = λ never. absurd never;
+                },
+                store_matches tied.are_valid tied.matches slot id tied.seated served _ (record {
+                  patch = is_patch;
+                  is_writable =
+                      λ address written. why.fits.to_write address (within address written);
+                  is_ordered = refl;
+                  is_unordered = λ same. same;
+                })),
+              stays_calm _ calm, writes_no_table served writes_nothing)
+        by_answer _ (Processor-Answer.rmw {who = RmwKind.implicit}) _ why = absurd why.allowed
+        by_answer {memory} next (Processor-Answer.rmw {who = RmwKind.lock} {loc} {f} {old}) served
+              why =
+            let is_patch = λ (value : Loc-Value loc).
+              value_has_patch why AccessKind.write loc value why.allowed in
+            let is_writable : IsWithin (patch_for (pages_in setup) (Loc-place loc (f old)))
+                (pages_in setup).is_writable =
+              λ address written. why.fits.to_write address (
+                value_is_granted tied.are_valid why.fits why.inside AccessKind.write loc (f old) _
+                  (is_patch (f old)) why.allowed address written) in
+            let updating =
+              update_matches tied.are_valid tied.matches slot id tied.seated loc old (f old) served
+                (patch_for (pages_in setup) (Loc-place loc old)) _ (is_patch (f old)) is_writable in
+            let reading =
+              is_reading why AccessKind.write loc old why.allowed
+                (ap (λ it. Contents-holds it (Loc-place loc old)) updating.1 ∙ updating.2) in
+            ((_, updated reading.0 (is_patch (f old)),
+                record {
+                  finds = reading.1;
+                  writes_bytes = patch_has_bytes tied.are_valid _ _ (is_patch (f old));
+                  is_drained = λ _. updating.0;
+                },
+                updating.3),
+              stays_calm _ calm,
+              writes_no_table served λ it changed.
+                let bytes = Loc-newBytes_change loc old (f old) in
+                let listed : it ∈ loc =
+                  subst (it ∈◌) (ap Bytes-loc bytes ∙ Loc-place_loc loc (f old)) changed in
+                let (address, placed, may) =
+                  justified_place why AccessKind.write loc why.allowed it listed in
+                sym (ap around.is_table placed)
+                ∙ around.is_apart address (why.fits.to_write address may))
+        by_answer {memory} _ (Processor-Answer.fence {f}) served _ = ((_, fenced,
+              (fence_can_act now.memory id f).0,
+              subst (MemoryMatches (pages_in setup) seat memory) (fence_can_act now.memory id f).1
+                (fence_matches tied.are_valid tied.matches slot id tied.seated served)),
+            stays_calm _ calm, writes_no_table served writes_nothing)
+        by_answer _ Processor-Answer.persist unchanged _ = is_silent unchanged persisted calm
+        by_answer _ (Processor-Answer.changeTlb {v}) unchanged why = is_silent unchanged flushed (
+            subst⁻¹
+              (λ it. around.IsCalm (Mmu.change (Regs-paging c.regs) c.mmu it) c.readAhead c.apic)
+              why.allowed (rw same (around.flushes calm)))
+        by_answer _ (Processor-Answer.translatePhysical _) _ why = absurd why.allowed
+        by_answer _ Processor-Answer.readApic _ why = absurd why.allowed
+        by_answer _ Processor-Answer.writeApic _ why = absurd why.allowed
+        by_answer _ Processor-Answer.platform _ why = absurd why.allowed
+        by_answer _ Processor-Answer.virt _ why = absurd why.allowed

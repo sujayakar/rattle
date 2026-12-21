@@ -1,0 +1,375 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The machine names its processors by `Fin`, and the lemmas on threads name them by any number. So
+-- this gives its memory more processors, which never do anything.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleLists.Cases use by_test
+from RattleX86Words.Proofs.Equality use beq_of_eq, get-set_of_ne
+from X86.Base.Address use Bytes, Bytes-loc, Contents-holds, Loc, PAddr, newBytes
+from X86.Base.Bits use Byte
+use X86.Base.Table
+from X86.Base.Table use Table
+from X86.Config.Profile use Profile
+from X86.Init use DecidableEq, eqNat, !◌, ◌++◌, ◌==◌, ◌||◌
+from X86.Machine.Memory use
+    Agent, Agent-isProcessor, BufferEntry, BufferEntry-bytes, BufferEntry-passes, Internal,
+    MemEvent, Memory, Prefetched, Prefetched-miss, Prefetched-note, RmwKind, RmwKind-noticed, Serve,
+    StoreKind, addPrefetched, afterFetch, avoids, canLoad, canRmw, canWalkUpdate, codeView, drained,
+    dropRewritten, enqueue, eqAgent, eqRmwKind, fenced, fetched, land, markMissed, noteWrites,
+    overwrite, pending, setBuffer, setPrefetched, stale, unsettled, view
+from X86.Proofs.Basics use eq_of_beq, get_set_same
+use X86.Std.Fin
+from X86.Std.Fin use Fin, eqFin
+use X86.Std.List as L
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+find : (count number : ℕ) → Option (Fin count)
+find zero _ = none
+find (suc _) zero = some (Fin.first _)
+find (suc count) (suc number) = elim (find count number) [
+  | some it ↦ some (Fin.succ it)
+  | none ↦ none
+]
+
+found : {count : ℕ} (it : Fin count) → find count it.val ≡ some it
+unfolding find
+found {count} it = go count it.val it refl
+  where
+    go : (count number : ℕ) (it : Fin count) → it.val ≡ number → find count number ≡ some it
+    go zero _ it _ = absurd (omega it.isLt)
+    go (suc count) zero it same = ap some (Fin.ext _ _ (sym same))
+    go (suc count) (suc number) it same =
+        let lower : Fin count = record { val = number; isLt = omega (it.isLt, same) } in
+        rw (go count number lower refl) (ap some (Fin.ext _ _ (sym same)))
+
+found_only : (count number : ℕ) (it : Fin count) → find count number ≡ some it → it.val ≡ number
+unfolding find
+found_only zero _ _ never = cc
+found_only (suc _) zero _ same = grind_qf
+found_only (suc count) (suc number) it same =
+    go (found_only count number) (find count number) refl same
+  where
+    go :
+        ((lower : Fin count) → find count number ≡ some lower → lower.val ≡ number)
+        → (got : Option (Fin count)) → find count number ≡ got
+        → elim got [ some it ↦ some (Fin.succ it) | none ↦ none ] ≡ some it
+        → it.val ≡ suc number
+    go earlier (some lower) here there =
+        let same : Fin.succ lower ≡ it = cc in
+        sym (ap (λ (x : Fin (suc count)). x.val) same) ∙ ap suc (earlier lower here)
+    go _ none _ never = cc
+
+mod _ {n : ℕ} where
+  abbrev pub named : Agent (Fin n) → Agent ℕ
+  named (Agent.processor i) = Agent.processor i.val
+  named (Agent.device d) = Agent.device d
+
+  origin : Agent ℕ → Option (Agent (Fin n))
+  origin (Agent.processor k) = elim (find n k) [ some i ↦ some (Agent.processor i) | none ↦ none ]
+  origin (Agent.device d) = some (Agent.device d)
+
+  origin_named : (agent : Agent (Fin n)) → origin (named agent) ≡ some agent
+  unfolding origin
+  origin_named (Agent.processor i) = rw (found i)
+  origin_named (Agent.device _) = refl
+
+  spread : {A : Type 0} → Table (Agent (Fin n)) (List A) → Table (Agent ℕ) (List A)
+  spread table =
+      Table.ofFn λ agent. elim (origin agent) [ some own ↦ Table.get table own | none ↦ [] ]
+
+  spread_get : {A : Type 0} (table : Table (Agent (Fin n)) (List A)) (agent : Agent (Fin n))
+      → Table.get (spread table) (named agent) ≡ Table.get table agent
+  unfolding spread Table.get Table.ofFn
+  spread_get table agent = rw (origin_named agent)
+
+  named_apart : (a b : Agent (Fin n)) → named a ≡ named b → a ≡ b
+  named_apart a b same = grind_qf only (origin_named a, origin_named b, ap origin same)
+
+  origin_only :
+      (agent : Agent ℕ) (own : Agent (Fin n)) → origin agent ≡ some own → named own ≡ agent
+  unfolding origin
+  origin_only (Agent.device _) own same = grind_qf
+  origin_only (Agent.processor k) own same = go (find n k) refl same
+    where
+      go : (got : Option (Fin n))
+          → find n k ≡ got
+          → elim got [ some i ↦ some (Agent.processor i) | none ↦ none ] ≡ some own
+          → named own ≡ Agent.processor k
+      go (some i) here there =
+          let same : Agent.processor i ≡ own = cc in
+          subst (λ it. named it ≡ Agent.processor k) same
+            (ap Agent.processor (found_only n k i here))
+      go none _ never = cc
+
+  spread_set :
+      {A : Type 0} (table : Table (Agent (Fin n)) (List A)) (agent : Agent (Fin n)) (new : List A)
+      → spread (Table.set table agent new) ≡ Table.set (spread table) (named agent) new
+  unfolding spread Table.get Table.ofFn Table.set
+  spread_set table agent new = Table.ext _ _ λ it. go it (origin it) refl
+    where
+      go : (it : Agent ℕ) (got : Option (Agent (Fin n)))
+          → origin it ≡ got
+          → elim got [ some own ↦ cond (own == agent) new (Table.get table own) | none ↦ [] ]
+            ≡ cond (it == named agent) new (elim got [ some own ↦ Table.get table own | none ↦ [] ])
+      go it (some own) here =
+          ap (λ test. cond test new (Table.get table own))
+            (by_test (own == agent)
+              (λ same.
+                same
+                ∙ sym (
+                    beq_of_eq it (named agent)
+                      (sym (origin_only it own here) ∙ ap named (eq_of_beq own agent same))))
+              λ differs.
+                differs
+                ∙ sym (
+                    by_test (it == named agent)
+                      (λ same. absurd (false≢true (
+                          sym differs
+                          ∙ beq_of_eq own agent (
+                              named_apart own agent
+                                (origin_only it own here ∙ eq_of_beq it (named agent) same)))))
+                      λ also. also))
+      go it none here =
+          by_test (it == named agent)
+            (λ same. absurd (
+              grind_qf only
+                (here, origin_named agent, ap origin (eq_of_beq it (named agent) same))))
+            λ differs. rw differs
+
+  -- ## Memory
+
+  pub numbered : Memory (Fin n) → Memory ℕ
+  numbered m = record {
+    contents = m.contents;
+    buffer = spread m.buffer;
+    prefetched = spread m.prefetched;
+  }
+
+  spread_map : {A B : Type 0} (table : Table (Agent (Fin n)) (List A)) (f : A → B)
+      → spread (Table.map table (L.map f)) ≡ Table.map (spread table) (L.map f)
+  unfolding spread Table.get Table.ofFn Table.map
+  spread_map table f = Table.ext _ _ λ it. go (origin it)
+    where
+      go : (got : Option (Agent (Fin n)))
+          → elim got [ some own ↦ L.map f (Table.get table own) | none ↦ [] ]
+            ≡ L.map f (elim got [ some own ↦ Table.get table own | none ↦ [] ])
+      go (some _) = refl
+      go none = refl
+
+  mod _ (m : Memory (Fin n)) (own : Agent (Fin n)) where
+    same_buffer : Table.get (numbered m).buffer (named own) ≡ Table.get m.buffer own
+    unfolding numbered
+    same_buffer = spread_get m.buffer own
+
+    same_copies : Table.get (numbered m).prefetched (named own) ≡ Table.get m.prefetched own
+    unfolding numbered
+    same_copies = spread_get m.prefetched own
+
+    same_view : view (numbered m) (named own) ≡ view m own
+    unfolding view pending numbered
+    same_view = rw same_buffer
+
+    same_code_view : codeView (numbered m) (named own) ≡ codeView m own
+    unfolding codeView numbered
+    same_code_view = rw same_buffer
+
+    same_stale : (it : PAddr) → stale (numbered m) (named own) it ≡ stale m own it
+    unfolding stale
+    same_stale it = rw (same_view, same_copies)
+
+    same_all_stale :
+        (loc : Loc) → L.flatMap (stale (numbered m) (named own)) loc ≡ L.flatMap (stale m own) loc
+    same_all_stale loc = ap (λ f. L.flatMap f loc) (fun_ext same_stale)
+
+    same_fetched : (loc : Loc) → fetched (numbered m) (named own) loc ≡ fetched m own loc
+    unfolding fetched
+    same_fetched loc = rw (same_view, same_all_stale loc)
+
+    set_buffer : (new : List BufferEntry)
+        → numbered (setBuffer m own new) ≡ setBuffer (numbered m) (named own) new
+    unfolding numbered setBuffer
+    set_buffer new = ap (λ it. record (numbered m) { buffer = it }) (spread_set m.buffer own new)
+
+    set_copies : (new : List Prefetched)
+        → numbered (setPrefetched m own new) ≡ setPrefetched (numbered m) (named own) new
+    unfolding numbered setPrefetched
+    set_copies new =
+        ap (λ it. record (numbered m) { prefetched = it }) (spread_set m.prefetched own new)
+
+  mod _ (m : Memory (Fin n)) (own : Agent (Fin n)) where
+    same_kind : Agent-isProcessor (named own) ≡ Agent-isProcessor own
+    unfolding Agent-isProcessor
+    same_kind = kind own
+      where
+        kind : (own : Agent (Fin n)) → Agent-isProcessor (named own) ≡ Agent-isProcessor own
+        kind (Agent.processor _) = refl
+        kind (Agent.device _) = refl
+
+    numbered_land : (noticed : Bool) (bytes : Bytes)
+        → numbered (land m noticed bytes) ≡ land (numbered m) noticed bytes
+    unfolding numbered land markMissed overwrite
+    numbered_land true bytes = refl
+    numbered_land false bytes =
+        ap (λ it. record (overwrite (numbered m) bytes) { prefetched = it })
+          (spread_map m.prefetched _)
+
+    numbered_enqueue : (entry : BufferEntry)
+        → numbered (enqueue m own entry) ≡ enqueue (numbered m) (named own) entry
+    unfolding enqueue
+    numbered_enqueue entry =
+        set_buffer m own _
+        ∙ ap (λ it. setBuffer (numbered m) (named own) (it ++ [ entry ])) (sym (same_buffer m own))
+
+    numbered_note : (kind : StoreKind) (loc : Loc)
+        → numbered (noteWrites m own kind loc) ≡ noteWrites (numbered m) (named own) kind loc
+    unfolding noteWrites
+    numbered_note kind loc =
+        set_copies m own _
+        ∙ ap
+            (λ it.
+              setPrefetched (numbered m) (named own) (L.map (λ x. Prefetched-note x kind loc) it))
+            (sym (same_copies m own))
+
+    numbered_drop : numbered (dropRewritten m own) ≡ dropRewritten (numbered m) (named own)
+    numbered_drop =
+        set_copies m own _
+        ∙ ap
+            (λ it.
+              setPrefetched (numbered m) (named own)
+                (L.filter (λ x. ! x.rewritten || x.streamed) it))
+            (sym (same_copies m own))
+
+    numbered_prefetch :
+        (it : PAddr) → numbered (addPrefetched m own it) ≡ addPrefetched (numbered m) (named own) it
+    unfolding addPrefetched unsettled
+    numbered_prefetch it =
+        set_copies m own _
+        ∙ sym (rw (same_copies m own, same_view m own, same_code_view m own, same_buffer m own))
+
+    same_loads :
+        (p : Profile) (loc : Loc) → canLoad p (numbered m) (named own) loc ≡ canLoad p m own loc
+    unfolding canLoad fenced pending
+    same_loads p loc = rw (same_buffer m own)
+
+    same_fenced : fenced (numbered m) (named own) ≡ fenced m own
+    unfolding fenced
+    same_fenced = rw (same_buffer m own)
+
+    same_drained : drained (numbered m) (named own) ≡ drained m own
+    unfolding drained
+    same_drained = rw (same_buffer m own)
+
+    same_rmw : (p : Profile) (loc : Loc) (who : RmwKind)
+        → canRmw p (numbered m) (named own) loc who ≡ canRmw p m own loc who
+    unfolding canRmw avoids pending
+    same_rmw p loc RmwKind.lock = same_drained
+    same_rmw p loc RmwKind.implicit = rw (same_drained, same_buffer m own)
+
+    same_update : (p : Profile) (loc : Loc)
+        → canWalkUpdate p (numbered m) (named own) loc ≡ canWalkUpdate p m own loc
+    unfolding canWalkUpdate avoids pending fenced
+    same_update p loc = rw (same_drained, same_buffer m own)
+
+    same_unsettled : (loc : Loc) → unsettled (numbered m) (named own) loc ≡ unsettled m own loc
+    unfolding unsettled
+    same_unsettled loc = rw (same_buffer m own)
+
+  pub serves :
+      {p : Profile} {m : Memory (Fin n)} {own : Agent (Fin n)} {e : MemEvent}
+      {after : Memory (Fin n)}
+      → Serve p m own e after
+      → Serve p (numbered m) (named own) e (numbered after)
+  unfolding numbered
+  serves {p} {m} {own} (Serve.load bytes ready current) =
+      Serve.load bytes (same_loads m own p _ ∙ ready)
+        (ap (λ it. Contents-holds it bytes) (same_view m own) ∙ current)
+  serves {p} {m} {own} (Serve.store kind bytes) =
+      subst (Serve p (numbered m) (named own) (MemEvent.store kind bytes))
+        (sym (
+          numbered_note _ own kind _
+          ∙ ap (λ it. noteWrites it (named own) kind (Bytes-loc bytes)) (numbered_enqueue m own _)))
+        (Serve.store kind bytes)
+  serves {p} {m} {own} (Serve.rmw who changes ready current) =
+      subst (Serve p (numbered m) (named own) (MemEvent.rmw who changes))
+        (sym (
+          numbered_note _ own StoreKind.plain _
+          ∙ ap (λ it. noteWrites it (named own) StoreKind.plain (RmwKind-noticed changes who))
+              (numbered_land m own _ _
+                ∙ ap (λ it. land (numbered m) (it && who == RmwKind.lock) (newBytes changes))
+                    (sym (same_kind m own)))))
+        (Serve.rmw who changes (same_rmw m own p _ who ∙ ready) current)
+  serves {p} {m} {own} (Serve.buffered kind) =
+      subst (Serve p (numbered m) (named own) _) (sym (numbered_enqueue m own _))
+        (Serve.buffered kind)
+  serves {p} {m} {own} (Serve.lfence ready) = Serve.lfence (same_fenced m own ∙ ready)
+  serves {p} {m} {own} (Serve.drain ready) = Serve.drain (same_drained m own ∙ ready)
+  serves {p} {m} {own} Serve.discardPrefetch =
+      subst (Serve p (numbered m) (named own) _) (sym (set_copies m own [])) Serve.discardPrefetch
+  serves {p} {m} {own} Serve.discardRewritten =
+      subst (Serve p (numbered m) (named own) _) (sym (numbered_drop m own)) Serve.discardRewritten
+  serves {p} {m} {own} (Serve.fetch loc) =
+      subst⁻¹ (λ it. Serve p (numbered m) (named own) (MemEvent.fetch loc (fetched m own loc)) it)
+        (set_copies m own _)
+        (subst
+          (λ it.
+            Serve p (numbered m) (named own) (MemEvent.fetch loc it)
+              (afterFetch (numbered m) (named own) [] (Table.get m.prefetched own)))
+          (same_fetched m own loc)
+          (subst
+            (λ it.
+              Serve p (numbered m) (named own)
+                (MemEvent.fetch loc (fetched (numbered m) (named own) loc))
+                (afterFetch (numbered m) (named own) [] it))
+            (same_copies m own) (Serve.fetch loc)))
+  serves {p} {m} {own} (Serve.fetchEarly newer x older bytes held fresh first) =
+      subst⁻¹
+        (Serve p (numbered m) (named own)
+          (MemEvent.fetch (Bytes-loc bytes) (some (L.map (λ y. y.1) bytes))))
+        (set_copies m own _)
+        (Serve.fetchEarly newer x older bytes (same_copies m own ∙ held) fresh first)
+  serves {p} {m} {own} (Serve.fetchKeeping loc allowed) =
+      subst (λ it. Serve p (numbered m) (named own) (MemEvent.fetch loc it) (numbered m))
+        (same_fetched m own loc) (Serve.fetchKeeping loc allowed)
+  serves {p} {m} {own} (Serve.fetchPatched loc allowed kept) =
+      Serve.fetchPatched loc allowed (rw (same_all_stale m own loc) kept)
+  serves {p} {m} {own} (Serve.fetchRewritten loc allowed kept) =
+      Serve.fetchRewritten loc allowed (rw (same_all_stale m own loc) kept)
+  serves {p} {m} {own} (Serve.fetchUnsettled loc allowed kept) =
+      Serve.fetchUnsettled loc allowed
+        (rw (same_unsettled m own loc, same_all_stale m own loc) kept)
+  serves {p} {m} {own} (Serve.prefetch it) =
+      subst (Serve p (numbered m) (named own) _) (sym (numbered_prefetch m own it))
+        (Serve.prefetch it)
+  serves {p} {m} {own} (Serve.walkRead bytes current) =
+      Serve.walkRead bytes (ap (λ it. Contents-holds it bytes) (same_view m own) ∙ current)
+  serves (Serve.walkReadPastBuffer bytes allowed current) =
+      Serve.walkReadPastBuffer bytes allowed current
+  serves {p} {m} {own} (Serve.walkUpdate changes ready current) =
+      subst (Serve p (numbered m) (named own) _) (sym (numbered_land m own _ _))
+        (Serve.walkUpdate changes (same_update m own p _ ∙ ready) current)
+
+  pub internal_steps :
+      {p : Profile} {m : Memory (Fin n)} {own : Agent (Fin n)} {after : Memory (Fin n)}
+      → Internal p m own after
+      → Internal p (numbered m) (named own) (numbered after)
+  internal_steps {p} {m} {own} (Internal.propagate older entry newer held ready) =
+      subst (Internal p (numbered m) (named own))
+        (sym (
+          set_buffer _ own _
+          ∙ ap (λ it. setBuffer it (named own) (older ++ newer))
+              (numbered_land m own _ _
+                ∙ ap (λ it. land (numbered m) it (BufferEntry-bytes entry))
+                    (sym (same_kind m own)))))
+        (Internal.propagate older entry newer (same_buffer m own ∙ held) ready)
+  internal_steps {p} {m} {own} (Internal.repeatStore older entry newer held ready allowed string) =
+      subst (Internal p (numbered m) (named own))
+        (sym (
+          numbered_land m own _ _
+          ∙ ap (λ it. land (numbered m) it (BufferEntry-bytes entry)) (sym (same_kind m own))))
+        (Internal.repeatStore older entry newer (same_buffer m own ∙ held) ready allowed string)

@@ -1,0 +1,60 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Compiled code leaves the processor set up as it was.
+
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup
+from Rattle.x86_processor.specs.Instruction use IsSetUp, control_state
+from Rattle.x86_processor.specs.Kernel use KernelMode
+use X86.Base.Table
+from X86.State.Mode use Regs-paging, Regs-runsPlainly, Regs-trapPending
+from X86.State.Regs use Regs
+use X86.State.Segment
+from X86User.Machine.UserConfig use UserConfig
+from std.Bool use false, ◌||◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+stays_in_kernel_mode : {config : UserConfig} (r boot : Regs)
+    → control_state r ≡ control_state boot
+    → KernelMode config boot
+    → KernelMode config r
+unfolding control_state Regs-trapPending
+stays_in_kernel_mode r boot same mode = record {
+  ring_0 = ap (λ (it : Regs). it.cpl) same ∙ mode.ring_0;
+  is_64_bit = (ap (λ (it : Regs). it.cr0.pe) same ∙ mode.is_64_bit.0,
+      ap (λ (it : Regs). it.efer.lma) same ∙ mode.is_64_bit.1,
+      ap (λ (it : Regs). Segment.codeSize it.cs) same ∙ mode.is_64_bit.2,
+      ap (λ (it : Regs). it.systemFlags.vm) same ∙ mode.is_64_bit.3);
+  copies_forward = ap (λ (it : Regs). it.flags.df) same ∙ mode.copies_forward;
+  has_floats = (ap (λ (it : Regs). it.cr4.osfxsr) same ∙ mode.has_floats.0,
+      ap (λ (it : Regs). it.cr0.em) same ∙ mode.has_floats.1,
+      ap (λ (it : Regs). it.cr0.ts) same ∙ mode.has_floats.2);
+  has_default_floats =
+      ap (λ (it : Regs). record it.mxcsr { raised = Table.const false }) same
+      ∙ mode.has_default_floats;
+  has_vectors = (ap (λ (it : Regs). it.cr4.osxsave) same ∙ mode.has_vectors.0,
+      ap (λ (it : Regs). it.xcr0) same ∙ mode.has_vectors.1);
+  has_no_traps = (ap (λ (it : Regs). it.systemFlags.tf) same ∙ mode.has_no_traps.0,
+      ap (λ (it : Regs). it.systemFlags.ac) same ∙ mode.has_no_traps.1);
+  no_breakpoints = ap (λ (it : Regs). it.debug.dr7.enables) same ∙ mode.no_breakpoints;
+  owes_nothing = (ap (λ (it : Regs). it.interruptShadow) same ∙ mode.owes_nothing.0,
+      ap Regs-trapPending same ∙ mode.owes_nothing.1);
+  no_extensions =
+      ap (λ (it : Regs). it.cr4.cet || it.efer.uaie || it.cr4.pvi || it.cr4.lass) same
+      ∙ mode.no_extensions;
+}
+
+pub stays_set_up : (setup : Setup) (r : Regs) → HasControl setup r → IsSetUp setup.chip r
+stays_set_up setup r same =
+    rw setup.is_kernel (stays_in_kernel_mode r setup.boot same setup.is_set_up)
+
+pub same_paging :
+    (r boot : Regs) → control_state r ≡ control_state boot → Regs-paging r ≡ Regs-paging boot
+unfolding control_state Regs-paging
+same_paging r boot same = ap Regs-paging same
+
+pub runs_as_boot : (r boot : Regs)
+    → control_state r ≡ control_state boot
+    → Regs-runsPlainly r ≡ Regs-runsPlainly boot
+unfolding control_state Regs-runsPlainly X86.State.Mode.Regs-mutesBreakpoints
+runs_as_boot r boot same = ap Regs-runsPlainly same

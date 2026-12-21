@@ -1,0 +1,121 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a process follows a step of the processor that runs one of its tasks: by standing still, or
+-- by a step of the task.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
+from Rattle.bare.specs.Lemmas.Setting use Setup, pages_in
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_other, assigned_own
+from RattleLanguage.Options use any
+from RattleLemmas.Proofs.Tests use eqb_self
+from RattleLists.Cases use by_test
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Action, Buffered, after_action, assigned
+from RattleThreads.Machine use
+    Label, Process, ProcessStep, Task, UserStep as TaskStep, with_action, with_task
+from RattleThreads.Runs use ProcessSteps, is_advance_of
+from X86.Machine.Memory use Memory
+from X86.Machine.Processor use Status
+from X86.State.Regs use Regs
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (setup : Setup) (IsServing : ServiceRelation setup) (seat : ℕ → Option ThreadId)
+    (now : Process (processor_of setup)) (id : ThreadId) where
+  -- The process has followed a step that left the processor and its memory like this.
+  pub record Follows (had_retired is_commit : Bool) (saved : Regs) (status : Status)
+      (real : Memory ℕ) : Type 0 where
+    pub labels : List Label
+    pub later : Process (processor_of setup)
+    pub steps : ProcessSteps setup.host now labels later
+    pub same_mapped : later.mapped ≡ now.mapped
+    pub others : (other : ThreadId)
+        → other ≢ id
+        → (later.tasks other ≡ now.tasks other) × (later.stable other ≡ now.stable other)
+    pub matches : MemoryMatches (pages_in setup) seat real later.memory
+    pub has_retired : Bool
+    pub doing :
+        later.ended ≡ none
+        → IsDoing setup IsServing (later.stable id) saved status (later.tasks id) has_retired
+    -- For fairness: between any two commits, the task advances.
+    pub on_retiring : has_retired ≡ true → any (is_advance_of id) labels ≡ true
+    pub on_commit :
+        is_commit ≡ true
+        → (has_retired ≡ false) × (had_retired || any (is_advance_of id) labels ≡ true)
+
+mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
+    {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
+    (tied : IsTied setup real seat now slot id) where
+  abbrev pub IsFollowed : (had_retired is_commit : Bool) → Regs → Status → Memory ℕ → Type 0
+  IsFollowed = Follows setup IsServing seat now id
+
+  pub stands_still :
+      {had_retired is_commit : Bool} {saved : Regs} {status : Status} {memory : Memory ℕ}
+      {task : Task (processor_of setup)} (has_retired : Bool)
+      → now.tasks id ≡ task
+      → MemoryMatches (pages_in setup) seat memory now.memory
+      → IsDoing setup IsServing (now.stable id) saved status task has_retired
+      → has_retired ≡ false
+      → (is_commit ≡ true → had_retired ≡ true)
+      → IsFollowed had_retired is_commit saved status memory
+  stands_still {saved} {status} has_retired is_task matches doing early was_early = record {
+    labels = [];
+    later = now;
+    steps = ProcessSteps.stays;
+    same_mapped = refl;
+    others = λ _ _. (refl, refl);
+    matches = matches;
+    has_retired = has_retired;
+    doing = λ _.
+        subst⁻¹ (λ it. IsDoing setup IsServing (now.stable id) saved status it has_retired) is_task
+          doing;
+    on_retiring = λ never. absurd (false≢true (sym early ∙ never));
+    on_commit = λ commits. (early, ap (◌|| false) (was_early commits));
+  }
+
+  pub takes_step :
+      {had_retired is_commit has_retired : Bool} {saved : Regs} {status : Status}
+      {memory : Memory ℕ} {old : Task (processor_of setup)} (label : Label) (action : Action)
+      (task : Task (processor_of setup))
+      → now.tasks id ≡ old
+      → TaskStep setup.host now id old label (with_task (with_action now id action) id task)
+      → MemoryMatches (pages_in setup) seat memory (after_action now.memory id action)
+      → IsDoing setup IsServing (now.stable id) saved status task has_retired
+      → (has_retired ≡ true → is_commit ≡ false)
+      → (label ≡ Label.advancing id) ⊎ ((has_retired ≡ false) × (is_commit ≡ false))
+      → IsFollowed had_retired is_commit saved status memory
+  takes_step {is_commit} {has_retired} {saved} {status} label action task is_task step matches doing
+        is_early is_fair =
+      let advances : label ≡ Label.advancing id → any (is_advance_of id) [ label ] ≡ true =
+        λ same. rw same (ap (◌|| false) (eqb_self id)) in
+      record {
+        labels = [ label ];
+        later = with_task (with_action now id action) id task;
+        steps =
+            ProcessSteps.then_steps id tied.is_running (ProcessStep.by_user is_task step)
+              ProcessSteps.stays;
+        same_mapped = refl;
+        others = λ other differs. (assigned_other now.tasks id task other differs, refl);
+        matches = matches;
+        has_retired = has_retired;
+        doing = λ _.
+            subst⁻¹ (λ it. IsDoing setup IsServing (now.stable id) saved status it has_retired)
+              (assigned_own now.tasks id task) doing;
+        on_retiring = λ early. elim is_fair [
+          | inl same ↦ advances same
+          | inr (late, _) ↦ absurd (false≢true (sym late ∙ early))
+        ];
+        on_commit = λ commits.
+            (by_test has_retired (λ early. absurd (false≢true (sym (is_early early) ∙ commits)))
+                λ late. late,
+              elim is_fair [
+                | inl same ↦ grind_qf only (advances same)
+                | inr (_, differs) ↦ absurd (false≢true (sym differs ∙ commits))
+              ]);
+      }

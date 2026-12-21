@@ -1,0 +1,192 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the lemmas on a kernel assume of its processors, besides that its code is compiled.
+--
+-- The kernel's own proof gives these facts, since they depend on its page tables and on what may
+-- interrupt it.
+
+from Prim.Native.Nat use suc, ℕ
+from Rattle.x86_processor.specs.Instruction use Host, ReadsGate, control_state
+from Rattle.x86_processor.specs.Kernel use KernelMode
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, Pages, has_right, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Thread use pages_of
+from Rattle.x86_processor.specs.Processor use Abi, x86
+from RattleThreads.Machine use Host as Executable
+from X86.Base.Address use Contents, Contents-holds, PAddr, oldBytes
+from X86.Base.Bits use Bits, toNat
+use X86.Base.Table
+use X86.Config.Config
+from X86.Machine.Accept use Accept, Accepted
+from X86.Machine.ApicRules use Apic-receive
+from X86.Machine.Memory use MemEvent
+use X86.Machine.Mmu
+from X86.Machine.Mmu use Mmu
+from X86.Machine.Processor use Processor, Status, Status-accepts
+from X86.Machine.Prog use Stop
+use X86.Machine.ReadAhead
+from X86.Machine.ReadAhead use ReadAhead
+from X86.Machine.Request use Req
+from X86.State.Apic use Apic, ApicSignal
+from X86.State.Mode use Regs-paging, Regs-runsPlainly
+from X86.State.Paging use Paging
+from X86.State.Regs use Regs
+from X86.State.Translation use
+    Access, Access-isShadow, Access-isUser, Lookup, PageFaultCause, TlbOp, Translation
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+use X86.Std.Option as O
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The compiled kernel, and the processors that run it.
+pub record Setup : Type 1 where
+  pub chip : Host
+  pub is_kernel : chip.in_ring_0 ≡ true
+  pub abi : Abi
+  pub host : Executable (x86 chip abi)
+  pub mapped : (address : ℕ) → Bool  -- its stacks, which are always there
+  pub frame_of : (page : ℕ) → ℕ
+  pub is_spare : (frame : ℕ) → Bool
+  pub boot : Regs  -- as the code that sets up the processors leaves the control registers
+  pub is_set_up : KernelMode chip.config boot
+  pub runs_plainly : Regs-runsPlainly boot ≡ true
+
+abbrev pub count_of : Setup → ℕ
+count_of setup = suc setup.chip.config.lastCore
+
+abbrev pub pages_in : Setup → Pages
+pages_in setup = pages_of setup.chip setup.abi setup.host setup.frame_of setup.is_spare setup.mapped
+
+-- Compiled code never changes these.
+abbrev pub HasControl : Setup → Regs → Type 0
+HasControl setup r = control_state r ≡ control_state setup.boot
+
+-- What such an access finds in memory. A fetch may find an old copy.
+abbrev pub IsShown : Contents → MemEvent → Type 0
+IsShown contents (MemEvent.load bytes) = Contents-holds contents bytes ≡ true
+IsShown contents (MemEvent.walkRead _ bytes) = Contents-holds contents bytes ≡ true
+IsShown contents (MemEvent.walkUpdate changes) = Contents-holds contents (oldBytes changes) ≡ true
+IsShown contents _ = Unit
+
+-- What a processor may read unasked.
+abbrev pub is_read : MemEvent → Bool
+is_read (MemEvent.load _) = true
+is_read (MemEvent.walkRead _ _) = true
+is_read (MemEvent.fetch _ _) = true
+is_read _ = false
+
+abbrev pub IsShownIfAny : Contents → Option MemEvent → Type 0
+IsShownIfAny contents (some event) = IsShown contents event
+IsShownIfAny _ none = Unit
+
+mod _ (setup : Setup) where
+  -- Compiled code translates an address only to use it so.
+  abbrev pub MayTranslate : Bits 64 → Access → Type 0
+  MayTranslate address access =
+      ((Access-isUser access ≡ false)
+        × (Access-isShadow access ≡ false)
+        × (has_right (pages_in setup) access.kind (toNat address) ≡ true))
+      ⊎ ReadsGate address access
+
+  abbrev pub IsRight : Bits 64 → Access → Translation → Type 0
+  IsRight address access found =
+      (has_right (pages_in setup) access.kind (toNat address) ≡ true
+        → found ≡ Translation.ok (place_of (pages_in setup) (toNat address)))
+      × (found ≢ Translation.unmodelled)
+      × (ReadsGate address access
+          → (cause : PageFaultCause) × (found ≡ Translation.pageFault cause))
+
+  mod _ (core : Fin (count_of setup)) where
+    abbrev paging : Paging
+    paging = Regs-paging setup.boot
+
+    -- What processor `core` has cached and may be sent, as long as the page tables stay the same.
+    pub record Surroundings : Type 1 where
+      pub is_table : PAddr → Bool
+      pub HasTables : Contents → Type 0
+      pub is_apart : (address : ℕ)
+          → (pages_in setup).is_writable address ≡ true
+          → is_table (place_of (pages_in setup) address) ≡ false
+      pub keeps_tables : (old new : Contents)
+          → ((it : PAddr) → is_table it ≡ true → Table.get new it ≡ Table.get old it)
+          → HasTables old
+          → HasTables new
+      pub IsCalm : Mmu → Option ReadAhead → Apic → Type 0
+      pub translates :
+          {seen : Contents} {mmu after : Mmu} {ahead : Option ReadAhead} {apic : Apic}
+          {address : Bits 64} {access : Access} {event : Option MemEvent} {found : Translation}
+          → HasTables seen
+          → IsCalm mmu ahead apic
+          → Mmu.Translate setup.chip.config.cfg.profile
+              (setup.chip.config.cfg.cpu core)
+              (Config.isRam setup.chip.config.cfg)
+              paging mmu
+              (Lookup.linear address access)
+              event found after
+          → MayTranslate address access
+          → IsShownIfAny seen event
+          → (event ≡ none) × IsCalm after ahead apic × IsRight address access found
+      pub flushes : {mmu : Mmu} {ahead : Option ReadAhead} {apic : Apic}
+          → IsCalm mmu ahead apic
+          → IsCalm (Mmu.change paging mmu TlbOp.dropFailedWalks) ahead apic
+      pub answers : {mmu : Mmu} {ahead : Option ReadAhead} {apic : Apic} (request : Req)
+          → IsCalm mmu ahead apic
+          → IsCalm mmu (O.bind ahead λ it. ReadAhead.after it paging false request) apic
+      pub never_early : {mmu : Mmu} {it : ReadAhead} {apic : Apic} (request : Req)
+          → IsCalm mmu (some it) apic
+          → ReadAhead.answer it request ≡ none
+      pub walks :
+          {seen : Contents} {mmu after : Mmu} {ahead : Option ReadAhead} {apic : Apic}
+          {event : MemEvent}
+          → HasTables seen
+          → IsCalm mmu ahead apic
+          → Mmu.Fill setup.chip.config.cfg.profile
+              (setup.chip.config.cfg.cpu core)
+              paging mmu event after
+          → IsShown seen event
+          → (is_read event ≡ true) × IsCalm after ahead apic
+      pub marks_nothing :
+          {seen : Contents} {mmu after : Mmu} {ahead : Option ReadAhead} {apic : Apic}
+          {address : Bits 64} {access : Access} {is_nested : Bool} {event : MemEvent}
+          → HasTables seen
+          → IsCalm mmu ahead apic
+          → Mmu.SetDirty setup.chip.config.cfg.profile
+              (setup.chip.config.cfg.cpu core)
+              paging mmu
+              (Lookup.linear address access)
+              is_nested event after
+          → MayTranslate address access
+          → ⊥
+      pub reads_ahead :
+          {seen : Contents} {mmu after : Mmu} {ahead : Option ReadAhead} {apic : Apic}
+          {address : Bits 64} {access : Access} {event : MemEvent} {it : ReadAhead}
+          → HasTables seen
+          → IsCalm mmu ahead apic
+          → ReadAhead.Step setup.chip.config.cfg.profile
+              (setup.chip.config.cfg.cpu core)
+              (Config.isRam setup.chip.config.cfg)
+              paging address access mmu ahead event after it
+          → MayTranslate address access
+          → IsShown seen event
+          → (is_read event ≡ true) × IsCalm after (some it) apic
+      pub evicts : {mmu after : Mmu} {ahead : Option ReadAhead} {apic : Apic}
+          → IsCalm mmu ahead apic
+          → Mmu.Evict mmu after
+          → IsCalm after ahead apic
+      -- Interrupts are off.
+      pub MayArrive : ApicSignal → Type 0
+      pub no_startup : (page : Bits 8) → ¬ MayArrive (ApicSignal.sipi page)
+      pub arrives : {mmu : Mmu} {ahead : Option ReadAhead} {apic : Apic} {signal : ApicSignal}
+          → IsCalm mmu ahead apic
+          → MayArrive signal
+          → IsCalm mmu ahead (Apic-receive apic signal)
+      pub no_interrupt : (c : Processor) (it : Accepted) {apic : Apic}
+          → HasControl setup c.regs
+          → IsCalm c.mmu c.readAhead c.apic
+          → Status-accepts c.status it ≡ true
+          → ((stop : Stop) → c.status ≢ Status.stopped stop)
+          → Accept setup.chip.config.cfg.profile c.regs c.apic it apic
+          → ⊥

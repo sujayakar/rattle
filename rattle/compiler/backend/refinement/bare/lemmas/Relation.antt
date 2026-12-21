@@ -1,0 +1,69 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a processor that runs compiled code relates to a task.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, pages_in
+from Rattle.x86_processor.specs.Instruction use
+    MayResume, Registers, control_state, is_access, registers_of, registers_with
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches
+from Rattle.x86_processor.specs.Lemmas.User.Thread use IsExecuting
+from Rattle.x86_processor.specs.Processor use x86
+from RattleFunction.Processor use Processor, Rights
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Log
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use MayBeAlone, Process, Task
+from RattleThreads.Runs use IsSound
+from X86.Machine.Memory use Memory
+from X86.Machine.Processor use EntryPoint, Status
+from X86.Machine.Prog use Prog
+from X86.State.Regs use Regs
+from std.Bool use Bool, false, true
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub processor_of : Setup → Processor
+processor_of setup = x86 setup.chip setup.abi
+
+-- How a processor that carries out a service of the machine, such as port I/O, relates to a task.
+abbrev pub ServiceRelation : Setup → Type 1
+ServiceRelation setup =
+    (saved : Regs) → Status → Task (processor_of setup) → (has_retired : Bool) → Type 0
+
+mod _ (setup : Setup) (IsServing : ServiceRelation setup) where
+  -- A processor is about to run `task`, or is running it. The last index says whether the task has
+  -- already retired the instruction.
+  pub data IsDoing (stable : ℕ → Bool) (saved : Regs)
+      : Status → Task (processor_of setup) → (has_retired : Bool) → Type 0 where
+    is_between : {resumes : Bool}
+        → MayResume resumes saved.user
+        → IsDoing stable saved Status.ready (Task.ready (registers_with resumes saved.user)) false
+    in_instruction : {entry : EntryPoint} {rest : Prog Regs} {start : Registers} {log : Log}
+        → ((address : ℕ) → stable address ≡ true → setup.mapped address ≡ true)
+        → ((rights : Rights) (bytes : ℕ → ℕ)
+            → MayBeAlone setup.host stable start log rights bytes
+            → IsExecuting setup.chip setup.host.image setup.frame_of rights start bytes log saved
+                false rest)
+        → IsDoing stable saved (Status.running entry rest) (Task.executing start log) false
+    after_last_access : {entry : EntryPoint} {r : Regs}
+        → HasControl setup r
+        → IsDoing stable saved
+            (Status.running entry (Prog.ret r))
+            (Task.ready (registers_of r.user))
+            true
+    in_service : {status : Status} {task : Task (processor_of setup)} {has_retired : Bool}
+        → IsServing saved status task has_retired
+        → IsDoing stable saved status task has_retired
+
+mod _ (setup : Setup) where
+  -- All that a step relies on. `real` is the machine's memory.
+  pub record IsTied (real : Memory ℕ) (seat : ℕ → Option ThreadId)
+      (now : Process (processor_of setup)) (slot : ℕ) (id : ThreadId) : Type 0 where
+    pub is_running : now.ended ≡ none
+    pub same_mapped : now.mapped ≡ setup.mapped
+    pub seated : seat slot ≡ some id
+    pub are_valid : AreValid (pages_in setup)
+    pub matches : MemoryMatches (pages_in setup) seat real now.memory
+    pub is_sound : IsSound setup.host now id

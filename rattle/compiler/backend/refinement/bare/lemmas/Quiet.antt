@@ -1,0 +1,62 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a processor does unasked changes nothing that the process can see.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Setting use is_read
+from Rattle.x86_processor.specs.Lemmas.User.Changes use prefetch_matches
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches, Pages
+from Rattle.x86_processor.specs.Lemmas.User.Memory use fewer_copies_match
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Buffered
+from X86.Base.Address use PAddr
+use X86.Base.Table
+from X86.Config.Profile use Profile
+from X86.Init use eqNat, ◌++◌, ◌∈◌
+from X86.Machine.Memory use
+    Agent, MemEvent, Memory, Prefetched, Serve, addPrefetched, eqAgent, setPrefetched
+from X86User.Proofs.Basics use mem_append, mem_filter, mem_left, mem_right
+from std.Bool use false, false≢true, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from std.Path use refl, subst⁻¹, ◌≡◌
+
+mod _ {pages : Pages} (valid : AreValid pages) {seat : ℕ → Option ThreadId} {real : Memory ℕ}
+    {middle : Buffered} {profile : Profile} {agent : Agent ℕ}
+    (matches : MemoryMatches pages seat real middle) where
+  -- The process can't tell the two apart, and the contents are the same.
+  abbrev pub LooksSame : Memory ℕ → Type 0
+  LooksSame after = MemoryMatches pages seat after middle × (after.contents ≡ real.contents)
+
+  drops_copies : (kept : List Prefetched)
+      → ((it : Prefetched) → it ∈ kept → it ∈ Table.get real.prefetched agent)
+      → LooksSame (setPrefetched real agent kept)
+  unfolding setPrefetched
+  drops_copies kept fewer = (fewer_copies_match valid matches agent kept fewer, refl)
+
+  pub read_matches : {event : MemEvent} {after : Memory ℕ}
+      → is_read event ≡ true
+      → Serve profile real agent event after
+      → LooksSame after
+  read_matches _ (Serve.load _ _ _) = (matches, refl)
+  read_matches _ (Serve.walkRead _ _) = (matches, refl)
+  read_matches _ (Serve.walkReadPastBuffer _ _ _) = (matches, refl)
+  read_matches _ (Serve.fetchKeeping _ _) = (matches, refl)
+  read_matches _ (Serve.fetchPatched _ _ _) = (matches, refl)
+  read_matches _ (Serve.fetchRewritten _ _ _) = (matches, refl)
+  read_matches _ (Serve.fetchUnsettled _ _ _) = (matches, refl)
+  read_matches _ (Serve.fetch _) = drops_copies _ λ _ listed. (mem_filter _ _ listed).0
+  read_matches _ (Serve.fetchEarly newer copy older _ held _ _) = drops_copies _ λ it listed.
+      subst⁻¹ (it ∈◌) held (elim (mem_append newer _ listed) [
+        | inl early ↦ mem_left _ early
+        | inr late ↦ mem_right newer (◌∈◌.tail (mem_filter _ _ late).0)
+      ])
+  read_matches never _ = absurd (false≢true never)
+
+  pub copy_matches : {place : PAddr} {after : Memory ℕ}
+      → Serve profile real agent (MemEvent.prefetch place) after
+      → LooksSame after
+  unfolding addPrefetched setPrefetched
+  copy_matches (Serve.prefetch it) = (prefetch_matches valid matches agent it, refl)
