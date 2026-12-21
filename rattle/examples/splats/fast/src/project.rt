@@ -28,14 +28,14 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
-ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Unsaturated, ViewOf, Widens };
+ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
 ghost { from Rattle.plain.specs.Refines use Modest, Unseen };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Prim.Native.Nat use ℕ };
-ghost { from Rattle.model.types use Camera as SpecCamera };
+ghost { from Rattle.model.types use Camera as SpecCamera, Quaternion as SpecQuaternion };
 
 /// A Gaussian as the rasterizer sees it, in 64 bytes.
 #[derive(Clone, Copy)]
@@ -249,7 +249,9 @@ struct Matrix {
 
 impl Matrix {
     #[inline(always)]
-    fn times(&self, v: V3) -> V3 {
+    fn times(&self, v: V3) -> V3
+        ensures { (q : SpecQuaternion) → Rotates q self.now.m → Turned q v.x v.y v.z result.x result.y result.z }
+    {
         let m = &self.m;
         v3(
             m[0] * v.x + m[1] * v.y + m[2] * v.z,

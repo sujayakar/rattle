@@ -48,6 +48,9 @@ from Rattle.model.specs.Splat use Splat, project
 from Rattle.lemmas.specs.Estimate use rule
 from Rattle.facts.specs.Estimates use product64, own_size, difference64, wide_exact
 from Rattle.lemmas.specs.Reals use by_squares
+from std.Option use some-injective
+from native.List use get_elem?
+from Rattle.fast.specs.Projection use Entry
 
 mod _ where
   unfolding follows
@@ -589,4 +592,66 @@ mod _ where
       let e8 = check {size = whole 17} {error = 𝟙 / 70368744177664}
         (difference64 known.sub-6.ensures.value tt known.mul-27.range.0 E1 (product64 known.mul-27.ensures.value tt known.add-6.range.0 E2 (sum64 known.add-6.ensures.value known.mul-25.range.0 known.mul-26.range.0 (product64 known.mul-25.ensures.value c₂ c₂ x x) (product64 known.mul-26.ensures.value c₃ c₃ y y))))
         (linear tt (reify atom)) in
-      (_, _, _, _, _, _, _, _, _, refl, (e0.0, abs-≤ _ _ e0.1.1), (e1.0, abs-≤ _ _ e1.1.1), (e2.0, abs-≤ _ _ e2.1.1), (e3.0, abs-≤ _ _ e3.1.1), (e4.0, abs-≤ _ _ e4.1.1), (e5.0, abs-≤ _ _ e5.1.1), (e6.0, abs-≤ _ _ e6.1.1), (e7.0, abs-≤ _ _ e7.1.1), (e8.0, abs-≤ _ _ e8.1.1))
+      (_, _, _, _, _, _, _, _, _, refl, (e0.0, abs-≤ _ _ e0.1.0, abs-≤ _ _ e0.1.1), (e1.0, abs-≤ _ _ e1.1.0, abs-≤ _ _ e1.1.1), (e2.0, abs-≤ _ _ e2.1.0, abs-≤ _ _ e2.1.1), (e3.0, abs-≤ _ _ e3.1.0, abs-≤ _ _ e3.1.1), (e4.0, abs-≤ _ _ e4.1.0, abs-≤ _ _ e4.1.1), (e5.0, abs-≤ _ _ e5.1.0, abs-≤ _ _ e5.1.1), (e6.0, abs-≤ _ _ e6.1.0, abs-≤ _ _ e6.1.1), (e7.0, abs-≤ _ _ e7.1.0, abs-≤ _ _ e7.1.1), (e8.0, abs-≤ _ _ e8.1.0, abs-≤ _ _ e8.1.1))
+
+  -- An entry as an estimate of its exact value.
+  abbrev pub entry_est : {a : Float} {e : ℝ} → Entry e a → Estimate a e
+  entry_est {a} {e} h =
+      rule {size = whole 17} {error = 𝟙 / 70368744177664} λ (_ : Unit).
+        let n : Near (whole 17) (𝟙 / 70368744177664) a e = (h.0, (≤±_of_abs-≤ _ _ h.1, ≤±_of_abs-≤ _ _ h.2)) in n
+
+  -- Rot(q)ᵀ v from `rotation`'s entries: each coordinate three products and two sums.
+  pub project-impl-Matrix-times-returns {𝓁} : needs.project-impl-Matrix-times-returns-goal {𝓁}
+  project-impl-Matrix-times-returns known q (a0, a1, a2, a3, a4, a5, a6, a7, a8, meq, h0, h1, h2, h3, h4, h5, h6, h7, h8)
+      fx fy fz small =
+      let r = known.ranges in
+      let v = known.args.v in
+      let ax = ≤±-abs (real v.x) in
+      let ay = ≤±-abs (real v.y) in
+      let az = ≤±-abs (real v.z) in
+      let ex = given {size = abs (real v.x) + 𝟙} {error = 𝟘}
+        (Near-self _ v.x fx (linear ax (reify atom))) in
+      let ey = given {size = abs (real v.y) + 𝟙} {error = 𝟘}
+        (Near-self _ v.y fy (linear ay (reify atom))) in
+      let ez = given {size = abs (real v.z) + 𝟙} {error = 𝟘}
+        (Near-self _ v.z fz (linear az (reify atom))) in
+      let E0 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m.is ∙ ap (λ l. get_elem? l 0) meq))) h0) in
+      let E1 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-2.is ∙ ap (λ l. get_elem? l 1) meq))) h1) in
+      let E2 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-3.is ∙ ap (λ l. get_elem? l 2) meq))) h2) in
+      let E3 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-4.is ∙ ap (λ l. get_elem? l 3) meq))) h3) in
+      let E4 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-5.is ∙ ap (λ l. get_elem? l 4) meq))) h4) in
+      let E5 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-6.is ∙ ap (λ l. get_elem? l 5) meq))) h5) in
+      let E6 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-7.is ∙ ap (λ l. get_elem? l 6) meq))) h6) in
+      let E7 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-8.is ∙ ap (λ l. get_elem? l 7) meq))) h7) in
+      let E8 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-9.is ∙ ap (λ l. get_elem? l 8) meq))) h8) in
+      let hx =
+        check {size = whole 52 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 8796093022208}
+          (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value known.ranges-m.value.0 r.v-x.0 E0 ex)
+              (product64 known.mul-2.ensures.value known.ranges-m-2.value.0 r.v-y.0 E1 ey))
+            (product64 known.mul-3.ensures.value known.ranges-m-3.value.0 r.v-z.0 E2 ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hy =
+        check {size = whole 52 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 8796093022208}
+          (sum64 known.add-4.ensures.value known.add-3.range.0 known.mul-6.range.0
+            (sum64 known.add-3.ensures.value known.mul-4.range.0 known.mul-5.range.0
+              (product64 known.mul-4.ensures.value known.ranges-m-4.value.0 r.v-x.0 E3 ex)
+              (product64 known.mul-5.ensures.value known.ranges-m-5.value.0 r.v-y.0 E4 ey))
+            (product64 known.mul-6.ensures.value known.ranges-m-6.value.0 r.v-z.0 E5 ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hz =
+        check {size = whole 52 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 8796093022208}
+          (sum64 known.add-6.ensures.value known.add-5.range.0 known.mul-9.range.0
+            (sum64 known.add-5.ensures.value known.mul-7.range.0 known.mul-8.range.0
+              (product64 known.mul-7.ensures.value known.ranges-m-7.value.0 r.v-x.0 E6 ex)
+              (product64 known.mul-8.ensures.value known.ranges-m-8.value.0 r.v-y.0 E7 ey))
+            (product64 known.mul-9.ensures.value known.ranges-m-9.value.0 r.v-z.0 E8 ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let w = known.v3.ensures.value in
+      ((subst (λ t. IsFinite t) (sym w.0) hx.0, abs-≤ _ _ (linear (hx.1.1 & of_≡ (ap real w.0)) (reify atom))),
+       (subst (λ t. IsFinite t) (sym w.1) hy.0, abs-≤ _ _ (linear (hy.1.1 & of_≡ (ap real w.1)) (reify atom))),
+       (subst (λ t. IsFinite t) (sym w.2) hz.0, abs-≤ _ _ (linear (hz.1.1 & of_≡ (ap real w.2)) (reify atom))))

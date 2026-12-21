@@ -15,7 +15,8 @@ from std.Path use ◌≡◌
 from Rattle.model.types use Camera, Gaussian, Quaternion, Scene
 from std.List use List, [], ◌∷◌
 from Rattle.model.specs.Space use ◌<◌, ◌-◌, 𝟘
-from Rattle.model.specs.Splat use Splat, alpha, distance, project
+from Rattle.model.specs.Splat use Splat, alpha, distance, project, unturn
+from Rattle.model.specs.Space use vec
 from Rattle.model.specs.Picture use gaussian
 from Rattle.fast.types use project-Splat
 from Rattle.fast.specs.Tiles use Stands, ceiling, fq, fα, ε
@@ -96,9 +97,9 @@ Placed sp s =
     IsFinite s.x × near (whole 10 * (abs sp.x + whole 131072) / 9007199254740992) sp.x (real s.x)
     × IsFinite s.y × near (whole 10 * (abs sp.y + whole 131072) / 9007199254740992) sp.y (real s.y)
 
--- An entry of a matrix as found: finite, and within 2⁻⁴⁶ of e.
+-- An entry of a matrix as found: finite, and within 2⁻⁴⁶ of e, which is at most 17.
 abbrev pub Entry : ℝ → Float → Type 0
-Entry e a = IsFinite a × near (𝟙 / 70368744177664) e (real a)
+Entry e a = IsFinite a × (abs e ≤ whole 17) × near (𝟙 / 70368744177664) e (real a)
 
 -- Rot(q)ᵀ as `rotation` finds it for q within 2 in each coordinate: nine entries, by rows, each
 -- within 2⁻⁴⁶ of the spec's (`unturn`'s columns).
@@ -115,3 +116,14 @@ Rotates q m =
     × Entry (𝟙 - two * (y * y + z * z)) a0 × Entry (two * (x * y + w * z)) a1 × Entry (two * (x * z - w * y)) a2
     × Entry (two * (x * y - w * z)) a3 × Entry (𝟙 - two * (x * x + z * z)) a4 × Entry (two * (y * z + w * x)) a5
     × Entry (two * (x * z + w * y)) a6 × Entry (two * (y * z - w * x)) a7 × Entry (𝟙 - two * (x * x + y * y)) a8
+
+-- Rot(q)ᵀ v as `times` finds it from `rotation`'s matrix: each coordinate within
+-- 2⁻⁴³ (|v.x| + |v.y| + |v.z| + 1) of the spec's `unturn` (plain's `Unturned` has 2⁻⁴⁴).
+abbrev pub Turned : Quaternion → (vx vy vz rx ry rz : Float) → Type 0
+Turned q vx vy vz rx ry rz =
+    let S = abs (real vx) + abs (real vy) + abs (real vz) + 𝟙 in
+    let u = unturn q (vec (real vx) (real vy) (real vz)) in
+    IsFinite vx → IsFinite vy → IsFinite vz → S ≤ whole 1099511627776
+    → (IsFinite rx × near (S / 8796093022208) u.x (real rx))
+      × (IsFinite ry × near (S / 8796093022208) u.y (real ry))
+      × (IsFinite rz × near (S / 8796093022208) u.z (real rz))
