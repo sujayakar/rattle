@@ -737,3 +737,19 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         follows_port tied around tables busy.has_control busy.is_calm refl refl serving executes
           served;
   }
+
+  mod _ {core : Fin (count_of setup)} (around : Surroundings setup core) where
+    pub over_has_left :
+        (how : Ending) (c : Processor) → (port_services around).IsOver how c → HasLeft around how c
+    unfolding port_services
+    over_has_left _ _ left = left
+
+    pub tells_port : (event : ProcessorEvent) (ended : Option Ending)
+        → (port_services around).Tells event ended
+        → TellsPort event ended
+    unfolding port_services
+    tells_port _ _ tells = tells
+
+    pub shows_as_port : (port_services around).shown_by ≡ shown_by
+    unfolding port_services
+    shows_as_port = refl
