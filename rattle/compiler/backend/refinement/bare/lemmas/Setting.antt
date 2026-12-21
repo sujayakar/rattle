@@ -83,6 +83,11 @@ is_read (MemEvent.walkRead _ _) = true
 is_read (MemEvent.fetch _ _) = true
 is_read _ = false
 
+-- A lookup that faults has read an entry of the tables.
+abbrev pub only_reads : Option MemEvent → Bool
+only_reads none = true
+only_reads (some event) = is_read event
+
 -- These leave the platform as it is.
 abbrev pub is_port : PlatformReq → Bool
 is_port (PlatformReq.portIn _) = true
@@ -139,7 +144,7 @@ mod _ (setup : Setup) where
               event found after
           → MayTranslate address access
           → IsShownIfAny seen event
-          → (event ≡ none) × IsCalm after ahead apic × IsRight address access found
+          → (only_reads event ≡ true) × IsCalm after ahead apic × IsRight address access found
       pub flushes : {mmu : Mmu} {ahead : Option ReadAhead} {apic : Apic}
           → IsCalm mmu ahead apic
           → IsCalm (Mmu.change paging mmu TlbOp.dropFailedWalks) ahead apic

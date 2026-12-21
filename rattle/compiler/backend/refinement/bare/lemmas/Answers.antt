@@ -5,6 +5,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.bare.specs.Lemmas.Control use same_paging
+from Rattle.bare.specs.Lemmas.Quiet use read_matches
 from Rattle.bare.specs.Lemmas.Relation use IsTied, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, IsRight, IsShown, IsShownIfAny, MayTranslate, Setup, Surroundings, count_of,
@@ -333,6 +334,18 @@ mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
         is_silent unchanged effect calm = (same_memory unchanged effect, stays_calm _ calm,
             subst (λ (it : Memory ℕ). around.HasTables it.contents) unchanged tables)
 
+        reads_only_read : (event : MemEvent)
+            → is_read event ≡ true
+            → ProcessorEvent-isWalkUpdate (ProcessorEvent-ofTranslation (some event)) ≡ false
+        reads_only_read (MemEvent.walkUpdate _) never = absurd (false≢true never)
+        reads_only_read (MemEvent.load _) _ = refl
+        reads_only_read (MemEvent.walkRead _ _) _ = refl
+        reads_only_read (MemEvent.fetch _ _) _ = refl
+        reads_only_read (MemEvent.store _ _) never = absurd (false≢true never)
+        reads_only_read (MemEvent.rmw _ _) never = absurd (false≢true never)
+        reads_only_read (MemEvent.fence _) never = absurd (false≢true never)
+        reads_only_read (MemEvent.prefetch _) never = absurd (false≢true never)
+
         writes_nothing : (it : PAddr) → it ∈ [] → around.is_table it ≡ false
         writes_nothing _ never = absurd (not-mem-nil never)
 
@@ -358,11 +371,14 @@ mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
             let (_, after_calm, right) =
               around.translates tables calm (rw same at looked_up) may tt in
             is_silent unchanged (translation_is_right _ _ _ right) after_calm
-        by_translation {event = some _} looked_up served may =
+        by_translation {event = some read} looked_up served may =
             let (_, seen_tables, shown) = is_shown served in
-            let (silent, _, _) =
+            let (reads, after_calm, right) =
               around.translates seen_tables calm (rw same at looked_up) may shown in
-            absurd (cc silent)
+            let (matches, unchanged) = read_matches tied.are_valid tied.matches reads served in
+            ((nothing, translation_is_right _ _ _ right, nothing_can_act _ _, matches),
+              rw (reads_only_read read reads) (stays_calm _ after_calm),
+              subst⁻¹ around.HasTables unchanged tables)
 
         by_answer :
             {after : Processor} {request : Req} {answer : Req-Ans request} {event : ProcessorEvent}
