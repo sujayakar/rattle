@@ -149,7 +149,8 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
           (rights : Rights) × (bytes : ℕ → ℕ) × MayBeAlone setup.host
             (now.stable id)
             start log rights bytes
-      witness = let found = tied.is_sound.instruction _ _ is_task in (found.0, found.1, found.2)
+      witness =
+          let found = tied.behaves.is_sound.instruction _ _ is_task in (found.0, found.1, found.2)
 
       pub is_justified : {saved : Regs} {request : Req} {next : Req-Ans request → Prog Regs}
           → EachExecutes saved (Prog.ask request next)
@@ -248,7 +249,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
                   let reads =
                     permitted_reads _ _
                       (access_is_permitted held witness.2 under_way effect accesses).0 in
-                  (tied.is_sound.instruction _ _ is_task).5 address
+                  (tied.behaves.is_sound.instruction _ _ is_task).5 address
                     (reads address (ap is_some found))
                   ∙ can.finds address byte found)
                 λ silent.

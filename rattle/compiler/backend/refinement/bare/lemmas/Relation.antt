@@ -13,6 +13,7 @@ from Rattle.x86_processor.specs.Processor use x86
 from RattleFunction.Processor use Processor, Rights
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Log
+from RattleThreads.Kernel use Service
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use MayBeAlone, Process, Task
 from RattleThreads.Runs use IsSound
@@ -57,6 +58,15 @@ mod _ (setup : Setup) (IsServing : ServiceRelation setup) where
         → IsServing saved status task has_retired
         → IsDoing stable saved status task has_retired
 
+-- What the kernel's own proof says of each of its tasks.
+pub record IsWellBehaved (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId)
+    : Type 0 where
+  pub is_sound : IsSound setup.host now id
+  pub is_served : (registers : Registers) (service : Service)
+      → now.tasks id ≡ Task.ready registers
+      → setup.host.kernel.service_at registers ≡ some service
+      → setup.Serves service
+
 mod _ (setup : Setup) where
   -- All that a step relies on. `real` is the machine's memory.
   pub record IsTied (real : Memory ℕ) (seat : ℕ → Option ThreadId)
@@ -66,4 +76,4 @@ mod _ (setup : Setup) where
     pub seated : seat slot ≡ some id
     pub are_valid : AreValid (pages_in setup)
     pub matches : MemoryMatches (pages_in setup) seat real now.memory
-    pub is_sound : IsSound setup.host now id
+    pub behaves : IsWellBehaved setup now id

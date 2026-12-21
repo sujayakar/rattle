@@ -9,7 +9,7 @@ from Rattle.bare.specs.Lemmas.Machine use
 from Rattle.bare.specs.Lemmas.Moves use busy_at, moves
 from Rattle.bare.specs.Lemmas.Numbered use numbered
 from Rattle.bare.specs.Lemmas.Paces use Paces, executes_on, paces
-from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Relation use IsWellBehaved, processor_of
 from Rattle.bare.specs.Lemmas.Setting use Setup, count_of, pages_in
 from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid
 from RattleLanguage.Options use any, is_some
@@ -17,7 +17,7 @@ from RattleMemory.Memory use ThreadId
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use Process
 from RattleThreads.Proofs.Solo.Systems use by_option
-from RattleThreads.Runs use IsSound, ProcessSteps, is_advance_of, is_landing_of
+from RattleThreads.Runs use ProcessSteps, is_advance_of, is_landing_of
 use X86.Base.Table
 from X86.Init use eqNat
 from X86.Isa use x86Isa
@@ -54,10 +54,10 @@ pub record Running (setup : Setup) : Type 1 where
       → ((core : Fin (count_of setup)) × (seat core.val ≡ some id))
         ⊎ ((slot : ℕ) → seat slot ≢ some id)
   pub first : Process (processor_of setup)
-  pub is_sound : (labels : List Middle.Label) (now : Process (processor_of setup))
+  pub behaves : (labels : List Middle.Label) (now : Process (processor_of setup))
       → ProcessSteps setup.host first labels now
       → now.ended ≡ none
-      → (id : ThreadId) → IsSound setup.host now id
+      → (id : ThreadId) → IsWellBehaved setup now id
 
 abbrev pub Step : (setup : Setup)
     → X86Machine (count_of setup)
@@ -102,7 +102,7 @@ mod _ {setup : Setup} (run : Running setup) where
       goes goes_on =
           let it =
             moves (old.runs goes_on) run.are_valid goes_on
-              (run.is_sound old.labels old.now old.reached goes_on) step quiet in
+              (run.behaves old.labels old.now old.reached goes_on) step quiet in
           record {
             new = record {
               now = it.later;

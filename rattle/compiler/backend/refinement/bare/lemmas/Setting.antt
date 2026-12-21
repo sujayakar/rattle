@@ -12,6 +12,7 @@ from Rattle.x86_processor.specs.Kernel use KernelMode
 from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, Pages, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Thread use pages_of
 from Rattle.x86_processor.specs.Processor use Abi, x86
+from RattleThreads.Kernel use Service
 from RattleThreads.Machine use Host as Executable
 from X86.Base.Address use Contents, Contents-holds, PAddr, oldBytes
 from X86.Base.Bits use Bits, toNat
@@ -54,6 +55,9 @@ pub record Setup : Type 1 where
   pub boot : Regs  -- as the code that sets up the processors leaves the control registers
   pub is_set_up : KernelMode chip.config boot
   pub runs_plainly : Regs-runsPlainly boot ≡ true
+  -- What its tasks may ask of the machine. The kernel may also name services that it never asks for,
+  -- such as those that end a process that panics.
+  pub Serves : Service → Type 0
 
 abbrev pub count_of : Setup → ℕ
 count_of setup = suc setup.chip.config.lastCore

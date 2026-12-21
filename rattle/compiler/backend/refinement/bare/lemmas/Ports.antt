@@ -1,0 +1,699 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Port I/O as the services of a kernel. An `in` or `out` is a call that the process makes when the
+-- processor asks for the port, and the call returns when the instruction retires.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.bare.specs.Lemmas.Answers use
+    Accesses, IsJustified, IsMatched, answer_is_matched, changed_by, contents_outside, may_translate
+from Rattle.bare.specs.Lemmas.Control use same_paging, stays_set_up
+from Rattle.bare.specs.Lemmas.Follows use Follows
+from Rattle.bare.specs.Lemmas.PortAttempt use
+    IsNear, NearIn, NearOut, asks_quietly, left_after, nears_in, nears_out, never_faults,
+    never_returns
+from Rattle.bare.specs.Lemmas.PortCalls use
+    HasMoved, PortCall, UsesPorts, byte_of, in_call, makes_call, makes_exit, out_call, port_of,
+    returns, shown_as, waits
+from Rattle.bare.specs.Lemmas.PortCode use drains, port_in, receives, sends, with_byte
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
+from Rattle.bare.specs.Lemmas.Setting use
+    HasControl, Setup, Surroundings, count_of, is_port, pages_in
+from Rattle.bare.specs.Lemmas.Steps use
+    Outcome, Services, answer_is_no_commit, answer_shows_nothing, events_of, is_commit, same_rest,
+    same_result
+from Rattle.bare.specs.Lemmas.Unasked use Executes, IsBusy
+from Rattle.x86_processor.specs.Instruction use
+    IsAllowed, LinuxMode, MayResume, Progress, Registers, control_state, has_byte, registers_of,
+    registers_with
+from Rattle.x86_processor.specs.Kernel use KernelMode
+from Rattle.x86_processor.specs.Lemmas.User.Alone use Effect, attempt_continues, new_attempt
+from Rattle.x86_processor.specs.Lemmas.User.Executing use code_has_rights
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Memory use fence_matches
+from Rattle.x86_processor.specs.Lemmas.User.Thread use InAttempt, code_only
+from RattleBehavior.Behavior use Status as Ending
+from RattleDenotation.Platform use Event
+from RattleFunction.Processor use Cpu
+from RattleIntegers.Integer use pos, ℤ
+from RattleLanguage.Options use any, is_some
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use fits
+from RattleLists.Cases use same_some
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Holds, after_action
+from RattleThreads.Kernel use Service, ends_process, transfers
+from RattleThreads.Machine use Phase, Process, Task, code_bytes
+from RattleThreads.Runs use is_advance_of
+from RattleX86Instructions.Cycle use after_fetch
+from X86.Base.Bits use Bits, toNat
+use X86.Base.Table
+use X86.Config.Config
+from X86.Cycle use instructionCycle
+from X86.Machine.Memory use Agent, Fence, MemEvent, Memory, Serve
+from X86.Machine.Processor use
+    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate,
+    Status
+from X86.Machine.Prog use Exit, Prog
+use X86.Machine.ReadAhead
+from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
+from X86.Machine.Step use Processor-Answer
+use X86.Sem.Sem
+from X86.State.Mode use Regs-paging
+from X86.State.Regs use Regs
+from X86.State.Translation use Translation
+use X86.Std.BitVec
+from X86.Std.Fin use Fin
+use X86.Std.Option as O
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (setup : Setup) (r : Regs) (kept : HasControl setup r) where
+  fetch_keeps_control : (next : Bits 64) → HasControl setup (after_fetch r next)
+  unfolding control_state
+  fetch_keeps_control next =
+      let mode =
+        subst (λ ring. cond ring (KernelMode setup.chip.config r) (LinuxMode setup.chip.config r))
+          setup.is_kernel (stays_set_up setup r kept) in
+      let same : control_state (after_fetch r next) ≡ control_state r =
+        rw (← mode.owes_nothing.0) in
+      same ∙ kept
+
+  byte_keeps_control : (byte : Bits 8) → HasControl setup (with_byte r byte)
+  unfolding control_state
+  byte_keeps_control byte = kept
+
+mod _ {setup : Setup} (uses : UsesPorts setup) where
+  -- The events of a request to the platform. The machine never replies to the last one.
+  abbrev pub shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event
+  shown_by id (PlatformReq.portOut port byte) _ =
+      cond (eqb (toNat port.number) uses.exit_port) []
+        (shown_as id (out_call (toNat port.number) (toNat byte)) (pos 0))
+  shown_by id (PlatformReq.portIn port) byte =
+      shown_as id (in_call (toNat port.number)) (pos (toNat byte))
+  shown_by _ _ _ = []
+
+  -- The instruction is over but for its last fence, if it has one.
+  pub data IsEnding (r : Regs) : Prog Regs → Type 0 where
+    has_drained : IsEnding r (Prog.ret r)
+    has_yet_to_drain : IsEnding r (drains (Prog.ret r))
+
+  pub data ServesPort (saved : Regs) : Status → Task (processor_of setup) → Bool → Type 0 where
+    before_port :
+        {entry : EntryPoint} {rest : Prog Regs} {has_accessed : Bool} (cpu : Cpu Registers)
+        (service : Service)
+        → PortCall setup.host.image uses.exit_port cpu.registers service
+        → setup.host.kernel.service_at cpu.registers ≡ some service
+        → Holds cpu.bytes (code_bytes setup.host.image)
+        → InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes saved false
+            rest has_accessed
+        → ServesPort saved (Status.running entry rest) (Task.ready cpu.registers) false
+    after_port :
+        {entry : EntryPoint} {rest : Prog Regs} {result : _} (r : Regs) (registers : Registers)
+        (service : Service)
+        → HasControl setup r
+        → setup.host.kernel.Resumes registers result (registers_of r.user)
+        → IsEnding r rest
+        → ServesPort saved
+            (Status.running entry rest)
+            (Task.in_kernel registers service (Phase.answered result))
+            true
+
+  mod _ {core : Fin (count_of setup)} (around : Surroundings setup core) where
+    -- The processor has just sent the byte that ends the machine. This tells what runs after it, if
+    -- the machine doesn't end.
+    pub record HasLeft (how : Ending) (c : Processor) : Type 0 where
+      pub code : ℕ
+      pub is_exit : how ≡ Ending.exited code
+      pub entry : EntryPoint
+      pub next : Bits 64
+      pub is_status : c.status ≡ Status.running entry (drains (Prog.ret (after_fetch c.regs next)))
+      pub is_next : toNat next ≡ toNat c.regs.rip + 1
+      pub was_out : has_byte setup.host.image (toNat c.regs.rip) 0xEE ≡ true
+      pub has_control : HasControl setup c.regs
+      pub is_calm : around.IsCalm c.mmu c.readAhead c.apic
+
+  -- ## Before the port
+
+  -- What the instruction asks for in the end, with what it is to the process.
+  data IsAtPort (registers : Registers) (saved : Regs) : Service → Prog Regs → Type 0 where
+    at_out : (next : Bits 64)
+        → toNat next ≡ toNat registers.rip + 1
+        → eqb (port_of registers) uses.exit_port ≡ false
+        → IsAtPort registers saved
+            (transfers (out_call (port_of registers) (byte_of registers)))
+            (sends (after_fetch saved next))
+    at_in : (next : Bits 64)
+        → toNat next ≡ toNat registers.rip + 1
+        → IsAtPort registers saved
+            (transfers (in_call (port_of registers)))
+            (receives (after_fetch saved next))
+    at_exit : (next : Bits 64)
+        → toNat next ≡ toNat registers.rip + 1
+        → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
+        → eqb (port_of registers) uses.exit_port ≡ true
+        → IsAtPort registers saved
+            (ends_process (Ending.exited (byte_of registers)))
+            (sends (after_fetch saved next))
+
+  mod _ {cpu : Cpu Registers} {saved : Regs} {rest : Prog Regs} {has_accessed : Bool}
+      (inside : InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes saved
+        false rest has_accessed) where
+    abbrev Now : Progress
+    Now = record {
+      rest = rest;
+      saved = saved;
+      contents = inside.contents;
+      has_accessed = has_accessed;
+    }
+
+    -- Whatever the port is for, the instruction is near it.
+    is_near : {service : Service}
+        → PortCall setup.host.image uses.exit_port cpu.registers service
+        → (asked : PlatformReq) × (next : PlatformReq-Ans asked → Prog Regs) × IsNear inside.attempt
+            next Now
+          × (saved ≡ inside.attempt.start
+              → IsAtPort cpu.registers saved service (Prog.ask (Req.platform asked) next))
+    is_near (PortCall.writes has other) =
+        let (next, ends, near) = nears_out setup.is_kernel inside.attempt has in
+        (_, _, near _ inside.gets,
+          λ same.
+            subst (λ r. IsAtPort cpu.registers saved _ (sends (after_fetch r next))) same
+              (at_out next ends other))
+    is_near (PortCall.reads has) =
+        let (next, ends, near) = nears_in setup.is_kernel inside.attempt has in
+        (_, _, near _ inside.gets,
+          λ same.
+            subst (λ r. IsAtPort cpu.registers saved _ (receives (after_fetch r next))) same
+              (at_in next ends))
+    is_near (PortCall.exits has same_port) =
+        let (next, ends, near) = nears_out setup.is_kernel inside.attempt has in
+        (_, _, near _ inside.gets,
+          λ same.
+            subst (λ r. IsAtPort cpu.registers saved _ (sends (after_fetch r next))) same
+              (at_exit next ends has same_port))
+
+    never_ends : {service : Service} {r : Regs}
+        → PortCall setup.host.image uses.exit_port cpu.registers service
+        → rest ≢ Prog.ret r
+    never_ends call ended =
+        let (_, next, near, _) = is_near call in
+        never_returns inside.attempt next
+          (subst (λ it. IsNear inside.attempt next (record Now { rest = it })) ended near)
+
+    never_exits : {service : Service} {how : Exit}
+        → PortCall setup.host.image uses.exit_port cpu.registers service
+        → rest ≢ Prog.exit how
+    never_exits call left =
+        let (_, next, near, _) = is_near call in
+        never_faults inside.attempt next inside.paging
+          (subst (λ it. IsNear inside.attempt next (record Now { rest = it })) left near)
+
+  ending_never_exits : {r : Regs} {how : Exit} → ¬ IsEnding r (Prog.exit how)
+  ending_never_exits never = elim never [ ]
+
+  IsFence : Req → Type 0
+  IsFence (Req.fence _) = Unit
+  IsFence _ = ⊥
+
+  ending_is_fence : {r : Regs} {request : Req} {later : Req-Ans request → Prog Regs}
+      → IsEnding r (Prog.ask request later)
+      → IsFence request
+  unfolding IsFence
+  ending_is_fence has_yet_to_drain = tt
+
+  -- ## The process follows
+
+  mod _ {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
+      {slot : ℕ} {id : ThreadId} (tied : IsTied setup real seat now slot id) where
+    starts_port : (core : Fin (count_of setup)) {saved : Regs} {resumes : Bool}
+        → HasControl setup saved
+        → MayResume resumes saved.user
+        → now.tasks id ≡ Task.ready (registers_with resumes saved.user)
+        → (service : Service)
+        → setup.host.kernel.service_at (registers_with resumes saved.user) ≡ some service
+        → ServesPort saved
+            (Status.running EntryPoint.instruction
+              (Sem.run instructionCycle (setup.chip.config.cfg.cpu core) saved))
+            (Task.ready (registers_with resumes saved.user))
+            false
+    starts_port core {saved} {resumes} kept may is_task service asks =
+        let bytes =
+          λ (address : ℕ). toNat (Table.get real.contents (place_of (pages_in setup) address)) in
+        let has_image : Holds bytes (code_bytes setup.host.image) = λ address n found.
+          tied.matches.ram address (tied.are_valid.image_is_constant address (ap is_some found)).0
+          ∙ tied.matches.has_image address n found in
+        before_port (record { registers = registers_with resumes saved.user; bytes = bytes })
+          service (uses.is_call _ service asks (tied.behaves.is_served _ service is_task asks)) asks
+          has_image
+          (new_attempt tied.are_valid (code_has_rights tied.are_valid) setup.chip core saved
+            (stays_set_up setup saved kept) may bytes (λ address. BitVec.toNat_lt _) has_image
+            false)
+
+    justified :
+        {cpu : Cpu Registers} {request : Req} {later : Req-Ans request → Prog Regs}
+        {has_accessed : Bool} {saved : Regs}
+        (inside : InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes saved
+          false
+          (Prog.ask request later)
+          has_accessed)
+        → IsAllowed inside.attempt (Prog.ask request later)
+        → IsJustified tied saved request later
+    justified inside allowed = record {
+      rights = code_only;
+      last = _;
+      current = _;
+      has_accessed = _;
+      inside = inside;
+      fits = code_has_rights tied.are_valid;
+      allowed = allowed;
+    }
+
+    -- ## What the processor does meanwhile
+
+    asks_for_port : Prog Regs → Bool
+    asks_for_port (Prog.ask (Req.platform asked) _) = is_port asked
+    asks_for_port _ = false
+
+    at_a_port : {registers : Registers} {saved : Regs} {service : Service} {rest : Prog Regs}
+        → IsAtPort registers saved service rest
+        → asks_for_port rest ≡ true
+    unfolding asks_for_port
+    at_a_port (at_out _ _ _) = refl
+    at_a_port (at_in _ _) = refl
+    at_a_port (at_exit _ _ _ _) = refl
+
+    is_allowed_or_port :
+        {cpu : Cpu Registers} {service : Service} {request : Req}
+        {later : Req-Ans request → Prog Regs} {has_accessed : Bool} {saved : Regs}
+        (inside : InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes saved
+          false
+          (Prog.ask request later)
+          has_accessed)
+        → PortCall setup.host.image uses.exit_port cpu.registers service
+        → IsAllowed inside.attempt (Prog.ask request later)
+          ⊎ (asks_for_port (Prog.ask request later) ≡ true)
+    is_allowed_or_port inside call =
+        let (_, next, near, at_port) = is_near inside call in
+        elim (asks_quietly inside.attempt next near) [
+          | inl quiet ↦ inl quiet.is_allowed
+          | inr (same_saved, same) ↦ inr (ap asks_for_port same ∙ at_a_port (at_port same_saved))
+        ]
+
+    port_is_busy :
+        {core : Fin (count_of setup)} (around : Surroundings setup core) {c : Processor}
+        {status : Status} {task : Task (processor_of setup)} {had_retired : Bool}
+        → HasControl setup c.regs
+        → around.IsCalm c.mmu c.readAhead c.apic
+        → c.status ≡ status
+        → ServesPort c.regs status task had_retired
+        → IsBusy setup core around c
+    unfolding asks_for_port IsFence
+    port_is_busy {core} around {c} kept calm is_status
+          (before_port {rest} {has_accessed} cpu _ call _ _ inside) =
+        record {
+          has_control = kept;
+          is_calm = calm;
+          never_stops = λ _ never. cc only (is_status, never);
+          never_exits = λ asking. never_exits inside call (same_rest (sym is_status ∙ asking));
+          may_translate = λ asking.
+              let now_asks = asking_now (same_rest (sym is_status ∙ asking)) in
+              elim (is_allowed_or_port now_asks call) [
+                | inl allowed ↦ may_translate tied _ _ _ (justified now_asks allowed)
+                | inr never ↦ absurd (false≢true never)
+              ];
+          never_physical = λ asking.
+              elim (is_allowed_or_port
+                (asking_now {request = Req.translatePhysical _ _}
+                  (same_rest (sym is_status ∙ asking)))
+                call) [ inl never ↦ never | inr never ↦ false≢true never ];
+          only_ports = λ asking.
+              elim (is_allowed_or_port
+                (asking_now {request = Req.platform _} (same_rest (sym is_status ∙ asking))) call) [
+                  | inl never ↦ absurd never
+                  | inr uses_port ↦ uses_port
+                ];
+        }
+      where
+        asking_now : {request : Req} {later : Req-Ans request → Prog Regs}
+            → rest ≡ Prog.ask request later
+            → InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes c.regs
+                false
+                (Prog.ask request later)
+                has_accessed
+        asking_now same =
+            subst
+              (λ it.
+                InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes c.regs
+                  false it has_accessed)
+              same inside
+    port_is_busy {core} around {c} kept calm is_status (after_port r _ _ _ _ ending) = record {
+      has_control = kept;
+      is_calm = calm;
+      never_stops = λ _ never. cc only (is_status, never);
+      never_exits = λ asking. ending_never_exits (ends_so asking);
+      may_translate = λ asking. absurd (ending_is_fence (ends_so asking));
+      never_physical = λ asking. ending_is_fence (ends_so asking);
+      only_ports = λ asking. absurd (ending_is_fence (ends_so asking));
+    }
+      where
+        ends_so : {entry : EntryPoint} {it : Prog Regs}
+            → c.status ≡ Status.running entry it
+            → IsEnding r it
+        ends_so asking = subst (IsEnding r) (same_rest (sym is_status ∙ asking)) ending
+
+    follows_move :
+        {task : Task (processor_of setup)} {over : Option Ending} {shown : List Event}
+        {advances had_retired commits : Bool} {saved : Regs} {status : Status} {memory : Memory ℕ}
+        (Ends : Ending → Type 0) (has_retired : Bool)
+        → HasMoved setup now id task over shown advances
+        → MemoryMatches (pages_in setup) seat memory now.memory
+        → (over ≡ none → IsDoing setup ServesPort (now.stable id) saved status task has_retired)
+        → ((how : Ending) → over ≡ some how → Ends how)
+        → (has_retired ≡ true → had_retired || advances ≡ true)
+        → (commits ≡ true → (has_retired ≡ false) × (had_retired || advances ≡ true))
+        → Follows setup ServesPort seat now id shown Ends had_retired commits saved status memory
+    follows_move {saved} {status} {memory} Ends has_retired moved matches doing ends retiring
+          committing =
+        record {
+          labels = moved.labels;
+          later = moved.later;
+          steps = moved.steps;
+          same_mapped = moved.same.0;
+          when_ended = λ how over. ends how (sym moved.has_ended ∙ over);
+          shows = moved.shows;
+          others = λ other differs. (moved.others other differs, ap (λ it. it other) moved.same.2);
+          matches = subst⁻¹ (MemoryMatches (pages_in setup) seat memory) moved.same.1 matches;
+          has_retired = has_retired;
+          doing = λ still. rw (moved.has_task, moved.same.2) (doing (sym moved.has_ended ∙ still));
+          on_retiring = λ retired. rw moved.has_advanced (retiring retired);
+          on_commit = λ commits. rw moved.has_advanced (committing commits);
+        }
+
+    abbrev Next :
+        List Event
+        → (had_retired commits : Bool) {core : Fin (count_of setup)}
+          (around : Surroundings setup core)
+        → Processor
+        → Memory ℕ
+        → Type 0
+    Next shown had_retired commits around =
+        Outcome around {seat = seat} {now = now} {id = id} ServesPort (HasLeft around) shown
+          had_retired commits
+
+    mod _ {core : Fin (count_of setup)} (around : Surroundings setup core) {c : Processor}
+        (tables : around.HasTables real.contents) (kept : HasControl setup c.regs)
+        (calm : around.IsCalm c.mmu c.readAhead c.apic) where
+      abbrev Answers : (request : Req) → Req-Ans request → ProcessorEvent → Processor → Type 0
+      Answers =
+          Processor-Answer setup.chip.config.cfg.profile (setup.chip.config.cfg.cpu core)
+            (Config.isRam setup.chip.config.cfg) c
+
+      abbrev answered : EntryPoint → Req → ProcessorEvent → Processor → Prog Regs → Processor
+      answered entry request event after rest = record after {
+        status = Status.running entry rest;
+        readAhead = O.bind c.readAhead λ it.
+            ReadAhead.after it (Regs-paging c.regs) (ProcessorEvent-isWalkUpdate event) request;
+      }
+
+      stays_calm : (request : Req)
+          → around.IsCalm c.mmu
+              (O.bind c.readAhead λ it. ReadAhead.after it (Regs-paging c.regs) false request)
+              c.apic
+      stays_calm request = rw (same_paging c.regs setup.boot kept) (around.answers request calm)
+
+      byte_fits : (byte : Bits 8) → fits i64 (pos (toNat byte)) ≡ true
+      byte_fits byte = grind_qf (BitVec.toNat_lt byte)
+
+      same_matches : {memory : Memory ℕ}
+          → real ≡ memory
+          → MemoryMatches (pages_in setup) seat memory now.memory
+      same_matches same =
+          subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) same tied.matches
+
+      same_tables : {memory : Memory ℕ} → real ≡ memory → around.HasTables memory.contents
+      same_tables same = subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables
+
+      uses_port :
+          {resumes : Bool} {service : Service} {request : Req} {later : Req-Ans request → Prog Regs}
+          {answer : Req-Ans request} {event : ProcessorEvent} {after : Processor}
+          {memory : Memory ℕ} (entry : EntryPoint)
+          → now.tasks id ≡ Task.ready (registers_with resumes c.regs.user)
+          → setup.host.kernel.service_at (registers_with resumes c.regs.user) ≡ some service
+          → IsAtPort (registers_with resumes c.regs.user) c.regs service (Prog.ask request later)
+          → Answers request answer event after
+          → Accesses setup slot event real memory
+          → Next
+              (events_of shown_by id event)
+              false
+              (is_commit event)
+              around
+              (answered entry request event after (later answer))
+              memory
+      unfolding ProcessorEvent-access ProcessorEvent-isWalkUpdate
+      uses_port entry is_task asks (at_out next ends other) Processor-Answer.platform same =
+          let r = after_fetch c.regs next in
+          let called =
+            makes_call setup now id tied.is_running is_task "outb" _ uses.out_row (pos 0) asks
+              uses.has_out (λ trace. uses.allows_out trace _ _) refl in
+          record {
+            follows = rw other (
+                follows_move (λ how. HasLeft around how _) true called (same_matches same)
+                  (λ _. IsDoing.in_service (
+                    after_port r _ _ (fetch_keeps_control setup c.regs kept next)
+                      (uses.resumes_out _ next ends) has_yet_to_drain))
+                  (λ how never. absurd (none-ne-some how never)) (λ _. refl)
+                  λ never. absurd (false≢true never));
+            has_tables = same_tables same;
+            goes_on = λ _. (kept, stays_calm _);
+          }
+      uses_port entry is_task asks (at_in next ends) (Processor-Answer.platform {a = byte}) same =
+          let r = after_fetch c.regs next in
+          let called =
+            makes_call setup now id tied.is_running is_task "inb" _ uses.in_row (pos (toNat byte))
+              asks uses.has_in (λ trace. uses.allows_in trace _ byte) (byte_fits byte) in
+          record {
+            follows =
+                follows_move (λ how. HasLeft around how _) true called (same_matches same)
+                  (λ _. IsDoing.in_service (
+                    after_port (with_byte r byte) _ _
+                      (byte_keeps_control setup r (fetch_keeps_control setup c.regs kept next) byte)
+                      (uses.resumes_in _ next byte ends) has_drained))
+                  (λ how never. absurd (none-ne-some how never)) (λ _. refl)
+                  λ never. absurd (false≢true never);
+            has_tables = same_tables same;
+            goes_on = λ _. (kept, stays_calm _);
+          }
+      uses_port entry is_task asks (at_exit next ends was_out is_exit) Processor-Answer.platform
+            same =
+          record {
+            follows = rw is_exit (
+                follows_move (λ how. HasLeft around how _) true
+                  (makes_exit setup now id tied.is_running is_task _ asks) (same_matches same)
+                  (λ never. absurd (none-ne-some _ (sym never)))
+                  (λ how over. record {
+                    code = _;
+                    is_exit = sym (same_some over);
+                    entry = entry;
+                    next = next;
+                    is_status = refl;
+                    is_next = ends;
+                    was_out = was_out;
+                    has_control = kept;
+                    is_calm = stays_calm _;
+                  })
+                  (λ _. refl) λ never. absurd (false≢true never));
+            has_tables = same_tables same;
+            goes_on = λ _. (kept, stays_calm _);
+          }
+
+      -- ## The steps before the port and after it
+
+      gets_nearer :
+          {cpu : Cpu Registers} {service : Service} {request : Req}
+          {later : Req-Ans request → Prog Regs} {has_accessed : Bool} {answer : Req-Ans request}
+          {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ} (entry : EntryPoint)
+          → PortCall setup.host.image uses.exit_port cpu.registers service
+          → setup.host.kernel.service_at cpu.registers ≡ some service
+          → Holds cpu.bytes (code_bytes setup.host.image)
+          → now.tasks id ≡ Task.ready cpu.registers
+          → (inside : InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes
+              c.regs false
+              (Prog.ask request later)
+              has_accessed)
+          → Answers request answer event after
+          → Accesses setup slot event real memory
+          → Next
+              (events_of shown_by id event)
+              false
+              (is_commit event)
+              around
+              (answered entry request event after (later answer))
+              memory
+      gets_nearer {cpu} {service} {request} {later} {answer} {event} {after} {memory} entry call
+            asks has_image is_task inside answers same =
+          let (asked, next, near, at_port) = is_near inside call in
+          elim (asks_quietly inside.attempt next near) [
+            | inl quiet ↦
+                let why = justified inside quiet.is_allowed in
+                let ((action, effect, _, matches), still_calm, still_tables) =
+                  answer_is_matched tied around tables later kept calm answers same why in
+                let (silent, same_regs) = quiet.does_nothing effect in
+                record {
+                  follows =
+                      rw (answer_shows_nothing tied shown_by later answers why,
+                          answer_is_no_commit answers)
+                        (follows_move
+                          (λ how.
+                            HasLeft around how (answered entry request event after (later answer)))
+                          false (waits setup now id tied.is_running is_task)
+                          (subst
+                            (λ it.
+                              MemoryMatches (pages_in setup) seat memory
+                                (after_action now.memory id it))
+                            silent matches)
+                          (λ _. IsDoing.in_service (
+                            before_port cpu service call asks has_image (
+                              attempt_continues tied.are_valid (code_has_rights tied.are_valid)
+                                inside
+                                (subst
+                                  (Effect setup.chip (pages_in setup) false c.regs request answer
+                                    after.regs)
+                                  silent effect)
+                                quiet.is_allowed has_image λ _ _ never. cc never)))
+                          (λ how never. absurd (none-ne-some how never))
+                          (λ never. absurd (false≢true never)) λ never. absurd (false≢true never));
+                  has_tables = still_tables;
+                  goes_on = λ _. (subst⁻¹ (HasControl setup) same_regs kept, still_calm);
+                }
+            | inr (same_saved, same_rest) ↦
+                uses_port entry (is_task ∙ ap Task.ready (sym (starts_with inside same_saved)))
+                  (ap setup.host.kernel.service_at (starts_with inside same_saved) ∙ asks)
+                  (subst⁻¹ (IsAtPort _ c.regs service) same_rest (
+                    subst⁻¹ (λ it. IsAtPort it c.regs service (Prog.ask (Req.platform asked) next))
+                      (starts_with inside same_saved) (at_port same_saved)))
+                  answers same
+          ]
+        where
+          starts_with :
+              {rest : Prog Regs} {has_accessed : Bool}
+              (inside : InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes
+                c.regs false rest has_accessed)
+              → c.regs ≡ inside.attempt.start
+              → registers_with cpu.registers.resumes c.regs.user ≡ cpu.registers
+          starts_with inside same_saved =
+              ap (λ (it : Regs). registers_with cpu.registers.resumes it.user) same_saved
+              ∙ inside.attempt.has_registers
+
+      drains_late :
+          {r : Regs} {registers : Registers} {service : Service} {result : ℤ} {request : Req}
+          {later : Req-Ans request → Prog Regs} {answer : Req-Ans request} {event : ProcessorEvent}
+          {after : Processor} {memory : Memory ℕ} (entry : EntryPoint)
+          → HasControl setup r
+          → setup.host.kernel.Resumes registers result (registers_of r.user)
+          → now.tasks id ≡ Task.in_kernel registers service (Phase.answered result)
+          → IsEnding r (Prog.ask request later)
+          → Answers request answer event after
+          → Accesses setup slot event real memory
+          → Next
+              (events_of shown_by id event)
+              true
+              (is_commit event)
+              around
+              (answered entry request event after (later answer))
+              memory
+      unfolding ProcessorEvent-access ProcessorEvent-isWalkUpdate changed_by
+      drains_late {r} {registers} {service} {memory} entry control resumes is_task has_yet_to_drain
+            Processor-Answer.fence served =
+          record {
+            follows =
+                follows_move (λ how. HasLeft around how _) true
+                  (waits setup now id tied.is_running is_task)
+                  (fence_matches tied.are_valid tied.matches slot id tied.seated served)
+                  (λ _.
+                    IsDoing.in_service (after_port r registers service control resumes has_drained))
+                  (λ how never. absurd (none-ne-some how never)) (λ _. refl)
+                  λ never. absurd (false≢true never);
+            has_tables =
+                around.keeps_tables real.contents memory.contents
+                  (λ it _. contents_outside served it λ never. elim never [ ]) tables;
+            goes_on = λ _. (kept, stays_calm _);
+          }
+
+      retires_late :
+          {r last : Regs} {registers : Registers} {service : Service} {result : ℤ}
+          {memory : Memory ℕ} (entry : EntryPoint)
+          → HasControl setup r
+          → setup.host.kernel.Resumes registers result (registers_of r.user)
+          → now.tasks id ≡ Task.in_kernel registers service (Phase.answered result)
+          → IsEnding r (Prog.ret last)
+          → real ≡ memory
+          → Next [] true true around (record c { regs = last; status = Status.ready }) memory
+      retires_late entry control resumes is_task has_drained same = record {
+        follows =
+            follows_move (λ how. HasLeft around how _) false
+              (returns setup now id tied.is_running is_task resumes) (same_matches same)
+              (λ _. IsDoing.is_between λ set. set) (λ how never. absurd (none-ne-some how never))
+              (λ never. absurd (false≢true never)) λ _. (refl, refl);
+        has_tables = same_tables same;
+        goes_on = λ _. (control, calm);
+      }
+
+      follows_port :
+          {had_retired : Bool} {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ}
+          {status : Status} {task : Task (processor_of setup)}
+          → c.status ≡ status
+          → now.tasks id ≡ task
+          → ServesPort c.regs status task had_retired
+          → Executes setup core c event after
+          → Accesses setup slot event real memory
+          → Next (events_of shown_by id event) had_retired (is_commit event) around after memory
+      unfolding ProcessorEvent-access
+      follows_port is_status _ (before_port _ _ _ _ _ _) (Executes.begins ready) _ =
+          absurd (cc only (is_status, ready))
+      follows_port is_status is_task (before_port cpu service call asks has_image inside)
+            (Executes.is_answered {entry} asking answers) served =
+          gets_nearer entry call asks has_image is_task
+            (subst
+              (λ rest.
+                InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes c.regs
+                  false rest _)
+              (same_rest (sym is_status ∙ asking)) inside)
+            answers served
+      follows_port is_status _ (before_port _ _ call _ _ inside) (Executes.retires asking) _ =
+          absurd (never_ends inside call (same_rest (sym is_status ∙ asking)))
+      follows_port is_status _ (before_port _ _ call _ _ inside) (Executes.exits how asking) _ =
+          absurd (never_exits inside call (same_rest (sym is_status ∙ asking)))
+      follows_port is_status _ (after_port _ _ _ _ _ _) (Executes.begins ready) _ =
+          absurd (cc only (is_status, ready))
+      follows_port is_status is_task (after_port r registers service control resumes ending)
+            (Executes.is_answered {entry} asking answers) served =
+          drains_late entry control resumes is_task
+            (subst (IsEnding r) (same_rest (sym is_status ∙ asking)) ending) answers served
+      follows_port is_status is_task (after_port r registers service control resumes ending)
+            (Executes.retires {entry} asking) same =
+          retires_late entry control resumes is_task
+            (subst (IsEnding r) (same_rest (sym is_status ∙ asking)) ending) same
+      follows_port is_status _ (after_port r _ _ _ _ ending) (Executes.exits how asking) _ =
+          absurd (ending_never_exits
+            (subst (IsEnding r) (same_rest (sym is_status ∙ asking)) ending))
+
+  -- ## The services
+
+  pub port_services :
+      {core : Fin (count_of setup)} (around : Surroundings setup core) → Services around
+  port_services {core} around = record {
+    IsServing = ServesPort;
+    shown_by = shown_by;
+    IsOver = HasLeft around;
+    begins =
+        λ tied kept may is_task service asks. starts_port tied core kept may is_task service asks;
+    is_busy = λ tied kept calm serving. port_is_busy tied around kept calm refl serving;
+    follows = λ tied tables busy serving executes served.
+        follows_port tied around tables busy.has_control busy.is_calm refl refl serving executes
+          served;
+  }

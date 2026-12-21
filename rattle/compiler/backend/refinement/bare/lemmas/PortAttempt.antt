@@ -1,0 +1,272 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- An attempt at `in` or `out` asks for nothing but its code, until it asks for its port.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.bare.specs.Lemmas.PortCode use
+    byte_in, drains, in_byte, out_byte, port_in, reaches_in, reaches_out, reads_in, reads_out,
+    receives, sends, with_byte
+from Rattle.x86_processor.specs.Instruction use
+    Answers, Attempt, GetsTo, Host, IsAllowed, LinuxMode, Progress, Registers, beginning, has_byte
+from Rattle.x86_processor.specs.Kernel use KernelMode
+from Rattle.x86_processor.specs.Lemmas.Attempt use environment
+from Rattle.x86_processor.specs.Lemmas.Rows use at_start
+from Rattle.x86_processor.specs.Lemmas.Text use HasBytes, HasInstruction, byte_in_image
+from Rattle.x86_processor.specs.Lemmas.User.Alone use Effect, nothing
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Pages
+from RattleFunction.Processor use Cpu, Image, Rights
+from RattleLists.Cases use not_none, same_some
+from RattleThreads.Buffers use Action
+from RattleX86Decoding.Decoding use Decodes
+from RattleX86Execution.Environment use Environment
+from RattleX86Instructions.Cycle use TreeLeadsTo, after_fetch
+from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt
+from X86.Base.Address use Contents, Loc
+from X86.Base.Bits use Bits, ofNat, toNat
+from X86.Config.Config use CpuModel
+from X86.Machine.Memory use Fence
+from X86.Machine.Prog use Exit, Prog
+from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
+from X86.State.Regs use Regs
+from X86.State.Segment use ring0
+from X86.State.Translation use Access
+from X86.Syntax.Instr use Instr
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ {machine : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
+    (attempt : Attempt machine image rights cpu) where
+  abbrev own : Environment
+  own = environment attempt (λ _. attempt.may_page ≡ true) λ _. ⊥
+
+  mod _ {asked : PlatformReq} (next : PlatformReq-Ans asked → Prog Regs) where
+    abbrev at_port : Prog Regs
+    at_port = Prog.ask (Req.platform asked) next
+
+    -- It fetches its code and drains the store buffer, and then it asks for its port.
+    pub data IsNear : Progress → Type 0 where
+      leading : {rest : Prog Regs} {has_accessed : Bool}
+          → TreeLeadsTo own attempt.contents (drains at_port) rest
+          → IsNear (record {
+            rest = rest;
+            saved = attempt.start;
+            contents = attempt.contents;
+            has_accessed = has_accessed;
+          })
+      drained : {has_accessed : Bool}
+          → IsNear (record {
+            rest = at_port;
+            saved = attempt.start;
+            contents = attempt.contents;
+            has_accessed = has_accessed;
+          })
+
+    AfterDrain : Prog Regs → Type 0
+    AfterDrain (Prog.ask request later) =
+        (answer : Req-Ans request) (new_saved : Regs) (new_contents : Contents)
+        (has_accessed : Bool)
+        → Answers attempt attempt.start attempt.contents request answer new_saved new_contents
+        → IsNear (record {
+          rest = later answer;
+          saved = new_saved;
+          contents = new_contents;
+          has_accessed = has_accessed;
+        })
+    AfterDrain _ = Unit
+
+    after_drain : {rest : Prog Regs} → rest ≡ drains at_port → AfterDrain rest
+    unfolding AfterDrain
+    after_drain same = subst⁻¹ AfterDrain same drained_by
+      where
+        drained_by :
+            (answer : Unit) (new_saved : Regs) (new_contents : Contents) (has_accessed : Bool)
+            → Answers attempt attempt.start attempt.contents
+                (Req.fence Fence.drain)
+                answer new_saved new_contents
+            → IsNear (record {
+              rest = at_port;
+              saved = new_saved;
+              contents = new_contents;
+              has_accessed = has_accessed;
+            })
+        drained_by _ _ _ _ Answers.fences = drained
+
+    one_more :
+        {request : Req} {later : Req-Ans request → Prog Regs} {answer : Req-Ans request}
+        {saved new_saved : Regs} {contents new_contents : Contents} {had_accessed : Bool}
+        (has_accessed : Bool)
+        → IsNear (record {
+          rest = Prog.ask request later;
+          saved = saved;
+          contents = contents;
+          has_accessed = had_accessed;
+        })
+        → Answers attempt saved contents request answer new_saved new_contents
+        → IsNear (record {
+          rest = later answer;
+          saved = new_saved;
+          contents = new_contents;
+          has_accessed = has_accessed;
+        })
+    unfolding AfterDrain
+    one_more _ (leading (TreeLeadsTo.arrives same)) answers = after_drain same _ _ _ _ answers
+    one_more _ (leading (TreeLeadsTo.translates _ later)) (Answers.translates fits) =
+        leading (later _ fits)
+    one_more _ (leading (TreeLeadsTo.fetches _ later)) Answers.fetches = leading later
+    one_more _ drained answers = elim answers [ ]
+
+    -- What it asks for before that is allowed, and leaves memory alone.
+    pub record IsQuiet (request : Req) (later : Req-Ans request → Prog Regs) : Type 0 where
+      pub is_allowed : IsAllowed attempt (Prog.ask request later)
+      pub does_nothing :
+          {pages : Pages} {may_page : Bool} {saved new_saved : Regs} {answer : Req-Ans request}
+          {action : Action}
+          → Effect machine pages may_page saved request answer new_saved action
+          → (action ≡ nothing) × (new_saved ≡ saved)
+
+    IsQuietIfAny : Prog Regs → Type 0
+    IsQuietIfAny (Prog.ask request later) = IsQuiet request later
+    IsQuietIfAny _ = Unit
+
+    abbrev DoesNothing : Req → Type 0
+    DoesNothing request =
+        (pages : Pages) (may_page : Bool) (saved new_saved : Regs) (answer : Req-Ans request)
+        (action : Action)
+        → Effect machine pages may_page saved request answer new_saved action
+        → (action ≡ nothing) × (new_saved ≡ saved)
+
+    drain_does_nothing : DoesNothing (Req.fence Fence.drain)
+    drain_does_nothing _ _ _ _ _ _ Effect.fenced = (refl, refl)
+
+    fetch_does_nothing : (loc : Loc) → DoesNothing (Req.fetch loc)
+    fetch_does_nothing _ _ _ _ _ _ _ (Effect.got_code _) = (refl, refl)
+
+    translation_does_nothing :
+        (address : Bits 64) (access : Access) → DoesNothing (Req.translate address access)
+    translation_does_nothing _ _ _ _ _ _ _ _ (Effect.translated _ _) = (refl, refl)
+    translation_does_nothing _ _ _ _ _ _ _ _ (Effect.faulted _) = (refl, refl)
+
+    drain_is_quiet : {rest : Prog Regs} → rest ≡ drains at_port → IsQuietIfAny rest
+    unfolding IsQuietIfAny
+    drain_is_quiet same =
+        subst⁻¹ IsQuietIfAny same
+          (record { is_allowed = tt; does_nothing = drain_does_nothing _ _ _ _ _ _ })
+
+    pub asks_quietly :
+        {request : Req} {later : Req-Ans request → Prog Regs} {saved : Regs} {contents : Contents}
+        {has_accessed : Bool}
+        → IsNear (record {
+          rest = Prog.ask request later;
+          saved = saved;
+          contents = contents;
+          has_accessed = has_accessed;
+        })
+        → IsQuiet request later ⊎ ((saved ≡ attempt.start) × (Prog.ask request later ≡ at_port))
+    unfolding IsQuietIfAny
+    asks_quietly (leading (TreeLeadsTo.arrives same)) = inl (drain_is_quiet same)
+    asks_quietly (leading (TreeLeadsTo.translates {address} {access} allowed _)) = inl (record {
+      is_allowed = inl allowed;
+      does_nothing = translation_does_nothing address access _ _ _ _ _ _;
+    })
+    asks_quietly (leading (TreeLeadsTo.fetches {places} allowed _)) =
+        inl (record { is_allowed = allowed; does_nothing = fetch_does_nothing places _ _ _ _ _ _ })
+    asks_quietly drained = inr (refl, refl)
+
+    pub never_returns : {r saved : Regs} {contents : Contents} {has_accessed : Bool}
+        → ¬ IsNear (record {
+          rest = Prog.ret r;
+          saved = saved;
+          contents = contents;
+          has_accessed = has_accessed;
+        })
+    never_returns (leading (TreeLeadsTo.arrives never)) = cc never
+
+    pub never_faults : {how : Exit} {saved : Regs} {contents : Contents} {has_accessed : Bool}
+        → attempt.may_page ≡ false
+        → ¬ IsNear (record {
+          rest = Prog.exit how;
+          saved = saved;
+          contents = contents;
+          has_accessed = has_accessed;
+        })
+    never_faults _ (leading (TreeLeadsTo.arrives never)) = cc never
+    never_faults keeps_pages (leading (TreeLeadsTo.pages _ may)) =
+        false≢true (sym keeps_pages ∙ may)
+
+    pub stays_near :
+        TreeLeadsTo own attempt.contents (drains at_port) (beginning attempt).rest
+        → (now : Progress) → GetsTo attempt now
+        → IsNear now
+    stays_near first _ GetsTo.begins = leading first
+    stays_near first _ (GetsTo.continues before answers) =
+        one_more _ (stays_near first _ before) answers
+
+-- ## From the instruction's one byte
+
+has_one_byte : (image : Image) (pc byte : ℕ)
+    → byte < 256
+    → has_byte image pc byte ≡ true
+    → HasBytes image pc [ ofNat 8 byte ]
+has_one_byte image pc byte small has zero _ listed =
+    let same : pc + 0 ≡ pc = omega in
+    rw (same, ← same_some listed, toNat-ofNat_of_lt 8 byte small) (byte_in_image image pc byte has)
+has_one_byte _ _ _ _ _ (suc _) _ listed = absurd (not_none listed)
+
+one_byte_instruction : (machine : Host) (image : Image) (pc byte : ℕ) {instruction : Instr}
+    → byte < 256
+    → has_byte image pc byte ≡ true
+    → ((model : CpuModel) → Decodes model [ ofNat 8 byte ] instruction)
+    → HasInstruction machine image pc instruction (pc + 1)
+one_byte_instruction machine image pc byte small has reads = record {
+  bytes = _;
+  in_image = has_one_byte image pc byte small has;
+  decodes = λ _. reads _;
+  ends = refl;
+}
+
+mod _ {machine : Host} (is_kernel : machine.in_ring_0 ≡ true) {image : Image} {rights : Rights}
+    {cpu : Cpu Registers} (attempt : Attempt machine image rights cpu) where
+  abbrev pub left_after : (next : Bits 64) → Regs
+  left_after = after_fetch attempt.start
+
+  level : attempt.start.cpl ≡ ring0
+  level =
+      (subst
+        (λ ring.
+          cond ring (KernelMode machine.config attempt.start)
+            (LinuxMode machine.config attempt.start))
+        is_kernel attempt.is_set_up).ring_0
+
+  abbrev pub NearOut : (next : Bits 64) → Progress → Type 0
+  NearOut next =
+      IsNear attempt
+        {asked = PlatformReq.portOut (port_in (left_after next)) (byte_in (left_after next))}
+        λ _. drains (Prog.ret (left_after next))
+
+  abbrev pub NearIn : (next : Bits 64) → Progress → Type 0
+  NearIn next =
+      IsNear attempt {asked = PlatformReq.portIn (port_in (left_after next))}
+        λ byte. Prog.ret (with_byte (left_after next) byte)
+
+  pub nears_out :
+      has_byte image (toNat cpu.registers.rip) 0xEE ≡ true
+      → (next : Bits 64) × (toNat next ≡ toNat cpu.registers.rip + 1)
+        × ((now : Progress) → GetsTo attempt now → NearOut next now)
+  nears_out has =
+      let code = one_byte_instruction machine image _ 0xEE omega has reads_out in
+      let (next, ends, leads) =
+        reaches_out (own attempt) is_kernel level (at_start attempt _ _ refl code) in
+      (next, ends, stays_near attempt _ leads)
+
+  pub nears_in :
+      has_byte image (toNat cpu.registers.rip) 0xEC ≡ true
+      → (next : Bits 64) × (toNat next ≡ toNat cpu.registers.rip + 1)
+        × ((now : Progress) → GetsTo attempt now → NearIn next now)
+  nears_in has =
+      let code = one_byte_instruction machine image _ 0xEC omega has reads_in in
+      let (next, ends, leads) =
+        reaches_in (own attempt) is_kernel level (at_start attempt _ _ refl code) in
+      (next, ends, stays_near attempt _ leads)

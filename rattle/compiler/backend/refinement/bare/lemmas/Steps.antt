@@ -61,7 +61,7 @@ unfolding ProcessorEvent-ofTranslation
 translation_is_no_commit none = refl
 translation_is_no_commit (some _) = refl
 
-answer_is_no_commit :
+pub answer_is_no_commit :
     {profile : Profile} {cpu : CpuModel} {is_ram : PAddr → Bool} {c : Processor} {request : Req}
     {answer : Req-Ans request} {event : ProcessorEvent} {after : Processor}
     → Processor-Answer profile cpu is_ram c request answer event after
@@ -70,7 +70,7 @@ answer_is_no_commit (Processor-Answer.translate _) = translation_is_no_commit _
 answer_is_no_commit (Processor-Answer.translatePhysical _) = translation_is_no_commit _
 answer_is_no_commit _ = refl
 
-same_rest : {first second : EntryPoint} {rest other : Prog Regs}
+pub same_rest : {first second : EntryPoint} {rest other : Prog Regs}
     → Status.running first rest ≡ Status.running second other
     → rest ≡ other
 same_rest {rest} same = ap rest_of same
@@ -79,7 +79,7 @@ same_rest {rest} same = ap rest_of same
     rest_of (Status.running _ it) = it
     rest_of _ = rest
 
-same_result : {r other : Regs} → Prog.ret r ≡ Prog.ret other → r ≡ other
+pub same_result : {r other : Regs} → Prog.ret r ≡ Prog.ret other → r ≡ other
 same_result {r} same = ap result_of same
   where
     result_of : Prog Regs → Regs
@@ -93,6 +93,27 @@ abbrev pub events_of :
     → List Event
 events_of shown_by id (ProcessorEvent.platform asked answer) = shown_by id asked answer
 events_of _ _ _ = []
+
+mod _ {setup : Setup} {core : Fin (count_of setup)} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
+    {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
+    (tied : IsTied setup real seat now slot id) where
+  pub answer_shows_nothing :
+      (shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event)
+      {c : Processor} {request : Req} {answer : Req-Ans request} {event : ProcessorEvent}
+      {after : Processor} (next : Req-Ans request → Prog Regs)
+      → Processor-Answer setup.chip.config.cfg.profile
+          (setup.chip.config.cfg.cpu core)
+          (Config.isRam setup.chip.config.cfg)
+          c request answer event after
+      → IsJustified tied c.regs request next
+      → events_of shown_by id event ≡ []
+  unfolding ProcessorEvent-ofTranslation
+  answer_shows_nothing _ _ (Processor-Answer.translate {e = none} _) _ = refl
+  answer_shows_nothing _ _ (Processor-Answer.translate {e = some _} _) _ = refl
+  answer_shows_nothing _ _ (Processor-Answer.translatePhysical {e = none} _) _ = refl
+  answer_shows_nothing _ _ (Processor-Answer.translatePhysical {e = some _} _) _ = refl
+  answer_shows_nothing _ _ Processor-Answer.platform why = absurd why.allowed
+  answer_shows_nothing _ _ _ _ = refl
 
 mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
     {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)} {id : ThreadId} where
@@ -170,23 +191,6 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
           (events_of services.shown_by id event) had_retired (is_commit event)
 
     -- ## The steps of an instruction
-
-    answer_shows_nothing :
-        {c : Processor} {request : Req} {answer : Req-Ans request} {event : ProcessorEvent}
-        {after : Processor} (next : Req-Ans request → Prog Regs)
-        → Processor-Answer setup.chip.config.cfg.profile
-            (setup.chip.config.cfg.cpu core)
-            (Config.isRam setup.chip.config.cfg)
-            c request answer event after
-        → IsJustified tied c.regs request next
-        → events_of services.shown_by id event ≡ []
-    unfolding ProcessorEvent-ofTranslation
-    answer_shows_nothing _ (Processor-Answer.translate {e = none} _) _ = refl
-    answer_shows_nothing _ (Processor-Answer.translate {e = some _} _) _ = refl
-    answer_shows_nothing _ (Processor-Answer.translatePhysical {e = none} _) _ = refl
-    answer_shows_nothing _ (Processor-Answer.translatePhysical {e = some _} _) _ = refl
-    answer_shows_nothing _ Processor-Answer.platform why = absurd why.allowed
-    answer_shows_nothing _ _ _ = refl
 
     is_making :
         {saved : Regs} {rest : Prog Regs} {start : Registers} {log : Log}
@@ -364,7 +368,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         let why = is_justified services.IsServing tied within is_task own in
         let (matched, still_calm, still_tables) =
           answer_is_matched tied around tables next kept calm answered served why in
-        shows_nothing (answer_shows_nothing next answered why) (
+        shows_nothing (answer_shows_nothing tied services.shown_by next answered why) (
           outcome
             (subst⁻¹
               (λ commits.

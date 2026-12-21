@@ -80,7 +80,7 @@ with_byte r byte = record r {
   gpr = Table.set r.gpr Gpr.rax (Bits.splice (Table.get r.gpr Gpr.rax) 0 byte);
 }
 
-abbrev drains : {A : Type 0} → Prog A → Prog A
+abbrev pub drains : {A : Type 0} → Prog A → Prog A
 drains rest = Prog.ask (Req.fence Fence.drain) λ _. rest
 
 abbrev pub receives : Regs → Prog Regs
@@ -185,7 +185,7 @@ mod _ {context : Sem.Env} (is_user : IsUserState true context.start) (r : Regs)
 -- The cycle fetches the instruction and drains the store buffer. Then it asks for its port.
 mod _ (env : Environment) (in_ring_0 : env.space.in_ring_0 ≡ true) (level : env.start.cpl ≡ ring0)
     {memory : Contents} {end : ℕ} where
-  pub reaches : {instruction : Instr} (rest : Regs → Prog Regs)
+  reaches : {instruction : Instr} (rest : Regs → Prog Regs)
       → ((is_user : IsUserState true env.start) (r : Regs) (after : IsUserState true r)
             (level : r.cpl ≡ ring0)
           → cycle_of {context = context_of env} is_user r after level instruction ≡ drains (rest r))
@@ -204,3 +204,19 @@ mod _ (env : Environment) (in_ring_0 : env.space.in_ring_0 ≡ true) (level : en
           (cycle (ring env.start env.is_user) (after_fetch env.start next)
             (ring _ (IsUserState-after_fetch env.is_user next)) level)
           (carries_on (λ (it : Unit × Regs). Prog.ret it.1) leads.out))
+
+  pub reaches_out :
+      IsAt env env.start memory out_byte end
+      → (next : Bits 64) × (toNat next ≡ end)
+        × TreeLeadsTo env memory
+            (drains (sends (after_fetch env.start next)))
+            (Sem.run instructionCycle env.cpu env.start)
+  reaches_out = reaches sends λ is_user r after level. out_cycle is_user r after level
+
+  pub reaches_in :
+      IsAt env env.start memory in_byte end
+      → (next : Bits 64) × (toNat next ≡ end)
+        × TreeLeadsTo env memory
+            (drains (receives (after_fetch env.start next)))
+            (Sem.run instructionCycle env.cpu env.start)
+  reaches_in = reaches receives λ is_user r after level. in_cycle is_user r after level

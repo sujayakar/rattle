@@ -1,0 +1,253 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a task's port I/O is to its process: a call that sends and fills no buffer.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.String use String
+from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Setting use Setup
+from Rattle.x86_processor.specs.Instruction use Registers, has_byte
+from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_other, assigned_own
+from RattleBehavior.Behavior use Status as Ending
+from RattleDenotation.Platform use Event, Exchange, SystemCall, SystemRequest, replied, requested
+from RattleFunction.Processor use Image
+from RattleIntegers.Integer use pos, ℤ
+from RattleLanguage.Options use any
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Value use fits
+from RattleLemmas.Proofs.Tests use eqb_self
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Kernel use Service, Transfer, ends_process, request_for, transfers
+from RattleThreads.Machine use
+    KernelStep, Label, Phase, Process, ProcessStep, Task, UserStep as TaskStep, with_task
+from RattleThreads.Runs use ProcessSteps, is_advance_of
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+use X86.Base.Table
+from X86.State.Regs use Gpr, eqGpr
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## The calls
+
+-- The port in `dx` and the byte in `al`.
+abbrev pub port_of : Registers → ℕ
+port_of registers = toNat (Bits.zext 16 (Table.get registers.gpr Gpr.rdx))
+
+abbrev pub byte_of : Registers → ℕ
+byte_of registers = toNat (Bits.zext 8 (Table.get registers.gpr Gpr.rax))
+
+abbrev pub calls : (name : String) (arguments : List ℕ) → Transfer
+calls name arguments = record {
+  name = name;
+  arguments = arguments;
+  sent = [];
+  unshown = 0;
+  filled = [];
+  lent = none;
+}
+
+abbrev pub out_call : (port byte : ℕ) → Transfer
+out_call port byte = calls "outb" [ port, byte ]
+
+abbrev pub in_call : (port : ℕ) → Transfer
+in_call port = calls "inb" [ port ]
+
+abbrev pub answers_with : Transfer → ℤ → Exchange
+answers_with it result = record { request = request_for it []; received = []; result = result }
+
+abbrev pub shown_as : ThreadId → Transfer → ℤ → List Event
+shown_as id it result = [ requested id (request_for it []), replied id (answers_with it result) ]
+
+abbrev pub went_to : Registers → (next : Bits 64) → Registers
+went_to registers next = record registers { rip = next; resumes = false }
+
+abbrev pub got_byte : Registers → Bits 8 → Registers
+got_byte registers byte = record registers {
+  gpr = Table.set registers.gpr Gpr.rax (Bits.splice (Table.get registers.gpr Gpr.rax) 0 byte);
+}
+
+-- The instruction at these registers, by the service that it is to the process. A byte sent to
+-- `exit_port` ends the machine, and so the process.
+pub data PortCall (image : Image) (exit_port : ℕ) (registers : Registers) : Service → Type 0 where
+  writes :
+      has_byte image (toNat registers.rip) 0xEE ≡ true
+      → eqb (port_of registers) exit_port ≡ false
+      → PortCall image exit_port registers
+          (transfers (out_call (port_of registers) (byte_of registers)))
+  reads :
+      has_byte image (toNat registers.rip) 0xEC ≡ true
+      → PortCall image exit_port registers (transfers (in_call (port_of registers)))
+  exits :
+      has_byte image (toNat registers.rip) 0xEE ≡ true
+      → eqb (port_of registers) exit_port ≡ true
+      → PortCall image exit_port registers (ends_process (Ending.exited (byte_of registers)))
+
+-- All that the kernel asks of the machine is port I/O.
+pub record UsesPorts (setup : Setup) : Type 1 where
+  pub exit_port : ℕ
+  pub is_call : (registers : Registers) (service : Service)
+      → setup.host.kernel.service_at registers ≡ some service
+      → setup.Serves service
+      → PortCall setup.host.image exit_port registers service
+  pub out_row : SystemCall
+  pub in_row : SystemCall
+  pub has_out : setup.host.system_calls "outb" ≡ some out_row
+  pub has_in : setup.host.system_calls "inb" ≡ some in_row
+  pub allows_out : (trace : List Event) (port byte : ℕ)
+      → out_row.allows trace (answers_with (out_call port byte) (pos 0)) ≡ true
+  pub allows_in : (trace : List Event) (port : ℕ) (byte : Bits 8)
+      → in_row.allows trace (answers_with (in_call port) (pos (toNat byte))) ≡ true
+  pub resumes_out : (registers : Registers) (next : Bits 64)
+      → toNat next ≡ toNat registers.rip + 1
+      → setup.host.kernel.Resumes registers (pos 0) (went_to registers next)
+  pub resumes_in : (registers : Registers) (next : Bits 64) (byte : Bits 8)
+      → toNat next ≡ toNat registers.rip + 1
+      → setup.host.kernel.Resumes registers
+          (pos (toNat byte))
+          (got_byte (went_to registers next) byte)
+
+-- ## The process makes one
+
+mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
+  -- The process has moved on by these steps, in which only this task changed. The last index says
+  -- whether it advanced.
+  pub record HasMoved (task : Task (processor_of setup)) (ended : Option Ending)
+      (shown : List Event) (advances : Bool) : Type 0 where
+    pub labels : List Label
+    pub later : Process (processor_of setup)
+    pub steps : ProcessSteps setup.host now labels later
+    pub same :
+        (later.mapped ≡ now.mapped) × (later.memory ≡ now.memory) × (later.stable ≡ now.stable)
+    pub has_task : later.tasks id ≡ task
+    pub has_ended : later.ended ≡ ended
+    pub shows : later.trace ≡ now.trace ++ shown
+    pub others : (other : ThreadId) → other ≢ id → later.tasks other ≡ now.tasks other
+    pub has_advanced : any (is_advance_of id) labels ≡ advances
+
+  mod _ (running : now.ended ≡ none) {registers : Registers}
+      (is_task : now.tasks id ≡ Task.ready registers) where
+    pub makes_call : (name : String) (arguments : List ℕ) (row : SystemCall) (result : ℤ)
+        → setup.host.kernel.service_at registers ≡ some (transfers (calls name arguments))
+        → setup.host.system_calls name ≡ some row
+        → ((trace : List Event)
+            → row.allows trace (answers_with (calls name arguments) result) ≡ true)
+        → fits i64 result ≡ true
+        → HasMoved
+            (Task.in_kernel registers (transfers (calls name arguments)) (Phase.answered result))
+            none
+            (shown_as id (calls name arguments) result)
+            true
+    makes_call name arguments row result asks has_row allows small =
+        let it = calls name arguments in
+        let in_phase : Phase → Task (processor_of setup) =
+          Task.in_kernel registers (transfers it) in
+        let one = with_task now id (in_phase Phase.entered) in
+        let two = with_task one id (in_phase (Phase.holding [])) in
+        let three =
+          with_task (record two { trace = two.trace ++ [ requested id (request_for it []) ] }) id
+            (in_phase (Phase.asking [])) in
+        let four =
+          with_task
+            (record three { trace = three.trace ++ [ replied id (answers_with it result) ] }) id
+            (in_phase (Phase.copying (seen_by now.memory id) result)) in
+        let five = with_task four id (in_phase (Phase.answered result)) in
+        record {
+          labels = _;
+          later = five;
+          steps =
+              ProcessSteps.then_steps id running
+                (ProcessStep.by_user is_task (TaskStep.enters asks))
+                (ProcessSteps.then_steps id running
+                  (ProcessStep.by_kernel (assigned_own now.tasks id _) KernelStep.gathers)
+                  (ProcessSteps.then_steps id running
+                    (ProcessStep.by_kernel (assigned_own one.tasks id _) KernelStep.sends)
+                    (ProcessSteps.then_steps id running
+                      (ProcessStep.by_kernel (assigned_own two.tasks id _)
+                        (KernelStep.replies row [] result _ refl has_row (allows _) small refl))
+                      (ProcessSteps.then_steps id running
+                        (ProcessStep.by_kernel (assigned_own three.tasks id _)
+                          (KernelStep.has_copied λ _ never. absurd (cc only never)))
+                        ProcessSteps.stays))));
+          same = (refl, refl, refl);
+          has_task = assigned_own four.tasks id _;
+          has_ended = running;
+          shows = append_assoc now.trace [ requested id (request_for it []) ] _;
+          others = λ other differs.
+              assigned_other four.tasks id _ other differs
+              ∙ assigned_other three.tasks id _ other differs
+              ∙ assigned_other two.tasks id _ other differs
+              ∙ assigned_other one.tasks id _ other differs
+              ∙ assigned_other now.tasks id _ other differs;
+          has_advanced = grind_qf only (eqb_self id);
+        }
+
+    pub makes_exit : (status : Ending)
+        → setup.host.kernel.service_at registers ≡ some (ends_process status)
+        → HasMoved
+            (Task.in_kernel registers (ends_process status) Phase.entered)
+            (some status)
+            [] true
+    makes_exit status asks =
+        let in_phase : Phase → Task (processor_of setup) =
+          Task.in_kernel registers (ends_process status) in
+        let one = with_task now id (in_phase Phase.entered) in
+        record {
+          labels = _;
+          later = with_task (record one { ended = some status }) id (in_phase Phase.entered);
+          steps =
+              ProcessSteps.then_steps id running
+                (ProcessStep.by_user is_task (TaskStep.enters asks))
+                (ProcessSteps.then_steps id running
+                  (ProcessStep.by_kernel (assigned_own now.tasks id _) KernelStep.ends)
+                  ProcessSteps.stays);
+          same = (refl, refl, refl);
+          has_task = assigned_own one.tasks id _;
+          has_ended = refl;
+          shows = sym (append-nil now.trace);
+          others = λ other differs.
+              assigned_other one.tasks id _ other differs
+              ∙ assigned_other now.tasks id _ other differs;
+          has_advanced = grind_qf only (eqb_self id);
+        }
+
+  pub returns : {before after : Registers} {service : Service} {result : ℤ}
+      → now.ended ≡ none
+      → now.tasks id ≡ Task.in_kernel before service (Phase.answered result)
+      → setup.host.kernel.Resumes before result after
+      → HasMoved (Task.ready after) none [] false
+  returns running is_task resumes = record {
+    labels = _;
+    later = with_task now id _;
+    steps =
+        ProcessSteps.then_steps id running (ProcessStep.by_user is_task (TaskStep.resumes resumes))
+          ProcessSteps.stays;
+    same = (refl, refl, refl);
+    has_task = assigned_own now.tasks id _;
+    has_ended = running;
+    shows = sym (append-nil now.trace);
+    others = λ other differs. assigned_other now.tasks id _ other differs;
+    has_advanced = refl;
+  }
+
+  pub waits : {task : Task (processor_of setup)}
+      → now.ended ≡ none
+      → now.tasks id ≡ task
+      → HasMoved task none [] false
+  waits running is_task = record {
+    labels = [];
+    later = now;
+    steps = ProcessSteps.stays;
+    same = (refl, refl, refl);
+    has_task = is_task;
+    has_ended = running;
+    shows = sym (append-nil now.trace);
+    others = λ _ _. refl;
+    has_advanced = refl;
+  }

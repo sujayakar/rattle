@@ -10,7 +10,7 @@ from Rattle.bare.specs.Lemmas.Machine use
     settled_by, settles, shown_in, updated
 from Rattle.bare.specs.Lemmas.Numbered use internal_steps, named, numbered, same_contents, serves
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
-from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, processor_of
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, IsWellBehaved, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, Setup, Surroundings, count_of, is_port, is_read, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
@@ -28,7 +28,7 @@ from RattleMemory.Memory use ThreadId
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use Process
 from RattleThreads.Proofs.Solo.Systems use by_option
-from RattleThreads.Runs use IsSound, ProcessSteps, is_advance_of, is_landing_of
+from RattleThreads.Runs use ProcessSteps, is_advance_of, is_landing_of
 from RattleX86Process.Proofs.Memory use Internal_keeps_others, get-write_unwritten
 from RattleX86Words.Proofs.Equality use beq_of_eq
 from RattleX86Words.Proofs.Lists use not-mem-nil
@@ -297,7 +297,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
   access_lengthens (some _) served = serving_lengthens served
 
   mod _ (valid : AreValid (pages_in setup)) (goes_on : now.ended ≡ none)
-      (sound : (id : ThreadId) → IsSound setup.host now id) where
+      (behaves : (id : ThreadId) → IsWellBehaved setup now id) where
     pub tied : (slot : ℕ) (id : ThreadId)
         → seat slot ≡ some id
         → IsTied setup (numbered machine.mem) seat now slot id
@@ -307,7 +307,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
       seated = seated;
       are_valid = valid;
       matches = running.settled.matches;
-      is_sound = sound id;
+      behaves = behaves id;
     }
 
     pub busy_at : (core : Fin (count_of setup)) (id : ThreadId)
