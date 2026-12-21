@@ -25,6 +25,7 @@ from Rattle.object.types use symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.runtime.specs.Object use every_call
 from RattleBehavior.Budget use RuntimeConfig
 from RattleLanguage.Limits use CompilationConfig
+from RattleLemmas.Lists use flat_map
 from RattleTables.Table use IsIn
 from std.List use List, [], map, ◌++◌
 from std.Path use ◌≡◌
@@ -87,6 +88,7 @@ pub record IsPiece (piece : Piece) : Type 1 where
 
 pub record AreJoined (limits : CompilationConfig) (pieces : List Piece) (origins : List Origin)
     (joined : List Definition) : Type 1 where
+  pub are_all : joined ≡ flat_map (λ (piece : Piece). piece.definitions) pieces
   pub adds : Every IsPiece pieces → Adds [] joined (HasEach (HasOrigin limits) origins)
 
 -- The bytes are an executable of every program that the origins cover.

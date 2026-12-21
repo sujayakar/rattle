@@ -16,6 +16,7 @@ from Rattle.x64_backend.specs.Meaning use passing_from, signature_from
 from Rattle.x64_backend.types use
     signature-Passing as Passing, signature-Passing as Ways, signature-Signature as Signature
 from RattleLanguage.Limits use CompilationConfig
+from RattleLemmas.Proofs.Lists.Maps use flat_map-append
 from RattleLemmas.Proofs.Lists.Parts use take_next-get_or
 from RattleLemmas.Proofs.Rules use bounds
 from RattleLemmas.Quantifiers use AllZip
@@ -24,7 +25,7 @@ from RattleLists.Members use last_is_in
 from RattleTables.Table use IsIn
 from native.List use drop, get_or, length, take
 from std.Bool use Bool
-from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -102,6 +103,10 @@ pub joins_one :
         (origins ++ [ piece.origin ])
         (joined ++ piece.definitions)
 joins_one done piece origins joined same earlier = record {
+  are_all =
+      rw (earlier.are_all, flat_map-append (λ (it : Piece). it.definitions) done [ piece ],
+          append-nil piece.definitions)
+        refl;
   adds = λ all.
       let parts = every_split done piece all in
       adds_last origins piece.origin (earlier.adds parts.0) (
