@@ -737,3 +737,28 @@ mod _ where
       let kxb : kx ≤± FK * (𝟙 + bit 50) + bit 60 = linear (ek & f0) (reify atom) in
       let M3 = ≤±-mul _ _ _ _ kxb sb in
       linear (ee & abs-≤ _ _ M3 & M1 & M2 & f0 & f1 & d0) (reify atom)
+
+  -- The same, from the operators' contracts: t = cu a, s = r − t, e = kx s, each rounded once.
+  pub jentry_float : (kx cu r a t s e : Float) (FK CU D : ℝ)
+      → Good kx → Good cu → Good r → Good a → T (fits binary64 t) → T (fits binary64 s)
+      → 𝟘 ≤ FK → FK ≤ whole 524288 → real kx - FK ≤± FK * bit 50 + bit 60
+      → 𝟘 ≤ D → D ≤ 𝟙 → real cu - CU ≤± D → CU ≤± whole 8 → real r ≤± whole 2 → real a ≤± whole 2
+      → IsProduct binary64 cu a t → IsDifference binary64 r t s → IsProduct binary64 kx s e
+      → IsFinite e × (real e - FK * (real r - CU * real a) ≤± FK * (D + D + whole 256 * bit 53) + bit 55)
+  jentry_float kx cu r a t s e FK CU D KX CU' R A ft fs f0 f1 ek d0 d1 ec cb ra aa it is ie =
+      let cub : real cu ≤± whole 9 = linear (ec & cb & d1) (reify atom) in
+      let P = ≤±-mul _ _ _ _ cub aa in
+      let ht = product_relative cu a t CU' A it (abs-≤ _ _ (linear P (reify atom))) in
+      let et : real t - real cu * real a ≤± bit 53 * (abs (real cu * real a) + bit 70) = linear ht.1 (reify atom) in
+      let tb : real t ≤± whole 19 = linear (et & abs-≤ _ _ P & P) (reify atom) in
+      let rt : real r - real t ≤± whole 21 = linear (ra & tb) (reify atom) in
+      let hs = difference_relative r t s R (ht.0, ft) is (abs-≤ _ _ (linear rt (reify atom))) in
+      let es : real s - (real r - real t) ≤± bit 53 * (abs (real r - real t) + bit 70) = linear hs.1 (reify atom) in
+      let sb : real s ≤± whole 22 = linear (es & abs-≤ _ _ rt & rt) (reify atom) in
+      let kxb : real kx ≤± whole 600000 = linear (ek & f0 & f1) (reify atom) in
+      let M = ≤±-mul _ _ _ _ kxb sb in
+      let he = product_relative kx s e KX (hs.0, fs) ie (abs-≤ _ _ (linear M (reify atom))) in
+      let ee : real e - real kx * real s ≤± bit 53 * (abs (real kx * real s) + bit 70) = linear he.1 (reify atom) in
+      (he.0,
+       jentry_real FK (real kx) CU (real cu) (real r) (real a) (real t) (real s) (real e) D
+         f0 f1 ek d0 d1 ec cb ra aa et es ee)
