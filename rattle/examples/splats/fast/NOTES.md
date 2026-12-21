@@ -2348,3 +2348,14 @@ Prover lessons from this part:
 - `rat-neg` of `reals.Field.RatField` names the field's `neg` on ℚ, which `rw` does not match
   with `Q.neg`; `unfold operations ℚ_field in rat-neg ℝ q` gives it with `Q.neg`.
 - `leb→≤ _ _ ok` often can't infer the two numbers; write them.
+
+### `draw` lane by lane (`Drawn`, proved)
+
+`draw` now ensures `Drawn` (`specs/Tiles.antt`): vector k's lanes each take one `DrawStep`
+from the lanes of dx, scale, base and the colours, and every other vector of `left`, `red`,
+`green`, `blue` is as it was. `DrawStep` is the lane's f32 steps: dx², the test dx² < span, the
+FMA for y, exp16's `ExpClose` lane, α = min(e, 0.99) inside and 0 outside, the weight α·left,
+the three channel FMAs and left − weight. It is what a per-lane `Shown` invariant of `draw_all`
+takes from each call. Proved in `proofs/Lanes.antt`. A contract-only change: the demo binary is
+byte-identical (`cmp`). Tiles.antt gained two import lines at its top (`lt`, `true`/`false`),
+since AnTT takes `from` lines only there.

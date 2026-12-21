@@ -53,3 +53,5 @@ pub mod Fit
 
 -- `exp16`'s lanes against e^(8 y).
 pub mod Exp
+-- `draw`, lane by lane.
+pub mod Lanes

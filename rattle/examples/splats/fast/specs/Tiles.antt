@@ -31,6 +31,8 @@ from std.Option use some
 from std.Path use ◌≡◌
 from Rattle.lemmas.specs.Prelude use ◌≤±◌
 from RattleFloats.Value use IsFinite
+from RattleIeee.Compare use lt
+from std.Bool use false, true
 
 -- The rules, tolerance and cap that `render` keeps (NOTES.md, The rules).
 abbrev pub rules : Rules
@@ -218,3 +220,43 @@ abbrev pub Gathered : {A : Type 0} → List A → (sorted : List ℕ) → List A
 Gathered from sorted places =
     (k key : ℕ) → get_elem? sorted k ≡ some key → (p : _) → get_elem? places k ≡ some p
     → get_elem? from (key Nat.% 4294967296) ≡ some p
+
+-- ---- `draw`, lane by lane (the rasterizer's proof of `draw_all`)
+
+
+-- One lane of `draw`: dx² in f32; inside where dx² < span; y = dx² scale + base in one FMA;
+-- exp16's lane e, which is `ExpClose` of y; α = min(e, 0.99) inside and 0 outside; the weight
+-- α·left; each channel weight·colour + channel in one FMA; and left − weight.
+abbrev pub DrawStep :
+    (dx span scale base cr cg cb : Float) (left r g b : Float) (left' r' g' b' : Float) → Type 0
+DrawStep dx span scale base cr cg cb left r g b left' r' g' b' =
+    (d2 y e a w : Float)
+    × (canonicalize d2 ≡ Ieee.mul binary32 dx dx)
+    × (canonicalize y ≡ Ieee.mul_add binary32 d2 scale base)
+    × (IsFinite y → 𝟘 ≤ whole 10000 * real y + whole 5725 → real y ≤ 𝟘
+        → whole 100000 * (real e - exp (whole 8 * real y)) ≤± exp (whole 8 * real y))
+    × (((lt d2 span ≡ true) × (a ≡ least e (of_bits binary32 1065185444)))
+        ⊎ ((lt d2 span ≡ false) × (a ≡ of_bits binary32 0)))
+    × (canonicalize w ≡ Ieee.mul binary32 a left)
+    × (canonicalize r' ≡ Ieee.mul_add binary32 w cr r)
+    × (canonicalize g' ≡ Ieee.mul_add binary32 w cg g)
+    × (canonicalize b' ≡ Ieee.mul_add binary32 w cb b)
+    × (canonicalize left' ≡ Ieee.sub binary32 left w)
+
+-- What `draw` does to the tile: vector k's lanes each take a `DrawStep`, from the lanes of dx,
+-- scale, base and the colours, and every other vector is as it was.
+abbrev pub Drawn :
+    (k : ℕ) (dx : List Float) (span : Float) (scale base cr cg cb : List Float)
+    (left red green blue left' red' green' blue' : List (List Float)) → Type 0
+Drawn k dx span scale base cr cg cb left red green blue left' red' green' blue' =
+    ((j : ℕ) → (j ≡ k → ⊥)
+        → (get_elem? left' j ≡ get_elem? left j) × (get_elem? red' j ≡ get_elem? red j)
+          × (get_elem? green' j ≡ get_elem? green j) × (get_elem? blue' j ≡ get_elem? blue j))
+    × ((lane : ℕ) → lane Nat.< 8
+        → (x s o p q u l r g b l' r' g' b' : Float)
+          × (get_elem? dx lane ≡ some x) × (get_elem? scale lane ≡ some s)
+          × (get_elem? base lane ≡ some o) × (get_elem? cr lane ≡ some p)
+          × (get_elem? cg lane ≡ some q) × (get_elem? cb lane ≡ some u)
+          × Lane left k lane l × Lane red k lane r × Lane green k lane g × Lane blue k lane b
+          × Lane left' k lane l' × Lane red' k lane r' × Lane green' k lane g' × Lane blue' k lane b'
+          × DrawStep x span s o p q u l r g b l' r' g' b')

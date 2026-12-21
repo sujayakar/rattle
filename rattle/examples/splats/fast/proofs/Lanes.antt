@@ -1,0 +1,160 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `draw`, lane by lane (`Drawn`): vector k's lanes each take one `DrawStep` from the lanes of the
+-- arguments, and the tile's other vectors are as they were.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lanes ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from RattleIeee.Float use Float, binary32, canonicalize
+use RattleIeee.Arithmetic as Ieee
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use lt
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Simd use bools, zip_with3
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip
+from Rattle.fast.specs.Tiles use DrawStep, Drawn, Lane
+from RattleOwnership.Slice.Masks use select_lanes
+from native.List use get_elem?, length, length-replicate, replicate, set
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Bool use Bool, cond, false, true
+
+-- Every lane of a splat is its value.
+rep_value : {A : Type 0} (n lane : ℕ) (c x : A) → get_elem? (replicate n c) lane ≡ some x → x ≡ c
+rep_value n lane c x h =
+    let b = at_bound _ lane h in
+    grind only (h, at_rep n lane c (omega only (b, length-replicate n c)))
+
+-- A lane of `select`: from the first vector where the mask is set, else from the second.
+sel_at : (mask : List Bool) (a b : List Float) (i : ℕ) {x : Float}
+    → get_elem? (select_lanes mask a b) i ≡ some x
+    → (m : Bool) × (y : Float) × (z : Float) × (get_elem? mask i ≡ some m)
+      × (get_elem? a i ≡ some y) × (get_elem? b i ≡ some z) × (x ≡ cond m y z)
+unfolding select_lanes
+sel_at [] _ _ _ h = absurd (grind only h)
+sel_at (_ ∷ _) [] _ _ h = absurd (grind only h)
+sel_at (_ ∷ _) (_ ∷ _) [] _ h = absurd (grind only h)
+sel_at (m ∷ _) (y ∷ _) (z ∷ _) zero h = (m, y, z, refl, refl, refl, grind only h)
+sel_at (_ ∷ mask) (_ ∷ a) (_ ∷ b) (suc i) h = sel_at mask a b i h
+
+-- Which way a lane of `select` went.
+pick : (m : Bool) (a y z : Float) → a ≡ cond m y z → ((m ≡ true) × (a ≡ y)) ⊎ ((m ≡ false) × (a ≡ z))
+pick true a y z h = inl (refl, h)
+pick false a y z h = inr (refl, h)
+
+-- A lane of a two-operand f32 operation, and of an FMA.
+op_lane : (f : Float → Float → Float) (res a b : List Float) (i : ℕ) {x y w : Float}
+    → map canonicalize res ≡ zip_with f a b
+    → get_elem? a i ≡ some x → get_elem? b i ≡ some y → get_elem? res i ≡ some w
+    → canonicalize w ≡ f x y
+op_lane f res a b i {x} {y} {w} is ha hb hw =
+    let own = at_map canonicalize res i hw in
+    let lanes = subst (λ l. get_elem? l i ≡ some (f x y)) (sym is) (at_zip f _ _ i ha hb) in
+    grind only (own, lanes)
+
+fma_lane : (res a b c : List Float) (i : ℕ) {x y z w : Float}
+    → map canonicalize res ≡ zip_with3 (Ieee.mul_add binary32) a b c
+    → get_elem? a i ≡ some x → get_elem? b i ≡ some y → get_elem? c i ≡ some z → get_elem? res i ≡ some w
+    → canonicalize w ≡ Ieee.mul_add binary32 x y z
+fma_lane res a b c i {x} {y} {z} {w} is ha hb hc hw =
+    let own = at_map canonicalize res i hw in
+    let lanes = subst (λ l. get_elem? l i ≡ some (Ieee.mul_add binary32 x y z)) (sym is)
+      (at_zip (λ (g : Float → Float) v. g v) _ _ i (at_zip (Ieee.mul_add binary32) _ _ i ha hb) hc) in
+    grind only (own, lanes)
+
+-- Lane `lane` of a vector of eight.
+at8 : (v : List Float) (lane : ℕ) → length v ≡ 8 → lane < 8 → (x : Float) × (get_elem? v lane ≡ some x)
+at8 v lane len lt8 = has_some v lane (omega only (len, lt8))
+
+-- Vector k of `set vs k v`, as a `Lane`.
+set_lane : (vs : List (List Float)) (k lane : ℕ) (v : List Float) {x : Float}
+    → k < length vs → get_elem? v lane ≡ some x → Lane (set vs k v) k lane x
+set_lane vs k lane v inside hx = (v, at_set_same vs k v inside, hx)
+
+pub raster-impl-Tile-draw-returns-clause-drawn {𝓁} : needs.raster-impl-Tile-draw-returns-clause-drawn-goal {𝓁}
+raster-impl-Tile-draw-returns-clause-drawn known =
+    let k = known.args.k in
+    let old = known.args.self.old in
+    let rg = known.ranges in
+    let new_left : known.args.self.new.left ≡ set old.left k known.sub-left.result = ap (λ s. s.left) known.end-self in
+    let new_red : known.args.self.new.red ≡ set old.red k known.mul_add-red.result = ap (λ s. s.red) known.end-self in
+    let new_green : known.args.self.new.green ≡ set old.green k known.mul_add-green.result = ap (λ s. s.green) known.end-self in
+    let new_blue : known.args.self.new.blue ≡ set old.blue k known.mul_add-blue.result = ap (λ s. s.blue) known.end-self in
+    ( λ j ne.
+      ( ap (λ l. get_elem? l j) new_left ∙ at_set_other old.left k j known.sub-left.result ne
+      , ap (λ l. get_elem? l j) new_red ∙ at_set_other old.red k j known.mul_add-red.result ne
+      , ap (λ l. get_elem? l j) new_green ∙ at_set_other old.green k j known.mul_add-green.result ne
+      , ap (λ l. get_elem? l j) new_blue ∙ at_set_other old.blue k j known.mul_add-blue.result ne )
+    , λ lane lt8.
+      let x = at8 known.args.dx lane rg.dx-length lt8 in
+      let s = at8 known.args.scale lane rg.scale-length lt8 in
+      let o = at8 known.args.base lane rg.base-length lt8 in
+      let p = at8 known.args.red lane rg.red-length lt8 in
+      let q = at8 known.args.green lane rg.green-length lt8 in
+      let u = at8 known.args.blue lane rg.blue-length lt8 in
+      let l = at8 known.element-self-left.value lane known.ranges-left.left-length lt8 in
+      let r = at8 known.element-self-red.value lane known.ranges-self-red.value-length lt8 in
+      let g = at8 known.element-self-green.value lane known.ranges-self-green.value-length lt8 in
+      let b = at8 known.element-self-blue.value lane known.ranges-self-blue.value-length lt8 in
+      let l' = at8 known.sub-left.result lane known.sub-left.range-length lt8 in
+      let r' = at8 known.mul_add-red.result lane known.mul_add-red.range-length lt8 in
+      let g' = at8 known.mul_add-green.result lane known.mul_add-green.range-length lt8 in
+      let b' = at8 known.mul_add-blue.result lane known.mul_add-blue.range-length lt8 in
+      let d2 = at8 known.mul-dx2.result lane known.mul-dx2.range-length lt8 in
+      let y = at8 known.mul_add-y.result lane known.mul_add-y.range-length lt8 in
+      let e = at8 known.exp16.result lane known.exp16.range-length lt8 in
+      let mn = at8 known.simd_min-alpha.result lane known.simd_min-alpha.range-length lt8 in
+      let a = at8 known.select-alpha.result lane known.select-alpha.range-length lt8 in
+      let w = at8 known.mul-weight.result lane known.mul-weight.range-length lt8 in
+      let k_left : k < length old.left = omega only (known.requires, rg.self-left-length) in
+      let k_red : k < length old.red = omega only (known.requires, rg.self-red-length) in
+      let k_green : k < length old.green = omega only (known.requires, rg.self-green-length) in
+      let k_blue : k < length old.blue = omega only (known.requires, rg.self-blue-length) in
+      let span_lane : get_elem? known.splat.result lane ≡ some known.args.span =
+        subst (λ v. get_elem? v lane ≡ some known.args.span) (sym known.splat.ensures.value) (at_rep 8 lane _ lt8) in
+      let ceil_lane : get_elem? known.splat-2.result lane ≡ some (of_bits binary32 1065185444) =
+        subst (λ v. get_elem? v lane ≡ some (of_bits binary32 1065185444)) (sym known.splat-2.ensures.value) (at_rep 8 lane _ lt8) in
+      let min_is : mn.0 ≡ least e.0 (of_bits binary32 1065185444) =
+        grind only (mn.1, subst (λ v. get_elem? v lane ≡ some (least e.0 (of_bits binary32 1065185444)))
+          (sym known.simd_min-alpha.ensures.value) (at_zip least _ _ lane e.1 ceil_lane)) in
+      let picked = sel_at (bools known.simd_lt-inside.result) known.simd_min-alpha.result known.splat-3.result lane
+        (subst (λ v. get_elem? v lane ≡ some a.0) known.select-alpha.ensures.value a.1) in
+      let (m, y1, z1, hm, hy1, hz1, ae) = picked in
+      let m_is : m ≡ lt d2.0 known.args.span =
+        grind only (hm, subst (λ v. get_elem? v lane ≡ some (lt d2.0 known.args.span))
+          (sym known.simd_lt-inside.ensures.value) (at_zip lt _ _ lane d2.1 span_lane)) in
+      let y1_is : y1 ≡ least e.0 (of_bits binary32 1065185444) = grind only (hy1, mn.1, min_is) in
+      let z1_is : z1 ≡ of_bits binary32 0 =
+        rep_value 8 lane _ z1 (subst (λ v. get_elem? v lane ≡ some z1) known.splat-3.ensures.value hz1) in
+      let way : ((lt d2.0 known.args.span ≡ true) × (a.0 ≡ least e.0 (of_bits binary32 1065185444)))
+          ⊎ ((lt d2.0 known.args.span ≡ false) × (a.0 ≡ of_bits binary32 0)) = elim (pick m a.0 y1 z1 ae) [
+        | inl t ↦ inl (sym m_is ∙ t.0, t.1 ∙ y1_is)
+        | inr f ↦ inr (sym m_is ∙ f.0, f.1 ∙ z1_is) ] in
+      let step : DrawStep x.0 known.args.span s.0 o.0 p.0 q.0 u.0 l.0 r.0 g.0 b.0 l'.0 r'.0 g'.0 b'.0 =
+        ( d2.0, y.0, e.0, a.0, w.0
+        , op_lane (Ieee.mul binary32) _ _ _ lane known.mul-dx2.ensures.value x.1 x.1 d2.1
+        , fma_lane _ _ _ _ lane known.mul_add-y.ensures.value d2.1 s.1 o.1 y.1
+        , known.exp16.ensures.close lane y.0 e.0 y.1 e.1
+        , way
+        , op_lane (Ieee.mul binary32) _ _ _ lane known.mul-weight.ensures.value a.1 l.1 w.1
+        , fma_lane _ _ _ _ lane known.mul_add-red.ensures.value w.1 p.1 r.1 r'.1
+        , fma_lane _ _ _ _ lane known.mul_add-green.ensures.value w.1 q.1 g.1 g'.1
+        , fma_lane _ _ _ _ lane known.mul_add-blue.ensures.value w.1 u.1 b.1 b'.1
+        , op_lane (Ieee.sub binary32) _ _ _ lane known.sub-left.ensures.value l.1 w.1 l'.1 ) in
+      ( x.0, s.0, o.0, p.0, q.0, u.0, l.0, r.0, g.0, b.0, l'.0, r'.0, g'.0, b'.0
+      , x.1, s.1, o.1, p.1, q.1, u.1
+      , (known.element-self-left.value, known.element-self-left.is, l.1)
+      , (known.element-self-red.value, known.element-self-red.is, r.1)
+      , (known.element-self-green.value, known.element-self-green.is, g.1)
+      , (known.element-self-blue.value, known.element-self-blue.is, b.1)
+      , subst (λ vs. Lane vs k lane l'.0) (sym new_left) (set_lane old.left k lane known.sub-left.result k_left l'.1)
+      , subst (λ vs. Lane vs k lane r'.0) (sym new_red) (set_lane old.red k lane known.mul_add-red.result k_red r'.1)
+      , subst (λ vs. Lane vs k lane g'.0) (sym new_green) (set_lane old.green k lane known.mul_add-green.result k_green g'.1)
+      , subst (λ vs. Lane vs k lane b'.0) (sym new_blue) (set_lane old.blue k lane known.mul_add-blue.result k_blue b'.1)
+      , step ) )
