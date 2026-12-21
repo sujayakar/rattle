@@ -3,9 +3,9 @@
 
 # From a multiboot loader's 32-bit entry to the kernel's 64-bit one.
 #
-# The kernel is the ELF file that Rattle's linker writes, which klink puts at PAYLOAD unchanged. In
-# that file each address is also an offset, so the loader's copy is in place already, and only the
-# .bss is left to clear.
+# This code runs straight through, with no loop, and writes nothing to memory. The tables that it
+# loads are in the image already, and klink lays out the kernel after them, with its .bss as zeros.
+# So `spec` can prove what it does by running it once.
 #
 # At the jump to the kernel's entry:
 #   - long mode, ring 0, interrupts off, and the first GiB mapped to itself, all of it writable and
@@ -15,7 +15,11 @@
 # A trap prints its number and address to the first serial port, and ends QEMU.
 
 .set BASE, 0x100000
-.set PAYLOAD, 0x110000
+.set LONG_MODE, 0x80
+.set IDT, 0x600
+.set TRAPS, 0x800
+.set TABLES, 0x1000
+.set PAYLOAD, 0x4000                    # klink knows this too.
 .set STACK_BOTTOM, 0x4000000
 .set STACK_TOP, 0x4100000
 .set COM1, 0x3f8
@@ -33,18 +37,6 @@ header:
 start:
     cli
     cld
-
-    # Identity-map the first GiB with pages of 2 MiB.
-    movl $(pdpt + 3), pml4
-    movl $(pd + 3), pdpt
-    movl $pd, %edi
-    movl $0x83, %eax
-1:  movl %eax, (%edi)
-    addl $8, %edi
-    addl $0x200000, %eax
-    cmpl $0x40000083, %eax
-    jne 1b
-
     movl $pml4, %eax
     movl %eax, %cr3
     # Set each register outright, since the loader promises nothing of the bits that aren't named here.
@@ -52,7 +44,7 @@ start:
     movl %eax, %cr4
     movl $0xc0000080, %ecx              # EFER
     xorl %edx, %edx
-    movl $0x900, %eax                   # LME, NXE
+    movl $0x100, %eax                   # LME
     wrmsr
     movl $0x277, %ecx                   # PAT: the values after a reset
     movl $0x00070406, %edx
@@ -63,8 +55,10 @@ start:
     lgdt gdt_pointer
     ljmp $8, $long_mode
 
+.org LONG_MODE
 .code64
 long_mode:
+    movl $0, %ebp                       # klink puts the kernel's entry here.
     movl $16, %eax
     movl %eax, %ds
     movl %eax, %es
@@ -72,6 +66,7 @@ long_mode:
     xorl %eax, %eax
     movl %eax, %fs
     movl %eax, %gs
+    lidt idt_pointer(%rip)
 
     xorl %ecx, %ecx                     # XCR0: x87, SSE and AVX
     xorl %edx, %edx
@@ -79,38 +74,34 @@ long_mode:
     xsetbv
     ldmxcsr default_mxcsr(%rip)
 
-    # One gate for each of the processor's 32 exceptions.
-    leaq idt(%rip), %rdi
-    leaq trap_entries(%rip), %rsi
-    movl $32, %ecx
-1:  movq %rsi, %rax
-    movw %ax, (%rdi)
-    movl $0x8e000008, 2(%rdi)           # The code segment, and a present interrupt gate
-    shrq $16, %rax
-    movw %ax, 6(%rdi)
-    addq $16, %rdi
-    addq $16, %rsi
-    decl %ecx
-    jnz 1b
-    lidt idt_pointer(%rip)
-
     movl $STACK_BOTTOM, %ebx
     movl $STACK_TOP, %esp
-
-    # The file's third loaded segment is its fourth program header. Clear what follows its bytes.
-    movl $PAYLOAD, %ebp
-    leaq 64 + 3 * 56(%rbp), %rsi
-    movq 16(%rsi), %rdi                 # p_vaddr
-    movq 32(%rsi), %rdx                 # p_filesz
-    movq 40(%rsi), %rcx                 # p_memsz
-    subq %rdx, %rcx
-    addq %rdx, %rdi
-    addq %rbp, %rdi
-    xorl %eax, %eax
-    rep stosb
-
-    addq 24(%rbp), %rbp                 # e_entry
     jmp *%rbp
+
+.balign 8, 0
+default_mxcsr: .long 0x1f80             # Mask every exception, and round to nearest.
+.balign 8, 0
+gdt:                                    # Both are marked as accessed, so loading them writes nothing.
+    .quad 0
+    .quad 0x00af9b000000ffff            # Ring 0 code, 64-bit
+    .quad 0x00cf93000000ffff            # Ring 0 data
+gdt_pointer:
+    .word . - gdt - 1
+    .long gdt
+.balign 8, 0
+idt_pointer:
+    .word 32 * 16 - 1
+    .quad idt
+
+# One interrupt gate for each of the processor's 32 exceptions.
+.org IDT
+idt:
+.set i, 0
+.rept 32
+    .word TRAPS + 16 * i, 8, 0x8e00, BASE >> 16
+    .quad 0
+    .set i, i + 1
+.endr
 
 # Each entry leaves an error code, real or not, and then the vector.
 .macro trap vector
@@ -123,8 +114,7 @@ long_mode:
     jmp report_trap
 .endm
 
-.balign 16
-trap_entries:
+.org TRAPS
 .altmacro
 .set i, 0
 .rept 32
@@ -189,25 +179,20 @@ at_text: .asciz " at "
 end_text: .asciz "\n"
 digits: .ascii "0123456789abcdef"
 
-.balign 8
-default_mxcsr: .long 0x1f80             # Mask every exception, and round to nearest.
-.balign 8
-gdt:
-    .quad 0
-    .quad 0x00af9b000000ffff            # Ring 0 code, 64-bit
-    .quad 0x00cf93000000ffff            # Ring 0 data
-gdt_pointer:
-    .word . - gdt - 1
-    .long gdt
-.balign 8
-idt_pointer:
-    .word 32 * 16 - 1
-    .quad idt
+# The first GiB in pages of 2 MiB. Every entry is marked as accessed, and as dirty where it maps a
+# page, so the processor never writes to these tables.
+.org TABLES
+pml4:
+    .quad pdpt + 0x23
+    .fill 511, 8, 0
+pdpt:
+    .quad pd + 0x23
+    .fill 511, 8, 0
+pd:
+.set i, 0
+.rept 512
+    .quad 0x200000 * i + 0xe3
+    .set i, i + 1
+.endr
 
-.balign 4096
-pml4: .fill 512, 8, 0
-pdpt: .fill 512, 8, 0
-pd: .fill 512, 8, 0
-idt: .fill 64, 8, 0
-
-.org PAYLOAD - BASE
+.org PAYLOAD

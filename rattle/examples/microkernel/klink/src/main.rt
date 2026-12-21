@@ -7,6 +7,8 @@
 //! place. It takes the runtime as one more object, so this passes [`bare`] where a program would
 //! get the runtime for Linux.
 //!
+//! No loader reads the file here, so [`layout`] does a loader's work ahead of time.
+//!
 //! The kernel can't make a system call. No object here defines one, so a kernel whose code may
 //! reach one doesn't link.
 
@@ -14,6 +16,7 @@
 #![targets("x86_64-linux")]
 
 mod bare;
+mod layout;
 mod stubs;
 
 use base::ItemId;
@@ -37,8 +40,7 @@ fn run(words: &[String]) -> Result<(), String> {
     let pool = Pool::new(1);
 
     let kernel = link_kernel(crate_name, paths, &pool)?;
-    let mut image = disk::read(boot)?;
-    image.extend_from_slice(&kernel);
+    let image = layout::lay_out(disk::read(boot)?, &kernel)?;
     disk::write(output, &image)
 }
 

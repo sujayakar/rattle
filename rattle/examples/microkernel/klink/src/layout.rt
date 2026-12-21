@@ -1,0 +1,52 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The boot image: the boot stub, and then the kernel's memory as it is when the kernel starts.
+//!
+//! In a file from Rattle's linker each address is also an offset, so the kernel's file is a picture
+//! of its memory, but for what follows the bytes of its last segment. That is symbols in the file,
+//! and zeros in memory.
+
+/// Where the image starts, and the stub's length. `boot.S` has both.
+const BASE: usize = 0x10_0000;
+const STUB_LENGTH: usize = 0x4000;
+/// Where the stub's `movl $0, %ebp` has the address that it jumps to.
+const ENTRY_SLOT: usize = 0x81;
+
+const PROGRAM_HEADERS: usize = 64;
+const PROGRAM_HEADER_LENGTH: usize = 56;
+const PT_LOAD: usize = 1;
+
+pub fn lay_out(stub: Vec<u8>, kernel: &[u8]) -> Result<Vec<u8>, String> {
+    if stub.len() != STUB_LENGTH {
+        return Err(format!("error: the boot stub has {} bytes", stub.len()));
+    }
+    let entry = BASE + STUB_LENGTH + number(kernel, 24, 8);
+
+    let (mut file_end, mut memory_end) = (0, 0);
+    for index in 0..number(kernel, 56, 2) {
+        let header = PROGRAM_HEADERS + index * PROGRAM_HEADER_LENGTH;
+        if number(kernel, header, 4) == PT_LOAD {
+            let address = number(kernel, header + 16, 8);
+            file_end = address + number(kernel, header + 32, 8);
+            memory_end = address + number(kernel, header + 40, 8);
+        }
+    }
+
+    let mut image = stub;
+    for (index, byte) in entry.to_le_bytes()[..4].iter().enumerate() {
+        image[ENTRY_SLOT + index] = *byte;
+    }
+    image.extend_from_slice(&kernel[..file_end]);
+    image.resize(STUB_LENGTH + memory_end, 0);
+    Ok(image)
+}
+
+/// The little-endian number of `length` bytes at `offset`.
+fn number(file: &[u8], offset: usize, length: usize) -> usize {
+    let mut value = 0;
+    for byte in file[offset..offset + length].iter().rev() {
+        value = value * 256 + usize::from(*byte);
+    }
+    value
+}
