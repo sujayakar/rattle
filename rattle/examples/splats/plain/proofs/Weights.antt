@@ -98,11 +98,12 @@ from Rattle.plain.specs.Refines use ceiling
 from std.Logic use inl, inr, ◌⊎◌
 from Rattle.lemmas.specs.Prelude use ◌<◌, ≤_trans
 from reals.Field.FieldLaws use mul_comm, ≤_of_not-lt
-from Rattle.plain.crate.proofs.Skips use point_three, row_trace, limit_close, limit_close2, j_close, j_tight, j_tight2, row_tight, row_tight3, row_tight4, row_close, row_size, negated_value, thirteen_value, twenty_value
+from Rattle.plain.crate.proofs.Skips use project-project-returns-clause-axis, point_three, row_trace, limit_close, limit_close2, j_close, j_tight, j_tight2, row_tight, row_tight3, row_tight4, row_close, row_size, negated_value, thirteen_value, twenty_value
 from Rattle.plain.crate.proofs.Axes use long_ceiling, root_tight, row_norm, near_square, clamp_size
 from Rattle.plain.specs.Refines use Weights
 from Rattle.model.specs.Space use Vec
-from Rattle.plain.specs.Refines use Crossed, QNear, qslack, form, UnitAxis, Modest, InPixels
+from Rattle.plain.specs.Refines use Crossed, QNear, qslack, form, UnitAxis
+from Rattle.model.specs.Tame use Modest, InPixels
 from std.Logic use inl, inr
 from Rattle.plain.types use project-Splat
 from Rattle.model.specs.Splat use distance
@@ -6492,3 +6493,16 @@ mod _ where
           splat sx sy U W ax_is ay_is al_is ac_is px py)
         (λ h. form_of_modest_at {𝓁} (real c.fx) known s proj (linear tt (reify atom)) h fx8 fxB md.0 md.2 md.4 deep
           splat sx sy U W ax_is ay_is al_is ac_is px py)
+
+  pub project-project-returns-clause-form {𝓁} : needs.project-project-returns-clause-form-goal {𝓁}
+  unfolding project fits
+  project-project-returns-clause-form known splat is s proj px py =
+      let sx : known.sub-x.result ≡ splat.x = cc in
+      let sy : known.sub-y.result ≡ splat.y = cc in
+      let ax_is : splat.ax ≡ known.if-norm-gt.value-field-0 = cc in
+      let ay_is : splat.ay ≡ known.if-norm-gt.value-field-1 = cc in
+      let al_is : splat.along ≡ known.div-7.result = cc in
+      let ac_is : splat.across ≡ known.div-8.result = cc in
+      form_of_modest {𝓁} known s proj known.requires.3 splat sx sy
+        (project-project-returns-clause-axis {𝓁} known splat is)
+        (project-project-returns-clause-weights {𝓁} known splat is) ax_is ay_is al_is ac_is px py

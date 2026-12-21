@@ -8,7 +8,7 @@
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { use Rattle.model.specs.Splat as spec };
-ghost { from Rattle.model.specs.Tame use Dim, Small, TameCamera, TameGaussian, Within };
+ghost { from Rattle.model.specs.Tame use Dim, Modest, Small, TameCamera, TameGaussian, Within };
 ghost { from std.List use Mem };
 ghost { from Rattle.plain.specs.Refines use Ahead, Centre, Centred, IsShifted, Split, Close, Coordinates, Crossed, Culled, Dotted, Faint, Harmonics, Hue, IsRow, Scaled, Shaded, Summed, Kept, QNear, Skips, TileHigh, TileLow, Unseen, Unturned, Axis, UnitAxis, Weights };
 
@@ -301,7 +301,7 @@ pub fn project<level l>(camera: &Camera, degree: u32, index: u32, g: Gaussian) -
 where
     l >= 1,
     logic l
-    requires { TameCamera camera.now × TameGaussian g × degree ≤ 3 }
+    requires { TameCamera camera.now × TameGaussian g × degree ≤ 3 × Modest camera.now g }
     ensures culled { result ≡ None → Culled camera.now g }
     ensures index { (splat : _) → result ≡ Some splat → splat.index ≡ index }
     ensures front { (splat : _) → result ≡ Some splat → Kept camera.now g }

@@ -3,6 +3,18 @@
 State of the proof of `render` and `check`, for whoever picks this up next. Times are
 wall-clock on this machine (4 shared CPUs, prover pinned to 2).
 
+## Round 16: `Tame` tightened, `plain` proved (**goals 0**)
+
+The user decided to tighten `Tame`, and round 15's patch is applied. `Tame` has a fifth conjunct,
+`Modest camera g` for every Gaussian of the scene (`model/specs/Tame.antt`); `check` tests it
+(`src/tame.rt`), `project` requires it, and `form_of_modest` answers `form`. `plain` builds as a
+proved crate: `BUILD.bazel` no longer says `proved = False`. Checked on this tree: the proved
+build of plain, model and facts; the gate, 52 of 52 pictures, identical to those before; the
+regression scenes `tile`, `eye`, `bright` and `edge`. The scenes `needle`, `loud`, `dim` and
+`far` are no longer tame (`check` refuses them), so the demo refuses them too until it has a way
+to render a scene outside the contracts; the rounds below that speak of "today's `Tame`" mean
+the one before this.
+
 ## Round 15 (23:13–): `Modest`, a proposed clause, and the patch that would use it (**goals 1**; 0 with the patch)
 
 Nothing in a contract changed: `Modest` is defined in `specs/Refines.antt` and used by no
