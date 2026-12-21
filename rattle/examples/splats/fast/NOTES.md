@@ -2018,7 +2018,7 @@ Plain's proofs are not importable from fast, and most of them are stated over pl
 | `view` (`Sane`, `ViewOf`, `Limits`) | proved | `widened_same`; the clamp limits by `limit_close2` (moved to `facts/specs/Limits.antt`) |
 | `unseen` (plain's `Unseen`, for any camera the view is of) | proved | plain's proof, the view's rows as the camera's (`same_est`) |
 | `rotation` (`Rotates`: nine entries within 2⁻⁴⁶) | proved | plain's `unturn` steps |
-| `times` (`Turned`: Rot(q)ᵀ v within 2⁻⁴³ (\|v\| + 1)) | proved | three products and two sums of `Entry` estimates (plain's `Unturned` has 2⁻⁴⁴; fast's entries are rounded first, which costs the factor 2) |
+| `times` (`Turned`: Rot(q)ᵀ v within 2⁻⁴⁵ (\|v\| + 1)) | proved | three products and two sums of `Entry` estimates, each coordinate of v counted with size \|vᵢ\| + 1/3 (first stated at 2⁻⁴³, with + 1 per coordinate) |
 | `project` `exists` | proved | m.z passed 0.2 and is the depth within 2⁻³⁸; facts' `projects` |
 | `project` `centre` (`Placed`: x, y within 10 ulps of \|x\| + 2¹⁷), under `Tame` only | proved | `centre_real` / `centre_float` (relative errors, `abs_scaled`) |
 | `project` `stands` (`Stood`, given `ViewOf`, `TameCamera`, `Modest`, `Unsaturated`) | open | see below |
@@ -2026,7 +2026,8 @@ Plain's proofs are not importable from fast, and most of them are stated over pl
 
 How `Stands` is stated for the scalar path: `ensures stands { result ≡ true → (camera) →
 TameCamera camera → ViewOf view.now camera → Modest camera g.now → Unsaturated splat.new → Stood
-camera view.now.degree g.now splat.new }`. `Stood` is `Stands` for one Gaussian before the scene's
+camera view.now.degree g.now splat.new }`, with `Modest` from model/specs/Tame.antt since the merge
+of main's tightened `Tame` (d09c9b105). `Stood` is `Stands` for one Gaussian before the scene's
 index is known, and `stands_of` (specs/Projection.antt) turns it into `Stands` given `gaussian
 scene i g`. `Modest` is a premise, not a `requires`, so no call site has to show it (scalar
 `project` has no callers). `Unsaturated` (each stored channel at most 16384) stands in for
@@ -2035,21 +2036,35 @@ the centre, which the α clause needs, is proved (`centre`); the colour, the α 
 reach clauses are not yet.
 
 What remains for `stands`, in order (each a lemma in proofs/Projecting.antt like `centre_float`):
-1. the Jacobian rows: kx = fx k (relative 4u from `centre_real`'s k), cu = clamp of u (u relative
-   6u, `clamp_relative` in facts/Box, the limit from `Limits`), and r − cu a (|cu| ≤ 5.2): each
-   entry of u1, u2 within about 2⁻⁴⁴ fx k. The clamp's float facts need plain's `Is-clamp`
-   (plain/proofs/Develop.antt: `Is`, `Is-min`, `Is-max`, `clamp_code`) moved to facts;
-2. a1 = scale ⊙ `times`(u1): `Turned` with |u1| ~ fx k; then the per-coordinate scale product;
+1. the Jacobian rows. The lemmas are proved: `kx_real` (kx within 8 ulps of F K, plus 2⁻⁶⁰),
+   `clamp_real` (the clamped u within 2⁻⁴⁵ of the spec's clamp, which is at most 6, from `Limits`,
+   `TameCamera`'s W ≤ 8 F and u within e (1 + |U|), e ≤ 2⁻⁵⁰), `jentry_real` / `jentry_float`
+   (each entry kx (r − cu a) within F K (2 D + 256 ulps) + 2⁻⁵⁵ of the spec's F K (r − CU a)). What is
+   left is wiring them in `stands` (the float clamp by `Is-clamp`, now in facts/specs/Steps.antt,
+   as plain's Skips does, and u's e from `centre_float`'s steps);
+2. a1 = scale ⊙ `times`(u1): `Turned` (now 2⁻⁴⁵) for Rot(q)ᵀ of the float row, `turn_close`
+   (proved: Rot(q)ᵀ of a row error E is within 2 E per coordinate, by q's norm; facts'
+   `turn_moves` would give 51 E, which the budget can't afford), then the per-coordinate scale
+   product;
 3. a, b, c, det (Lagrange), s = b/c, w, iw, ic, and the q error: plain's `gram_perturb`,
    `inverse_perturb`, `rows_share` (plain/proofs/Forms.antt, Weights.antt) to be moved to facts;
    the identity is `facts/specs/Sheared.antt`;
 4. `ln` (atanh series, FACT reach) and the fade; the reach clauses;
 5. colour: `unseen` is done; the norm, `shade` (FMA chains) and plain's harmonics bounds.
 
-The budget (above) is unchanged: 10⁻⁶ is expected to close under `Modest` if the rows reach
-plain's ρ; the fallback tolerance is 5·10⁻⁶. `Turned`'s 2⁻⁴³ is far below ρ.
+The budget, redone with the proved row constants (round 2). Per coordinate of t1 = Rot(q)ᵀ u1:
+`turn_close` 2 (2 D + 256 u) F K ≤ 3·2⁻⁴⁴ F K with D ≤ 2⁻⁴⁵, plus `Turned` (|u1|₁ + 1) 2⁻⁴⁵ ≤
+5.3·2⁻⁴⁴ F K (|u1|₁ ≤ √3 · 6.1 F K): 8.3·2⁻⁴⁴ F K. Times the scale, s F K ≤ 2¹⁵ · 5 at `Modest`
+and the near plane: 7.7·10⁻⁸ per coordinate, δ ≤ √6 · 7.7·10⁻⁸ = 1.9·10⁻⁷ over both rows. That is
+ρ, so η ≈ 2ρ + 3.7·10⁻⁷ = 7.5·10⁻⁷, 0.607 η = 4.6·10⁻⁷, plus fade and `ln` 3.9·10⁻⁷: **≈ 8.5·10⁻⁷
+< 10⁻⁶**, with 15 % to spare. With `Turned` at its first 2⁻⁴³ it was 9.7·10⁻⁷, too close to rely
+on, hence the tightening. Rows through `turn_moves` (51 E) would not close. No change to Tiles.antt
+is proposed; the fallback stays 5·10⁻⁶.
 
 Time log (UTC, by this machine's clock): 23:42 start; 23:45 plan; 23:46 Sheared; 23:48 move of
 the estimate steps; 23:51 two_sum, exact_row; 23:53 vector, view, Sane; 23:55 ViewOf; 23:58
 exists; 23:59 stands stated; 00:05–00:09 the centre; 00:11 unseen; 00:13 rotation; 00:15 times;
-00:19 limits (and the second move to facts); 00:22 these notes.
+00:19 limits (and the second move to facts); 00:22 these notes; 00:23 Is, Is-min, Is-max,
+Is-clamp moved to facts; 00:24 merge of main's `Tame` (d09c9b105), `Modest` from model; 00:26
+jentry_real, jentry_float; 00:27 kx_real; 00:28 clamp_real; 00:31 `Turned` at 2⁻⁴⁵, turn_close;
+00:32 these notes (round 2).
