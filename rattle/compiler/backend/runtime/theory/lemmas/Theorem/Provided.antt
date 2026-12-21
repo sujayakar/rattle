@@ -4,7 +4,6 @@
 -- What the theorem needs of the runtime, and the sizes that it shares with Linux.
 
 from Prim.Native.Nat use ℕ
-from Prim.Native.String use String
 from Rattle.assembler.specs.Assembler use Fragment, HasFragment
 from Rattle.base.specs.Item use item_id
 from Rattle.linux.specs.Settings use largest_stack, stack_size_at
@@ -23,7 +22,7 @@ from RattleDenotation.Operations use Builtin, call
 use RattleInstances.Behavior as Declared
 from RattleInstances.Calls use CallOnly
 from RattleInstances.Proofs.Calls.Trees use ForeignKeeps
-from RattleLanguage.Syntax use FunctionId, Ty, u8
+from RattleLanguage.Syntax use FunctionId, Intrinsic, Ty, u8
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Value
 from RattleLemmas.Text use codes
@@ -45,7 +44,7 @@ pub record HasRuntime (source : Behavior.Source) (objects : List Object) : Type 
   pub is_linked : IsIn objects object
   pub wanted : ℕ → Bool
   pub names_calls : CallOnly (λ name. wanted (item_id [ codes name ])) source.program.functions
-  pub foreign : (may_call : String → Bool) → ForeignKeeps may_call source.program.foreign
+  pub foreign : (may_use : Intrinsic → Bool) → ForeignKeeps may_use source.program.foreign
   pub is_runtime :
       IsRuntime wanted (entry_of by_thunk main) source.config (reserved_stack source.program) object
 

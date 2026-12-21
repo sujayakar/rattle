@@ -42,7 +42,6 @@ from RattleFunction.Proofs.Blocks use by_test
 from RattleLanguage.Bytes use Range, end_of, in_range, overlap, range
 from RattleLanguage.Options use any, is_some
 from RattleLanguage.Syntax use StaticId
-from RattleLinux.SystemCalls use linux_calls
 from RattleMemory.Memory use Block, Memory
 from RattleThreads.Build use Build, setting_of
 from RattleThreads.Kernel use Kernel
@@ -171,7 +170,7 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
     host = record {
       kernel = kernel;
       image = image_of mapped space symbol_for;
-      system_calls = linux_calls;
+      system_calls = source.program.system_calls;
       is_loaded = λ address. is_present mapped address || in_range space.stack address;
       is_loaded_writable = λ address. may_be_written mapped address || in_range space.stack address;
       stack_limit = mapped.around.stack_limit;

@@ -33,6 +33,7 @@ from Rattle.runtime_theory.specs.Lemmas.Theorem.Provided use HasRuntime
 from Rattle.x64_refinement.specs.Linking use cache_of, interface_of
 use Rattle.x86_processor.specs.Instruction as Processor
 use RattleBehavior.Behavior
+from RattleInstances.Calls use naming
 from RattleInstances.Declaring use declaring
 from RattleInstances.Program use Instances
 from RattleInstances.Proofs.Calls use reaches_only
@@ -59,7 +60,7 @@ is_served runtime = record {
   wanted = runtime.wanted;
   has_enough = λ _ _ _ _ _.
       let has_call = λ (name : String). runtime.wanted (item_id [ codes name ]) in
-      reaches_only has_call runtime.names_calls (runtime.foreign has_call);
+      reaches_only (naming has_call) runtime.names_calls (runtime.foreign (naming has_call));
   is_runtime = runtime.is_runtime;
 }
 

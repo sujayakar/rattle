@@ -365,6 +365,7 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
       kernel.Resumes =
           same_resuming clock loading.image (image_of mapped place.0 symbol_for)
             (code_stays mapped no_space symbol_for place.0) i;
+      system_calls = compiled.has_calls i;
     };
     has_same_code = λ place.
         has_same_code host abi loading.image (image_of mapped place.0 symbol_for)
@@ -391,8 +392,9 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
                 runtime.is_runtime.reserve_fits,
                 same_size by_linux.launch given.config.stack_size));
         is_x86 = compiled.is_for_x86;
-        same_calls = λ _. rw compiled.has_calls;
-        ignores_refusals = λ name row _. rows_ignore_trace name row _ _;
+        same_calls = λ _. refl;
+        ignores_refusals = λ name row _ it is_row.
+            rows_ignore_trace name row _ _ it ((λ i. sym compiled.has_calls i name) ∙ is_row);
       }
 
   can_start :

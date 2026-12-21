@@ -27,7 +27,7 @@ from Rattle.runtime_theory.specs.Lemmas.Memory.Items use
     Mapped, Owns, address_of, bounds_range, final_bytes, first_stack, has_item, is_in_item,
     is_not_bounds, is_not_settings, item_holds, item_is_inside, items, place_of, same_or_apart,
     same_owner, stack_is_above
-from Rattle.runtime_theory.specs.Lemmas.Memory.Lists use IsIn
+from Rattle.runtime_theory.specs.Lemmas.Memory.Lists use IsIn, holds_of_one
 from Rattle.runtime_theory.specs.Lemmas.Memory.Pointers use filling_is_pointwise
 from Rattle.runtime_theory.specs.Lemmas.Memory.Space use
     IsSpace, bounds_are_set, keeps_file, keeps_stack
@@ -52,6 +52,7 @@ from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use Constant, Static, StaticId, Ty, scalar_constant, static_constant, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use BlockId, Byte, Provenance, Value, fits, no_provenance, ptr, uninit
+from RattleLemmas.Quantifiers use All
 from RattleLinuxInputs.Inputs use
     input_bounds_id, input_bytes, input_bytes_id, input_pointers_id, input_statics, pointers_to,
     terminated
@@ -104,6 +105,13 @@ has_position wanted more (first ∷ rest) index is_there =
     let (id, found, is_early) = has_position wanted more rest index is_there in
     by_test (eqb first.id wanted) (λ here. (0, rw here, omega only))
       λ later. (id + 1, rw (later, found), omega only is_early)
+
+mod _ (Describes : Provenance → Type 0) (ram : ℕ → ℕ) (memory : Memory) where
+  abbrev Agrees : Block → Type 0
+  Agrees block =
+      (address : ℕ)
+      → has_byte address block ≡ true
+      → Encodes Describes memory (block.contents address) (ram address)
 
 mod _ (mapped : Mapped) where
   -- The block is a static's, and starts that static's definition.
@@ -169,6 +177,111 @@ mod _ (mapped : Mapped) where
           → IsFinished mapped space late ram
           → HasTables
           → Agree Describes memory ram
+
+    mod _ (program : Program) (placement : Placement program.declarations.target) where
+      abbrev IsFrom : (fill : Bytes → Bytes) → Block → Type 0
+      IsFrom fill = IsStatic mapped program placement Describes late HasTables fill []
+
+      abbrev own_is_in_item :
+          {fill : Bytes → Bytes} (block : Block) → IsFrom fill block → IsInItem block
+      own_is_in_item _ own = record {
+        id = own.item.id;
+        it = own.emitted.it;
+        is_item = own.emitted.is_item;
+        has_symbol = own.emitted.has_symbol;
+        has_kind = λ i. (own.is_block i).kind;
+        is_inside = (λ i. (own.is_block i).addresses.start,
+            omega only (ap (λ (it : Block). it.addresses.size) own.is_block));
+        may_hold =
+            subst⁻¹ (λ (it : Block). MayHold it.writable own.emitted.it.contents) own.is_block
+              own.emitted.has_shape.2;
+      }
+
+      own_agrees :
+          HasTables
+          → (is_space : IsSpace mapped space) (finished : IsFinished mapped space late ram)
+            (memory : Memory) (block : Block)
+          → ((id : BlockId) → id < length program.statics → block_is is_real memory id ≡ true)
+          → IsFrom (λ bytes. bytes) block
+          → is_other block ≡ true
+          → Agrees Describes ram memory block
+      own_agrees has_tables is_space finished memory block are_real own differs address has =
+          let item = own_is_in_item block own in
+          let owns = item_owns item address has in
+          let addresses = place_of mapped own.emitted.it in
+          let is_inside : in_range addresses address ≡ true = grind_qf only owns.is_inside in
+          let is_at : addresses.start + (address - addresses.start) ≡ address =
+            omega only owns.is_inside in
+          let encodes =
+            own.emitted.encodes has_tables memory (address - addresses.start) are_real
+              (omega only (owns.is_inside, own.emitted.has_shape.0)) in
+          let is_kept =
+            keeps_file mapped space is_space address (rw (is_in_item mapped (λ _. true) owns refl))
+              (is_not_settings mapped owns
+                λ same. cc only (sym item.has_symbol ∙ ap symbol_of same ∙ mapped.has_settings.1.0))
+              (is_not_bounds mapped address
+                λ also. is_not_the_bounds item differs (same_owner mapped owns also)) in
+          let is_plain : (contents : Contents)
+              → MayHold own.item.writable contents
+              → is_cache contents ≡ false =
+            λ _ holds. grind_qf only holds in
+          let is_final : ram address
+              ≡ filled_in 0 late (final_bytes mapped own.emitted.it) address =
+            finished_item finished is_space address owns (is_plain _ own.emitted.has_shape.2)
+              (λ same. cc only (sym item.has_symbol ∙ ap symbol_of same ∙ mapped.has_settings.1.0))
+            ∙ filling_is_pointwise 0 late _ _ address (is_kept ∙ item_holds mapped owns) in
+          rw (is_final, own.is_block, is_inside)
+            (subst
+              (λ at.
+                Encodes Describes memory (own.emitted.bytes (address - addresses.start))
+                  (filled_in 0 late (final_bytes mapped own.emitted.it) at))
+              is_at encodes)
+
+      -- The first memory of a program that has no inputs.
+      pub has_own_memory :
+          ((id : StaticId) → placement.of_static id ≡ address_of mapped (Symbols.Static id))
+          → program.declarations.target ≡ x86_64
+          → Each (IsEmitted mapped program placement Describes late HasTables) program.statics
+          → AreDistinct program.statics
+          → All (λ (item : Static). ¬ (item.id ≡ input_bounds_id)) program.statics
+          → (memory : Memory) × (initial_memory program placement ≡ done memory)
+            × IsFirstMemory memory
+      has_own_memory is_placed is_for_x86 emitted distinct are_others =
+          let pass =
+            λ (contents : Filling) (fill : Bytes → Bytes)
+                (has : (item : Static)
+                    (it : IsEmitted mapped program placement Describes late HasTables item)
+                  → contents item it.context it.layout ≡ some (fill it.bytes)).
+              adds_statics mapped program placement Describes late HasTables is_placed is_for_x86
+                contents fill has program.statics emitted distinct (λ _ inside. inside) [] tt in
+          let checked = pass (λ _ _ _. some λ _. uninit) (λ _ _. uninit) λ _ _. refl in
+          let contents = initial_bytes program placement in
+          let (memory, is_done, each, has_count) =
+            pass contents (λ bytes. bytes) λ _ it. it.has_bytes in
+          let IsBlock = IsFrom λ bytes. bytes in
+          let are_resident =
+            each_weaken IsBlock IsResident (λ block own. inl (own_is_in_item block own)) memory
+              each in
+          let are_real = all_are_real memory are_resident in
+          (memory,
+            (λ i. checked.1 i >>= λ _. add_statics program placement contents program.statics [])
+              ∙ is_done,
+            record {
+              are_resident = are_resident;
+              agree = λ is_space finished has_tables id block address found.
+                  let Holds = Agrees Describes ram memory in
+                  each_at Holds memory
+                    (each_weaken IsBlock Holds
+                      (λ other own.
+                        own_agrees has_tables is_space finished memory other
+                          (λ n below. are_real n (omega only (below, has_count))) own
+                          let differs : ¬ (own.item.id ≡ input_bounds_id) =
+                              holds_of_one (λ (item : Static). ¬ (item.id ≡ input_bounds_id))
+                                are_others own.is_own in
+                            rw own.is_block (grind_qf only differs))
+                      memory each)
+                    id block found address;
+            })
 
 mod _ (by_linux : ByLinux) where
   abbrev mapped : Mapped
@@ -297,12 +410,6 @@ mod _ (by_linux : ByLinux) where
       (ram : ℕ → ℕ) where
     mod _ (is_space : IsSpace mapped space) (finished : IsFinished mapped space late ram)
         (memory : Memory) where
-      abbrev Agrees : Block → Type 0
-      Agrees block =
-          (address : ℕ)
-          → has_byte address block ≡ true
-          → Encodes Describes memory (block.contents address) (ram address)
-
       mod _ (program : Program) (placement : Placement program.declarations.target) where
         abbrev Stand : Array → List Constant → List ℕ → Type 0
         Stand it = EachStands it Describes memory ram program placement
@@ -311,7 +418,7 @@ mod _ (by_linux : ByLinux) where
         AllAgree it =
             (bytes : Bytes)
             → bytes_of program (initial_bytes program placement) it ≡ some bytes
-            → Agrees (block_with it bytes)
+            → Agrees Describes ram memory (block_with it bytes)
 
         by_words : (it : Array) (words : List ℕ)
             → Stand it it.constants words
@@ -432,62 +539,7 @@ mod _ (by_linux : ByLinux) where
 
     mod _ (program : Program) (placement : Placement program.declarations.target) where
       abbrev IsOwn : (fill : Bytes → Bytes) → Block → Type 0
-      IsOwn fill = IsStatic mapped program placement Describes late HasTables fill []
-
-      abbrev own_is_in_item :
-          {fill : Bytes → Bytes} (block : Block) → IsOwn fill block → IsInItem mapped block
-      own_is_in_item _ own = record {
-        id = own.item.id;
-        it = own.emitted.it;
-        is_item = own.emitted.is_item;
-        has_symbol = own.emitted.has_symbol;
-        has_kind = λ i. (own.is_block i).kind;
-        is_inside = (λ i. (own.is_block i).addresses.start,
-            omega only (ap (λ (it : Block). it.addresses.size) own.is_block));
-        may_hold =
-            subst⁻¹ (λ (it : Block). MayHold it.writable own.emitted.it.contents) own.is_block
-              own.emitted.has_shape.2;
-      }
-
-      own_agrees :
-          HasTables
-          → (is_space : IsSpace mapped space) (finished : IsFinished mapped space late ram)
-            (memory : Memory) (block : Block)
-          → ((id : BlockId) → id < length program.statics → block_is is_real memory id ≡ true)
-          → IsOwn (λ bytes. bytes) block
-          → is_other block ≡ true
-          → Agrees is_space finished memory block
-      own_agrees has_tables is_space finished memory block are_real own differs address has =
-          let item = own_is_in_item block own in
-          let owns = item_owns mapped item address has in
-          let addresses = place_of mapped own.emitted.it in
-          let is_inside : in_range addresses address ≡ true = grind_qf only owns.is_inside in
-          let is_at : addresses.start + (address - addresses.start) ≡ address =
-            omega only owns.is_inside in
-          let encodes =
-            own.emitted.encodes has_tables memory (address - addresses.start) are_real
-              (omega only (owns.is_inside, own.emitted.has_shape.0)) in
-          let is_kept =
-            keeps_file mapped space is_space address (rw (is_in_item mapped (λ _. true) owns refl))
-              (is_not_settings mapped owns
-                λ same. cc only (sym item.has_symbol ∙ ap symbol_of same ∙ mapped.has_settings.1.0))
-              (is_not_bounds mapped address
-                λ also. is_not_the_bounds mapped item differs (same_owner mapped owns also)) in
-          let is_plain : (contents : Contents)
-              → MayHold own.item.writable contents
-              → is_cache contents ≡ false =
-            λ _ holds. grind_qf only holds in
-          let is_final : ram address
-              ≡ filled_in 0 late (final_bytes mapped own.emitted.it) address =
-            finished_item finished is_space address owns (is_plain _ own.emitted.has_shape.2)
-              (λ same. cc only (sym item.has_symbol ∙ ap symbol_of same ∙ mapped.has_settings.1.0))
-            ∙ filling_is_pointwise 0 late _ _ address (is_kept ∙ item_holds mapped owns) in
-          rw (is_final, own.is_block, is_inside)
-            (subst
-              (λ at.
-                Encodes Describes memory (own.emitted.bytes (address - addresses.start))
-                  (filled_in 0 late (final_bytes mapped own.emitted.it) at))
-              is_at encodes)
+      IsOwn = IsFrom mapped Describes space late HasTables ram program placement
 
       abbrev loaded : Program
       loaded = holding program (program.statics ++ input_statics (inputs_of by_linux.launch))
@@ -503,7 +555,9 @@ mod _ (by_linux : ByLinux) where
         earlier_is_resident : (fill : Bytes → Bytes) (block : Block)
             → UpTo lists (UpTo strings (IsOwn fill)) block
             → IsResident mapped block
-        earlier_is_resident _ block (inl (inl (own, _), _)) = inl (own_is_in_item block own)
+        earlier_is_resident _ block (inl (inl (own, _), _)) =
+            inl
+              (own_is_in_item mapped Describes space late HasTables ram program placement block own)
         earlier_is_resident _ _ (inl (inr (_, _, same), _)) = inr (
             subst (IsOnFirstStack mapped) same (record {
               id = input_bytes_id;
@@ -578,22 +632,24 @@ mod _ (by_linux : ByLinux) where
             let add = add_statics program placement contents in
             let (own, is_done, are_own, has_count) =
               adds_statics mapped program placement Describes late HasTables is_placed is_for_x86
-                contents fill has_contents program.statics emitted distinct [] tt in
+                contents fill has_contents program.statics emitted distinct (λ _ inside. inside) []
+                tt in
             let WithStrings = UpTo contents strings (IsOwn fill) in
             subst⁻¹ (UnlessFaulty (IsFilled contents fill))
               (own_come_first program placement more contents program.statics [] ∙ λ i.
                 is_done i >>= add more)
               (and_then (add [ static_of lists, static_of bounds ])
                 (one_more contents strings (IsOwn fill) own are_own strings_are_at λ block it.
-                  is_clear_of_stack (range_of strings) (omega only text_fits.0) block
-                    (own_is_in_item block it.0))
+                  is_clear_of_stack (range_of strings) (omega only text_fits.0) block (
+                    own_is_in_item mapped Describes space late HasTables ram program placement block
+                      it.0))
                 λ first a.
                   and_then (add [ static_of bounds ])
                     (one_more contents lists WithStrings first a.0 lists_are_at λ block it.
                       elim it.0 [
-                        | inl older ↦
-                            is_clear_of_stack (range_of lists) (omega only) block
-                              (own_is_in_item block older.0)
+                        | inl older ↦ is_clear_of_stack (range_of lists) (omega only) block (
+                            own_is_in_item mapped Describes space late HasTables ram program
+                              placement block older.0)
                         | inr (_, _, same) ↦ is_clear_above (range_of lists) block (
                             omega only (lists_are_below by_linux.is_valid,
                               ap (λ (one : Block). one.addresses.start) same))
@@ -632,7 +688,7 @@ mod _ (by_linux : ByLinux) where
             record {
               are_resident = are_resident;
               agree = λ is_space finished has_tables id block address found.
-                  let Holds = Agrees is_space finished memory in
+                  let Holds = Agrees Describes ram memory in
                   let has_strings : IsAt is_space finished memory loaded placement input_bytes_id
                       start =
                     (first, has_first, strings_are_at,
@@ -641,7 +697,8 @@ mod _ (by_linux : ByLinux) where
                     (each_weaken Was Holds
                       (λ other. elim [
                         | inl (inl (inl (own, _), _), differs) ↦
-                            own_agrees has_tables is_space finished memory other
+                            own_agrees mapped Describes space late HasTables ram program placement
+                              has_tables is_space finished memory other
                               (λ n below. are_real n (omega only (below, has_count))) own differs
                         | inl (inl (inr (bytes, has, same), _), _) ↦
                             subst Holds same

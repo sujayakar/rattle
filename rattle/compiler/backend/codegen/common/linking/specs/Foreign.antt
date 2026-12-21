@@ -3,7 +3,6 @@
 
 -- Functions that have code and no MIR. They have no thunk, so they are only called directly.
 
-from Prim.Native.String use String
 from Rattle.assembler.specs.Loaded use IsLoaded, Linked
 from Rattle.assembler.specs.Running use the_processor
 from Rattle.o3_interface.specs.Compiled use X86, host_of
@@ -15,7 +14,7 @@ from Rattle.x64_refinement.specs.Host use runner_of
 from RattleDenotation.Program use no_foreign_code
 from RattleFunction.Function use ImplementsOwn
 from RattleInstances.Proofs.Calls.Trees use Foreign, ForeignKeeps
-from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Syntax use FunctionId, Intrinsic
 from RattleTables.Table use function_item
 from std.Bool use Bool, true
 from std.List use List
@@ -41,4 +40,4 @@ pub record HoldsForeign (uses_avx512 : Bool) (foreign : Foreign) (definitions : 
       → (foreign id ≡ no_foreign_code id)
         ⊎ ((it : DefinesCode definitions (Symbols.Function id)) × RunsAsForeign uses_avx512 foreign
               id it.code)
-  pub makes_no_system_call : (may_call : String → Bool) → ForeignKeeps may_call foreign
+  pub makes_no_system_call : (may_use : Intrinsic → Bool) → ForeignKeeps may_use foreign

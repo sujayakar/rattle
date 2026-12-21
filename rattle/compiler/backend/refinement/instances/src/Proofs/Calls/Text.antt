@@ -1,59 +1,66 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Lemmas about which system calls a body names.
+-- Lemmas about which intrinsics a body uses.
 
 from Prim.Native.Nat use suc, zero, ℕ
-from Prim.Native.String use String
 from RattleDenotation.Coroutine use append, entries, from_label, inside, inside_arms, or_abort
-from RattleInstances.Calls use arms_call_only, calls_only, statement_calls_only
+from RattleInstances.Calls use arms_use_only, calls_only, naming, statement_uses_only, uses_only
 use RattleLanguage.Syntax as Mir
-from RattleLanguage.Syntax use Arms, Body, Statement, skip, ◌⨾◌
+from RattleLanguage.Syntax use Arms, Body, Intrinsic, Statement, skip, ◌⨾◌
 from std.Bool use Bool, true, ◌&&◌
 from std.Option use Option
 from std.Path use refl, ◌≡◌
 
-mutual
-  pub may_call_any : (body : Body) → calls_only (λ _. true) body ≡ true
-  may_call_any skip = refl
-  may_call_any (first ⨾ rest) = grind_qf only (in_statement first, may_call_any rest)
+mod _ (may_use : Intrinsic → Bool) (may_use_all : (it : Intrinsic) → may_use it ≡ true) where
+  mutual
+    pub may_use_any : (body : Body) → uses_only may_use body ≡ true
+    may_use_any skip = refl
+    may_use_any (first ⨾ rest) = grind_qf only (in_statement first, may_use_any rest)
 
-  in_statement : (it : Statement) → statement_calls_only (λ _. true) it ≡ true
-  in_statement (Mir.assign _ (Mir.intrinsic (Mir.system_call _) _)) = refl
-  in_statement (Mir.with_storage _ _ body) = may_call_any body
-  in_statement (Mir.with_witness _ _ _ _ body) = may_call_any body
-  in_statement (Statement.cond _ on_true on_false) =
-      grind_qf only (may_call_any on_true, may_call_any on_false)
-  in_statement (Mir.switch _ arms) = in_arms arms
-  in_statement (Mir.block body) = may_call_any body
-  in_statement (Mir.loop body) = may_call_any body
-  in_statement _ = refl
+    in_statement : (it : Statement) → statement_uses_only may_use it ≡ true
+    in_statement (Mir.assign _ (Mir.intrinsic it _)) = grind_qf only (may_use_all it)
+    in_statement (Mir.with_storage _ _ body) = may_use_any body
+    in_statement (Mir.with_witness _ _ _ _ body) = may_use_any body
+    in_statement (Statement.cond _ on_true on_false) =
+        grind_qf only (may_use_any on_true, may_use_any on_false)
+    in_statement (Mir.switch _ arms) = in_arms arms
+    in_statement (Mir.block body) = may_use_any body
+    in_statement (Mir.loop body) = may_use_any body
+    in_statement _ = refl
 
-  in_arms : (arms : Arms) → arms_call_only (λ _. true) arms ≡ true
-  in_arms (Mir.arm _ body rest) = grind_qf only (may_call_any body, in_arms rest)
-  in_arms (Mir.otherwise body) = may_call_any body
+    in_arms : (arms : Arms) → arms_use_only may_use arms ≡ true
+    in_arms (Mir.arm _ body rest) = grind_qf only (may_use_any body, in_arms rest)
+    in_arms (Mir.otherwise body) = may_use_any body
 
--- ## What a coroutine resumes names no more than its body
+names_any : (it : Intrinsic) → naming (λ _. true) it ≡ true
+names_any (Mir.system_call _) = refl
+names_any _ = refl
 
-mod _ (may_call : (name : String) → Bool) where
+pub may_call_any : (body : Body) → calls_only (λ _. true) body ≡ true
+may_call_any = may_use_any (naming λ _. true) names_any
+
+-- ## What a coroutine resumes uses no more than its body
+
+mod _ (may_use : Intrinsic → Bool) where
   abbrev Fits : Option Body → Type 0
-  Fits found = calls_only may_call (or_abort found) ≡ true
+  Fits found = uses_only may_use (or_abort found) ≡ true
 
   appended : (first second : Body)
-      → calls_only may_call (append first second)
-        ≡ (calls_only may_call first && calls_only may_call second)
+      → uses_only may_use (append first second)
+        ≡ (uses_only may_use first && uses_only may_use second)
   appended skip _ = refl
   appended (_ ⨾ rest) second = grind_qf only (appended rest second)
 
   mod _ (number : ℕ) where
     mutual
-      after_label : (body : Body) → calls_only may_call body ≡ true → Fits (from_label number body)
+      after_label : (body : Body) → uses_only may_use body ≡ true → Fits (from_label number body)
       after_label skip _ = refl
       after_label (first ⨾ rest) allowed =
           grind_qf only (allowed, within first, after_label rest,
             appended (or_abort (inside number first)) rest)
 
-      within : (it : Statement) → statement_calls_only may_call it ≡ true → Fits (inside number it)
+      within : (it : Statement) → statement_uses_only may_use it ≡ true → Fits (inside number it)
       within (Mir.label _) _ = grind_qf
       within (Mir.block body) allowed = grind_qf only (allowed, after_label body)
       within (Mir.loop body) allowed = grind_qf only (allowed, after_label body)
@@ -63,14 +70,14 @@ mod _ (may_call : (name : String) → Bool) where
       within _ _ = refl
 
       within_arms :
-          (arms : Arms) → arms_call_only may_call arms ≡ true → Fits (inside_arms number arms)
+          (arms : Arms) → arms_use_only may_use arms ≡ true → Fits (inside_arms number arms)
       within_arms (Mir.arm _ body rest) allowed =
           grind_qf only (allowed, after_label body, within_arms rest)
       within_arms (Mir.otherwise body) allowed = after_label body allowed
 
-  pub entries_call_only : (body : Body) (count : ℕ)
-      → calls_only may_call body ≡ true
-      → arms_call_only may_call (entries body count) ≡ true
-  entries_call_only _ zero _ = refl
-  entries_call_only body (suc number) allowed =
-      grind_qf only (after_label number body allowed, entries_call_only body number allowed)
+  pub entries_use_only : (body : Body) (count : ℕ)
+      → uses_only may_use body ≡ true
+      → arms_use_only may_use (entries body count) ≡ true
+  entries_use_only _ zero _ = refl
+  entries_use_only body (suc number) allowed =
+      grind_qf only (after_label number body allowed, entries_use_only body number allowed)

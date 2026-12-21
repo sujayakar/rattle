@@ -15,8 +15,8 @@ from Rattle.mir.specs.Walks use all_in_arms, all_in_body, all_in_statement
 from Rattle.mir.types use item-Entry as Entry-variants
 from Rattle.runtime.specs.Object use wanted_by
 from Rattle.runtime.types use wanted-Calls as Calls
-from RattleInstances.Calls use arms_call_only, calls_only, statement_calls_only
-from RattleInstances.Proofs.Calls.Text use entries_call_only
+from RattleInstances.Calls use arms_call_only, calls_only, naming, statement_calls_only
+from RattleInstances.Proofs.Calls.Text use entries_use_only
 from RattleLanguage.Options use all
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Syntax use Arms, Body, Statement, skip, ◌⨾◌
@@ -75,7 +75,7 @@ mod _ (wanted : Wanted) where
       → SuitsBody (enter entry f).body wanted
   suits_entered Entry-variants.Start _ suits = suits
   suits_entered (Entry-variants.Resume _ _ count) f suits =
-      grind_qf only (entries_call_only (by_name wanted) f.body count suits)
+      grind_qf only (entries_use_only (naming (by_name wanted)) f.body count suits)
 
   pub suits_function :
       (it : Function) → SuitsBody (body_of it.body) wanted → SuitsBody (function_of it).body wanted
