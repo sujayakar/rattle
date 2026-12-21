@@ -1,0 +1,341 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `project_all`'s vectors, lane by lane (NOTES.md, Projection proof): a lane of an f64x4
+-- operation is the scalar operation on the lanes, and `two_sum4` and `exact_row4` are `two_sum`
+-- and `exact_row` in each lane.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ProjectLanes ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Option use some
+from native.List use get_elem?, get_or, length, length-replicate, replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip
+from RattleIeee.Float use Float, binary64, canonicalize, fin, inf, nan
+from RattleIeee.Convert use rounded
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+from Rattle.facts.specs.Sums use own64, two_sum_real
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsProduct, IsSum
+from RattleFloats.Value use IsFinite
+from Rattle.model.specs.Tame use Within
+from Rattle.fast.specs.Projection use Narrow, Shifted, Split2
+from Rattle.fast.crate.proofs.Projecting use product_one, within_mono
+from Rattle.lemmas.specs.Estimate use Estimate, check, given
+from Rattle.lemmas.specs.Near use Near, Near-self
+from Rattle.lemmas.specs.Prelude use
+    abs-≤, atom, follows, linear, of_≡, ℝ, ℝ_field, 𝟘, ◌&◌, ◌*◌, ◌≤±◌, ◌≤◌, ◌-◌, ◌+◌, ≤_trans, whole_mono, ≤±-abs
+from Rattle.model.specs.Space use abs, whole, 𝟙, ◌/◌
+from RattleFloats.Rounds use real
+from reals.Field.Size use ≤±_of_abs-≤
+from Rattle.facts.specs.Estimates use sum64
+from Rattle.facts.specs.Sums use sum_relative
+
+-- ---- Lanes
+
+pub get_or_at : {A : Type 0} (l : List A) (k : ℕ) (d : A) {x : A} → get_elem? l k ≡ some x → get_or l k d ≡ x
+get_or_at [] _ _ h = absurd (grind only h)
+get_or_at (y ∷ _) zero _ h = grind only h
+get_or_at (_ ∷ rest) (suc k) d h = get_or_at rest k d h
+
+-- A lane's range, as the checker states it for vectors, is its own.
+pub fits_lane : (v : List Float) (k : ℕ) (d : Float) {x : Float}
+    → T (fits binary64 (get_or v k d)) → get_elem? v k ≡ some x → T (fits binary64 x)
+fits_lane v k d f h = subst (λ z. T (fits binary64 z)) (get_or_at v k d h) f
+
+-- Every lane of a splat is its value.
+pub rep_lane : {A : Type 0} (n k : ℕ) (c x : A) → get_elem? (replicate n c) k ≡ some x → x ≡ c
+rep_lane n k c x h =
+    let b = at_bound _ k h in
+    grind only (h, at_rep n k c (omega only (b, length-replicate n c)))
+
+-- A lane of a two-operand operation.
+pub op_lane : (f : Float → Float → Float) (res a b : List Float) (k : ℕ) {x y w : Float}
+    → map canonicalize res ≡ zip_with f a b
+    → get_elem? a k ≡ some x → get_elem? b k ≡ some y → get_elem? res k ≡ some w
+    → canonicalize w ≡ f x y
+op_lane f res a b k {x} {y} {w} is ha hb hw =
+    let own = at_map canonicalize res k hw in
+    let lanes = subst (λ l. get_elem? l k ≡ some (f x y)) (sym is) (at_zip f _ _ k ha hb) in
+    grind only (own, lanes)
+
+-- A lane of a vector of four.
+pub lane4 : (v : List Float) (k : ℕ) → length v ≡ 4 → k Nat.< 4 → (x : Float) × (get_elem? v k ≡ some x)
+lane4 v k len lt = has_some v k (omega only (len, lt))
+
+-- ---- An operation on f64s that fit is the operation on them rounded, as the scalar contracts
+-- state it: a NaN gives the one NaN either way.
+
+pub add_rounded : (x y : Float) → T (fits binary64 x) → T (fits binary64 y)
+    → add binary64 (rounded binary64 x) (rounded binary64 y) ≡ add binary64 x y
+add_rounded (nan _ _ _) _ _ _ = refl
+add_rounded (inf _) (nan _ _ _) _ _ = refl
+add_rounded (inf _) (inf _) _ _ = refl
+add_rounded (inf s) (fin t n d) _ fy = ap (add binary64 (inf s)) (own64 (fin t n d) (tt, fy))
+add_rounded (fin s m e) (nan p q r) fx _ = ap (λ z. add binary64 z (rounded binary64 (nan p q r))) (own64 (fin s m e) (tt, fx))
+add_rounded (fin s m e) (inf t) fx _ = ap (λ z. add binary64 z (inf t)) (own64 (fin s m e) (tt, fx))
+add_rounded (fin s m e) (fin t n d) fx fy =
+    ap (λ z. add binary64 z (rounded binary64 (fin t n d))) (own64 (fin s m e) (tt, fx))
+    ∙ ap (add binary64 (fin s m e)) (own64 (fin t n d) (tt, fy))
+
+pub sub_rounded : (x y : Float) → T (fits binary64 x) → T (fits binary64 y)
+    → sub binary64 (rounded binary64 x) (rounded binary64 y) ≡ sub binary64 x y
+sub_rounded (nan _ _ _) _ _ _ = refl
+sub_rounded (inf _) (nan _ _ _) _ _ = refl
+sub_rounded (inf _) (inf _) _ _ = refl
+sub_rounded (inf s) (fin t n d) _ fy = ap (sub binary64 (inf s)) (own64 (fin t n d) (tt, fy))
+sub_rounded (fin s m e) (nan p q r) fx _ = ap (λ z. sub binary64 z (rounded binary64 (nan p q r))) (own64 (fin s m e) (tt, fx))
+sub_rounded (fin s m e) (inf t) fx _ = ap (λ z. sub binary64 z (inf t)) (own64 (fin s m e) (tt, fx))
+sub_rounded (fin s m e) (fin t n d) fx fy =
+    ap (λ z. sub binary64 z (rounded binary64 (fin t n d))) (own64 (fin s m e) (tt, fx))
+    ∙ ap (sub binary64 (fin s m e)) (own64 (fin t n d) (tt, fy))
+
+pub mul_rounded : (x y : Float) → T (fits binary64 x) → T (fits binary64 y)
+    → mul binary64 (rounded binary64 x) (rounded binary64 y) ≡ mul binary64 x y
+mul_rounded (nan _ _ _) _ _ _ = refl
+mul_rounded (inf _) (nan _ _ _) _ _ = refl
+mul_rounded (inf _) (inf _) _ _ = refl
+mul_rounded (inf s) (fin t n d) _ fy = ap (mul binary64 (inf s)) (own64 (fin t n d) (tt, fy))
+mul_rounded (fin s m e) (nan p q r) fx _ = ap (λ z. mul binary64 z (rounded binary64 (nan p q r))) (own64 (fin s m e) (tt, fx))
+mul_rounded (fin s m e) (inf t) fx _ = ap (λ z. mul binary64 z (inf t)) (own64 (fin s m e) (tt, fx))
+mul_rounded (fin s m e) (fin t n d) fx fy =
+    ap (λ z. mul binary64 z (rounded binary64 (fin t n d))) (own64 (fin s m e) (tt, fx))
+    ∙ ap (mul binary64 (fin s m e)) (own64 (fin t n d) (tt, fy))
+
+-- One lane of a vector sum, difference or product, as the scalar contract has it.
+pub sum_lane : (res a b : List Float) (k : ℕ) {x y w : Float}
+    → map canonicalize res ≡ zip_with (add binary64) a b
+    → get_elem? a k ≡ some x → get_elem? b k ≡ some y → get_elem? res k ≡ some w
+    → T (fits binary64 x) → T (fits binary64 y) → IsSum binary64 x y w
+sum_lane res a b k {x} {y} is ha hb hw fx fy = op_lane (add binary64) res a b k is ha hb hw ∙ sym (add_rounded x y fx fy)
+
+pub difference_lane : (res a b : List Float) (k : ℕ) {x y w : Float}
+    → map canonicalize res ≡ zip_with (sub binary64) a b
+    → get_elem? a k ≡ some x → get_elem? b k ≡ some y → get_elem? res k ≡ some w
+    → T (fits binary64 x) → T (fits binary64 y) → IsDifference binary64 x y w
+difference_lane res a b k {x} {y} is ha hb hw fx fy = op_lane (sub binary64) res a b k is ha hb hw ∙ sym (sub_rounded x y fx fy)
+
+pub product_lane : (res a b : List Float) (k : ℕ) {x y w : Float}
+    → map canonicalize res ≡ zip_with (mul binary64) a b
+    → get_elem? a k ≡ some x → get_elem? b k ≡ some y → get_elem? res k ≡ some w
+    → T (fits binary64 x) → T (fits binary64 y) → IsProduct binary64 x y w
+product_lane res a b k {x} {y} is ha hb hw fx fy = op_lane (mul binary64) res a b k is ha hb hw ∙ sym (mul_rounded x y fx fy)
+
+-- ---- `two_sum4`: `two_sum` in each lane (as `project-two_sum-returns` has it).
+
+pub two_split : (a b s t u v w e : Float) → Within 1048576 a → Within 1048576 b
+    → T (fits binary64 a) → T (fits binary64 b)
+    → IsSum binary64 a b s → IsDifference binary64 s a t → IsDifference binary64 s t u
+    → IsDifference binary64 a u v → IsDifference binary64 b t w → IsSum binary64 v w e
+    → Split2 a b s e
+unfolding follows
+two_split a b s t u v w e ha hb fa fb is it iu iv iw ie =
+    let ra : abs (real a) ≤ whole (2 ^ 1000) = ≤_trans _ _ _ ha.1 (whole_mono ℝ 1048576 (2 ^ 1000) omega) in
+    let rb : abs (real b) ≤ whole (2 ^ 1000) = ≤_trans _ _ _ hb.1 (whole_mono ℝ 1048576 (2 ^ 1000) omega) in
+    let (S, E, sum) = two_sum_real a b s t u v w e (ha.0, fa) (hb.0, fb) ra rb is it iu iv iw ie in
+    let h : Near (whole 2097152) (𝟙 / 1073741824) _ _ =
+      check
+        (sum64 is fa fb
+          (given (Near-self (whole 1048576) a ha.0 (≤±_of_abs-≤ _ _ ha.1)))
+          (given (Near-self (whole 1048576) b hb.0 (≤±_of_abs-≤ _ _ hb.1))))
+        (linear tt (reify atom)) in
+    (S.0, E.0, linear (of_≡ sum) (reify atom), linear (of_≡ sum) (reify atom),
+     abs-≤ _ _ (linear (h.1.1 & of_≡ sum) (reify atom)))
+
+pub project-two_sum4-returns {𝓁} : needs.project-two_sum4-returns-goal {𝓁}
+project-two_sum4-returns known k lt x y s e hx hy hs he =
+    let (ra, rb) = known.requires in
+    let (t, ht) = lane4 known.sub-b_part.result k known.sub-b_part.range-length lt in
+    let (u, hu) = lane4 known.sub.result k known.sub.range-length lt in
+    let (v, hv) = lane4 known.sub-2.result k known.sub-2.range-length lt in
+    let (w, hw) = lane4 known.sub-3.result k known.sub-3.range-length lt in
+    let fx = fits_lane _ k _ (known.ranges.a-lanes k lt).0 hx in
+    let fy = fits_lane _ k _ (known.ranges.b-lanes k lt).0 hy in
+    let fs = fits_lane _ k _ (known.add-s.range-lanes k lt).0 hs in
+    let ft = fits_lane _ k _ (known.sub-b_part.range-lanes k lt).0 ht in
+    let fu = fits_lane _ k _ (known.sub.range-lanes k lt).0 hu in
+    let fv = fits_lane _ k _ (known.sub-2.range-lanes k lt).0 hv in
+    let fw = fits_lane _ k _ (known.sub-3.range-lanes k lt).0 hw in
+    two_split x y s t u v w e (ra k lt x hx) (rb k lt y hy) fx fy
+      (sum_lane _ _ _ k known.add-s.ensures.value hx hy hs fx fy)
+      (difference_lane _ _ _ k known.sub-b_part.ensures.value hs hx ht fs fx)
+      (difference_lane _ _ _ k known.sub.ensures.value hs ht hu fs ft)
+      (difference_lane _ _ _ k known.sub-2.ensures.value hx hu hv fx fu)
+      (difference_lane _ _ _ k known.sub-3.ensures.value hy ht hw fy ft)
+      (sum_lane _ _ _ k known.add.ensures.value hv hw he fv fw)
+
+-- ---- `exact_row4`: `exact_row` in each lane (as `project-exact_row-returns` has it).
+
+pub splat_lane : (n k : ℕ) (v : List Float) (c : Float) → v ≡ replicate n c → k Nat.< n → get_elem? v k ≡ some c
+splat_lane n k v c e lt = subst (λ l. get_elem? l k ≡ some c) (sym e) (at_rep n k c lt)
+
+pub shifted_lane : (rx ry rz x y z t m1 m2 m3 s1 e1 s2 e2 s3 e3 E12 E a : Float)
+    → Narrow 2 rx → Narrow 2 ry → Narrow 2 rz → Narrow 4096 x → Narrow 4096 y → Narrow 4096 z → Narrow 4096 t
+    → IsProduct binary64 rx x m1 → IsProduct binary64 ry y m2 → IsProduct binary64 rz z m3
+    → Split2 m1 m2 s1 e1 → Split2 s1 m3 s2 e2 → Split2 s2 t s3 e3
+    → T (fits binary64 e1) → T (fits binary64 e2) → T (fits binary64 e3) → T (fits binary64 s3)
+    → T (fits binary64 E12) → T (fits binary64 E)
+    → IsSum binary64 e1 e2 E12 → IsSum binary64 E12 e3 E → IsSum binary64 s3 E a
+    → Shifted rx ry rz x y z t a
+unfolding follows
+shifted_lane rx ry rz x y z t m1 m2 m3 s1 e1 s2 e2 s3 e3 E12 E a hrx hry hrz hpx hpy hpz ht i1 i2 i3 S1 S2 S3
+  f1 f2 f3 fs3 f12 fE j1 j2 j3 =
+    let p1 = product_one _ _ _ hrx hpx i1 in
+    let p2 = product_one _ _ _ hry hpy i2 in
+    let p3 = product_one _ _ _ hrz hpz i3 in
+    let small : (e : Float) → IsFinite e → abs (real e) ≤ 𝟙 / 1073741824 → Estimate e (real e) =
+      λ e fin size. given (Near-self (𝟙 / 1073741824) e fin (≤±_of_abs-≤ _ _ size)) in
+    let hE : Near (whole 1) (𝟙 / 604462909807314587353088) E (real e1 + real e2 + real e3) =
+      check (sum64 j2 f12 f3 (sum64 j1 f1 f2 (small _ S1.1 S1.4) (small _ S2.1 S2.4)) (small _ S3.1 S3.4))
+        (linear tt (reify atom)) in
+    let target : ℝ = real rx * real x + real ry * real y + real rz * real z + real t in
+    let facts_x = of_≡ p1.1 & of_≡ p2.1 & of_≡ p3.1 & S1.2 & S1.3 & S2.2 & S2.3 & S3.2 & S3.3 in
+    let bound : target ≤± whole 28672 =
+      linear (of_≡ p1.1 & of_≡ p2.1 & of_≡ p3.1 & p1.2 & p2.2 & p3.2 & ≤±_of_abs-≤ _ _ ht.1.1) (reify atom) in
+    let Y = real s3 + real E in
+    let close : Y - target ≤± 𝟙 / 604462909807314587353088 = linear (hE.1.1 & facts_x) (reify atom) in
+    let sizeY : abs Y ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (close & bound) (reify atom)) in
+    let (finite, rel) = sum_relative _ _ _ (S3.0, fs3) (hE.0, fE) j3 sizeY in
+    let absY : abs Y ≤ abs target + 𝟙 / 604462909807314587353088 =
+      abs-≤ _ _ (linear (close & ≤±-abs target) (reify atom)) in
+    (finite, abs-≤ _ _ bound, abs-≤ _ _ (linear (rel & absY & close) (reify atom)))
+
+pub project-exact_row4-returns {𝓁} : needs.project-exact_row4-returns-goal {𝓁}
+project-exact_row4-returns known k lt x y z a hx hy hz ha =
+    let (hrx, hry, hrz, ht) = known.requires.unnamed-1 in
+    let (lx, ly, lz) = known.requires.unnamed-2 in
+    let r = known.args.r in
+    let gx = splat_lane _ k _ r.x known.splat.ensures.value lt in
+    let gy = splat_lane _ k _ r.y known.splat-2.ensures.value lt in
+    let gz = splat_lane _ k _ r.z known.splat-3.ensures.value lt in
+    let gt = splat_lane _ k _ known.args.t known.splat-4.ensures.value lt in
+    let (m1, h1) = lane4 known.mul.result k known.mul.range-length lt in
+    let (m2, h2) = lane4 known.mul-2.result k known.mul-2.range-length lt in
+    let (m3, h3) = lane4 known.mul-3.result k known.mul-3.range-length lt in
+    let (s1, hs1) = lane4 known.two_sum4-s.result.0 k known.two_sum4-s.range-field-0-length lt in
+    let (e1, he1) = lane4 known.two_sum4-s.result.1 k known.two_sum4-s.range-field-1-length lt in
+    let (s2, hs2) = lane4 known.two_sum4-s-2.result.0 k known.two_sum4-s-2.range-field-0-length lt in
+    let (e2, he2) = lane4 known.two_sum4-s-2.result.1 k known.two_sum4-s-2.range-field-1-length lt in
+    let (s3, hs3) = lane4 known.two_sum4-s-3.result.0 k known.two_sum4-s-3.range-field-0-length lt in
+    let (e3, he3) = lane4 known.two_sum4-s-3.result.1 k known.two_sum4-s-3.range-field-1-length lt in
+    let (E12, h12) = lane4 known.add.result k known.add.range-length lt in
+    let (E, hE) = lane4 known.add-2.result k known.add-2.range-length lt in
+    let Nx = lx k lt x hx in
+    let Ny = ly k lt y hy in
+    let Nz = lz k lt z hz in
+    let fm1 = fits_lane _ k _ (known.mul.range-lanes k lt).0 h1 in
+    let fm2 = fits_lane _ k _ (known.mul-2.range-lanes k lt).0 h2 in
+    let fs1 = fits_lane _ k _ (known.two_sum4-s.range-field-0-lanes k lt).0 hs1 in
+    let fm3 = fits_lane _ k _ (known.mul-3.range-lanes k lt).0 h3 in
+    let fs2 = fits_lane _ k _ (known.two_sum4-s-2.range-field-0-lanes k lt).0 hs2 in
+    let fs3 = fits_lane _ k _ (known.two_sum4-s-3.range-field-0-lanes k lt).0 hs3 in
+    let fe1 = fits_lane _ k _ (known.two_sum4-s.range-field-1-lanes k lt).0 he1 in
+    let fe2 = fits_lane _ k _ (known.two_sum4-s-2.range-field-1-lanes k lt).0 he2 in
+    let fe3 = fits_lane _ k _ (known.two_sum4-s-3.range-field-1-lanes k lt).0 he3 in
+    let f12 = fits_lane _ k _ (known.add.range-lanes k lt).0 h12 in
+    let fE = fits_lane _ k _ (known.add-2.range-lanes k lt).0 hE in
+    shifted_lane _ _ _ x y z _ m1 m2 m3 s1 e1 s2 e2 s3 e3 E12 E a hrx hry hrz Nx Ny Nz ht
+      (product_lane _ _ _ k known.mul.ensures.value gx hx h1 known.ranges.r-x.0 (fits_lane _ k _ (known.ranges.px-lanes k lt).0 hx))
+      (product_lane _ _ _ k known.mul-2.ensures.value gy hy h2 known.ranges.r-y.0 (fits_lane _ k _ (known.ranges.py-lanes k lt).0 hy))
+      (product_lane _ _ _ k known.mul-3.ensures.value gz hz h3 known.ranges.r-z.0 (fits_lane _ k _ (known.ranges.pz-lanes k lt).0 hz))
+      (known.two_sum4-s.ensures.value k lt m1 m2 s1 e1 h1 h2 hs1 he1)
+      (known.two_sum4-s-2.ensures.value k lt s1 m3 s2 e2 hs1 h3 hs2 he2)
+      (known.two_sum4-s-3.ensures.value k lt s2 _ s3 e3 hs2 gt hs3 he3)
+      fe1 fe2 fe3 fs3 f12 fE
+      (sum_lane _ _ _ k known.add.ensures.value he1 he2 h12 fe1 fe2)
+      (sum_lane _ _ _ k known.add-2.ensures.value h12 he3 hE f12 fe3)
+      (sum_lane _ _ _ k known.add-3.ensures.value hs3 hE ha fs3 fE)
+
+-- A lane of r p, for an f32 r up to 2 and p up to 4096, is at most 8192.
+pub prod_lane : (k : ℕ) (sp p res : List Float) (r x m : Float)
+    → get_elem? sp k ≡ some r → get_elem? p k ≡ some x → get_elem? res k ≡ some m
+    → Narrow 2 r → Narrow 4096 x → T (fits binary64 r) → T (fits binary64 x)
+    → map canonicalize res ≡ zip_with (mul binary64) sp p → Within 8192 m
+unfolding follows
+prod_lane k sp p res r x m hr hx hm Nr Nx fr fx is =
+    let q = product_one r x m Nr Nx (product_lane res sp p k is hr hx hm fr fx) in
+    (q.0, abs-≤ _ _ (linear q.2 (reify atom)))
+
+-- TwoSum's s is a + b give or take 2⁻³⁰.
+pub split_within : (A B C : ℕ) (a b s e : Float) → Within A a → Within B b → Split2 a b s e
+    → ◌≤◌ {R = ℝ} (whole A + whole B + 𝟙) (whole C) → Within C s
+unfolding follows
+split_within A B C a b s e ha hb S le =
+    (S.0, abs-≤ _ _ (linear (≤±_of_abs-≤ _ _ ha.1 & ≤±_of_abs-≤ _ _ hb.1 & S.2 & S.3 & ≤±_of_abs-≤ _ _ S.4 & le)
+      (reify atom)))
+
+pub project-exact_row4-two_sum4-s-requires {𝓁} : needs.project-exact_row4-two_sum4-s-requires-goal {𝓁}
+project-exact_row4-two_sum4-s-requires known =
+    let (hrx, hry, hrz, ht) = known.requires.unnamed-1 in
+    let (lx, ly, lz) = known.requires.unnamed-2 in
+    let r = known.args.r in
+    (λ k lt m hm.
+      let (x, hx) = lane4 known.args.px k known.ranges.px-length lt in
+      within_mono 8192 1048576 m
+        (prod_lane k _ _ _ _ x m (splat_lane _ k _ r.x known.splat.ensures.value lt) hx hm hrx (lx k lt x hx)
+          known.ranges.r-x.0 (fits_lane _ k _ (known.ranges.px-lanes k lt).0 hx) known.mul.ensures.value) omega,
+     λ k lt m hm.
+      let (y, hy) = lane4 known.args.py k known.ranges.py-length lt in
+      within_mono 8192 1048576 m
+        (prod_lane k _ _ _ _ y m (splat_lane _ k _ r.y known.splat-2.ensures.value lt) hy hm hry (ly k lt y hy)
+          known.ranges.r-y.0 (fits_lane _ k _ (known.ranges.py-lanes k lt).0 hy) known.mul-2.ensures.value) omega)
+
+pub project-exact_row4-two_sum4-s-2-requires {𝓁} : needs.project-exact_row4-two_sum4-s-2-requires-goal {𝓁}
+unfolding follows
+project-exact_row4-two_sum4-s-2-requires known =
+    let (hrx, hry, hrz, ht) = known.requires.unnamed-1 in
+    let (lx, ly, lz) = known.requires.unnamed-2 in
+    let r = known.args.r in
+    (λ k lt s hs.
+      let (x, hx) = lane4 known.args.px k known.ranges.px-length lt in
+      let (y, hy) = lane4 known.args.py k known.ranges.py-length lt in
+      let (m1, h1) = lane4 known.mul.result k known.mul.range-length lt in
+      let (m2, h2) = lane4 known.mul-2.result k known.mul-2.range-length lt in
+      let (e1, he1) = lane4 known.two_sum4-s.result.1 k known.two_sum4-s.range-field-1-length lt in
+      split_within 8192 8192 1048576 m1 m2 s e1
+        (prod_lane k _ _ _ _ x m1 (splat_lane _ k _ r.x known.splat.ensures.value lt) hx h1 hrx (lx k lt x hx)
+          known.ranges.r-x.0 (fits_lane _ k _ (known.ranges.px-lanes k lt).0 hx) known.mul.ensures.value)
+        (prod_lane k _ _ _ _ y m2 (splat_lane _ k _ r.y known.splat-2.ensures.value lt) hy h2 hry (ly k lt y hy)
+          known.ranges.r-y.0 (fits_lane _ k _ (known.ranges.py-lanes k lt).0 hy) known.mul-2.ensures.value)
+        (known.two_sum4-s.ensures.value k lt m1 m2 s e1 h1 h2 hs he1) (linear tt (reify atom)),
+     λ k lt m hm.
+      let (z, hz) = lane4 known.args.pz k known.ranges.pz-length lt in
+      within_mono 8192 1048576 m
+        (prod_lane k _ _ _ _ z m (splat_lane _ k _ r.z known.splat-3.ensures.value lt) hz hm hrz (lz k lt z hz)
+          known.ranges.r-z.0 (fits_lane _ k _ (known.ranges.pz-lanes k lt).0 hz) known.mul-3.ensures.value) omega)
+
+pub project-exact_row4-two_sum4-s-3-requires {𝓁} : needs.project-exact_row4-two_sum4-s-3-requires-goal {𝓁}
+unfolding follows
+project-exact_row4-two_sum4-s-3-requires known =
+    let (hrx, hry, hrz, ht) = known.requires.unnamed-1 in
+    let (lx, ly, lz) = known.requires.unnamed-2 in
+    let r = known.args.r in
+    (λ k lt s2 hs2.
+      let (x, hx) = lane4 known.args.px k known.ranges.px-length lt in
+      let (y, hy) = lane4 known.args.py k known.ranges.py-length lt in
+      let (z, hz) = lane4 known.args.pz k known.ranges.pz-length lt in
+      let (m1, h1) = lane4 known.mul.result k known.mul.range-length lt in
+      let (m2, h2) = lane4 known.mul-2.result k known.mul-2.range-length lt in
+      let (m3, h3) = lane4 known.mul-3.result k known.mul-3.range-length lt in
+      let (s1, hs1) = lane4 known.two_sum4-s.result.0 k known.two_sum4-s.range-field-0-length lt in
+      let (e1, he1) = lane4 known.two_sum4-s.result.1 k known.two_sum4-s.range-field-1-length lt in
+      let (e2, he2) = lane4 known.two_sum4-s-2.result.1 k known.two_sum4-s-2.range-field-1-length lt in
+      let w1 = split_within 8192 8192 16385 m1 m2 s1 e1
+        (prod_lane k _ _ _ _ x m1 (splat_lane _ k _ r.x known.splat.ensures.value lt) hx h1 hrx (lx k lt x hx)
+          known.ranges.r-x.0 (fits_lane _ k _ (known.ranges.px-lanes k lt).0 hx) known.mul.ensures.value)
+        (prod_lane k _ _ _ _ y m2 (splat_lane _ k _ r.y known.splat-2.ensures.value lt) hy h2 hry (ly k lt y hy)
+          known.ranges.r-y.0 (fits_lane _ k _ (known.ranges.py-lanes k lt).0 hy) known.mul-2.ensures.value)
+        (known.two_sum4-s.ensures.value k lt m1 m2 s1 e1 h1 h2 hs1 he1) (linear tt (reify atom)) in
+      split_within 16385 8192 1048576 s1 m3 s2 e2 w1
+        (prod_lane k _ _ _ _ z m3 (splat_lane _ k _ r.z known.splat-3.ensures.value lt) hz h3 hrz (lz k lt z hz)
+          known.ranges.r-z.0 (fits_lane _ k _ (known.ranges.pz-lanes k lt).0 hz) known.mul-3.ensures.value)
+        (known.two_sum4-s-2.ensures.value k lt s1 m3 s2 e2 hs1 h3 hs2 he2) (linear tt (reify atom)),
+     λ k lt v hv.
+      let same : v ≡ known.args.t = rep_lane _ k _ v (subst (λ l. get_elem? l k ≡ some v) known.splat-4.ensures.value hv) in
+      within_mono 4096 1048576 v (subst (Within 4096) (sym same) ht.1) omega)

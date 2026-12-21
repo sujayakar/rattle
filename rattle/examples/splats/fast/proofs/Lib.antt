@@ -59,6 +59,9 @@ pub mod ProjectBook
 -- `project_all`'s stores, lane by lane.
 pub mod ProjectingAll
 
+-- `project_all`'s vectors, lane by lane.
+pub mod ProjectLanes
+
 -- Bounds on polynomials over an interval, and `exp16`'s fit to e^t.
 pub mod Fit
 
