@@ -27,7 +27,11 @@ use core::simd::prelude::*;
 use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
-ghost { from Rattle.fast.specs.Stages use Projected };
+ghost { from Rattle.fast.specs.Stages use BoxedOne, Projected, listed, top };
+ghost { from native.List use get_elem?, length, take };
+ghost { from std.List use List };
+ghost { from std.Option use some };
+ghost { from Rattle.fast.types use project-Place as project_Place };
 ghost { from Rattle.fast.specs.Projection use Dots, Limits, Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
 ghost { from Rattle.plain.specs.Refines use Unseen };
 ghost { from Rattle.model.specs.Tame use Modest };
@@ -81,7 +85,9 @@ pub struct Place {
 /// in the rows of pixels from `top` to `bottom`, as first | last << 16, or 1 for none. The box's
 /// columns are from x0 to x1.
 #[inline(always)]
-fn columns(x: f64, y: f64, s: f64, w: f64, ic: f64, reach: f64, hy: f64, widest: f64, top: f64, bottom: f64, x0: u16, x1: u16) -> u32 {
+fn columns(x: f64, y: f64, s: f64, w: f64, ic: f64, reach: f64, hy: f64, widest: f64, top: f64, bottom: f64, x0: u16, x1: u16) -> u32
+    ensures range { result % 2 ^ 16 ≤ result / 2 ^ 16 → (x0 ≤ result % 2 ^ 16) × (result / 2 ^ 16 ≤ x1) }
+{
     let d0 = (top - y).max(-hy);
     let d1 = (bottom - y).min(hy);
     if !(d0 <= d1) {
@@ -203,6 +209,8 @@ pub struct View {
 
 pub fn view(camera: &Camera, degree: u32, capped: bool) -> View
     ensures { TameCamera camera.now → Sane result × ViewOf result camera.now × Limits result camera.now }
+    ensures { result.columns ≡ (camera.now.width + 16 - 1) / 16 }
+    ensures { result.rows ≡ (camera.now.height + 64 - 1) / 64 }
 {
     let right = vector(camera.right);
     let down = vector(camera.down);
@@ -577,7 +585,28 @@ pub fn project_all(
     counts: &mut [u32],
     worker: u32,
 ) -> (usize, u32, u32, bool)
+    requires { worker < 16 }
+    requires { length counts.old ≡ view.now.columns * view.now.rows }
     ensures stage { Projected first (length gaussians.now) result.0 splats.new places.new keys.new }
+    ensures grows { take (length ranges.old) ranges.new ≡ ranges.old }
+    ensures bounds {
+        (k key : ℕ) → k < result.0 → get_elem? keys.new k ≡ some key → (result.1 ≤ top key) × (top key ≤ result.2)
+    }
+    ensures boxed {
+        result.3 ≡ false → (R : List (List ℕ)) → (rs : List ℕ) → get_elem? R worker ≡ some rs
+        → take (length ranges.new) rs ≡ ranges.new
+        → (k : ℕ) → k < result.0 → (p : project_Place) → get_elem? places.new k ≡ some p
+        → BoxedOne R view.now.columns view.now.rows p
+    }
+    ensures counted {
+        result.3 ≡ false → (R : List (List ℕ)) → (rs : List ℕ) → get_elem? R worker ≡ some rs
+        → take (length ranges.new) rs ≡ ranges.new
+        → (length counts.new ≡ length counts.old)
+          × ((tx ty c0 c1 : ℕ) → tx < view.now.columns → ty < view.now.rows
+             → get_elem? counts.old (ty * view.now.columns + tx) ≡ some c0
+             → get_elem? counts.new (ty * view.now.columns + tx) ≡ some c1
+             → c1 ≡ c0 + length (listed R (take result.0 places.new) tx ty))
+    }
 {
     let n = gaussians.len();
     let (mut count, mut low, mut high) = (0, u32::MAX, 0u32);
