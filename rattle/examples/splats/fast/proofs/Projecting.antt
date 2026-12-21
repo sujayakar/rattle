@@ -710,3 +710,30 @@ mod _ where
       ((subst (λ t. IsFinite t) (sym w.0) hx.0, abs-≤ _ _ (linear (hx.1.1 & of_≡ (ap real w.0)) (reify atom))),
        (subst (λ t. IsFinite t) (sym w.1) hy.0, abs-≤ _ _ (linear (hy.1.1 & of_≡ (ap real w.1)) (reify atom))),
        (subst (λ t. IsFinite t) (sym w.2) hz.0, abs-≤ _ _ (linear (hz.1.1 & of_≡ (ap real w.2)) (reify atom))))
+
+  -- One entry of a Jacobian row, kx (r − cu a), as `project` finds it: t = cu a, s = r − t and
+  -- kx s, each rounded once, with kx within 8 ulps of F K, the clamped cu within D of CU, and the
+  -- view's entries r, a at most 2. Within F K (2 D + 256 ulps) of F K (r − CU a), in reals.
+  pub jentry_real : (FK kx CU cu r a t s e D : ℝ)
+      → 𝟘 ≤ FK → FK ≤ whole 524288 → kx - FK ≤± FK * bit 50 + bit 60
+      → 𝟘 ≤ D → D ≤ 𝟙 → cu - CU ≤± D → CU ≤± whole 8 → r ≤± whole 2 → a ≤± whole 2
+      → t - cu * a ≤± bit 53 * (abs (cu * a) + bit 70)
+      → s - (r - t) ≤± bit 53 * (abs (r - t) + bit 70)
+      → e - kx * s ≤± bit 53 * (abs (kx * s) + bit 70)
+      → e - FK * (r - CU * a) ≤± FK * (D + D + whole 256 * bit 53) + bit 55
+  jentry_real FK kx CU cu r a t s e D f0 f1 ek d0 d1 ec cb ra aa et es ee =
+      let cub : cu ≤± whole 9 = linear (ec & cb & d1) (reify atom) in
+      let P = ≤±-mul _ _ _ _ cub aa in
+      let acua : abs (cu * a) ≤ whole 18 = linear (abs-≤ _ _ P) (reify atom) in
+      let tb : t ≤± whole 19 = linear (et & acua & P) (reify atom) in
+      let Dm = ≤±-mul _ _ _ _ ec aa in
+      let art : abs (r - t) ≤ whole 21 = abs-≤ _ _ (linear (ra & tb) (reify atom)) in
+      let sE : s - (r - CU * a) ≤± D + D + whole 40 * bit 53 =
+        linear (es & art & et & acua & Dm) (reify atom) in
+      let Ca = ≤±-mul _ _ _ _ cb aa in
+      let sb : s ≤± whole 21 = linear (sE & ra & Ca & d1 & d0) (reify atom) in
+      let M1 = ≤±-mul _ _ _ _ ek sb in
+      let M2 = ≤±-mul _ _ _ _ (≤±_self _ f0) sE in
+      let kxb : kx ≤± FK * (𝟙 + bit 50) + bit 60 = linear (ek & f0) (reify atom) in
+      let M3 = ≤±-mul _ _ _ _ kxb sb in
+      linear (ee & abs-≤ _ _ M3 & M1 & M2 & f0 & f1 & d0) (reify atom)
