@@ -963,3 +963,25 @@ mod _ where
       let q0 : 𝟘 ≤ q = linear (P0 & Q0) (reify atom) in
       let g1 : 𝟘 ≤ (𝟙 + ν + ν * ν) * q - q1 = linear (s1 & ν0 ✕ q0 & square ν ✕ q0) (reify atom) in
       linear (s1 & s2 & η0 ✕ g1 & ν0 ✕ q0 & square ν ✕ q0) (reify atom)
+
+  -- `fields_share`'s ν for the shear s = S + d, S = b / c, IW = c / det, IC = 1 / c: if d² ≤ e² S²
+  -- (s rounded once) and b² ≤ M det, then d² IW ≤ e² M IC.
+  pub shear_nu : (b c det S d e M Di IC : ℝ) → c * IC ≡ 𝟙 → 𝟘 ≤ IC → det * Di ≡ 𝟙 → 𝟘 ≤ Di
+      → S * c ≡ b → d * d ≤ e * e * (S * S) → b * b ≤ M * det
+      → d * d * (c * Di) ≤ e * e * M * IC
+  shear_nu b c det S d e M Di IC hc IC0 hD Di0 hS hd hb =
+      let c0 : 𝟘 ≤ c = linear (multiple c (of_≡ hc) & square c ✕ IC0) (reify atom) in
+      let cD : 𝟘 ≤ c * Di = linear (c0 ✕ Di0) (reify atom) in
+      let g : 𝟘 ≤ e * e * (S * S) - d * d = linear hd (reify atom) in
+      let t1 : d * d * (c * Di) ≤ e * e * (S * S) * (c * Di) = linear (g ✕ cD) (reify atom) in
+      let DI : 𝟘 ≤ Di * IC = linear (Di0 ✕ IC0) (reify atom) in
+      let gb : 𝟘 ≤ M * det - b * b = linear hb (reify atom) in
+      let t2 : b * b * (Di * IC) ≤ M * det * (Di * IC) = linear (gb ✕ DI) (reify atom) in
+      let ee : 𝟘 ≤ e * e = square e in
+      let g2 : 𝟘 ≤ M * det * (Di * IC) - b * b * (Di * IC) = linear t2 (reify atom) in
+      let t3 : e * e * (b * b * (Di * IC)) ≤ e * e * (M * det * (Di * IC)) = linear (ee ✕ g2) (reify atom) in
+      linear (t1 & t3
+        & multiple (e * e * S * S * c * Di) (of_≡ hc)
+        & multiple (e * e * S * c * Di * IC) (of_≡ hS)
+        & multiple (e * e * b * Di * IC) (of_≡ hS)
+        & multiple (e * e * M * IC) (of_≡ hD)) (reify atom)
