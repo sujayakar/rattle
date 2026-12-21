@@ -26,7 +26,7 @@ ghost { from Rattle.model.specs.Tame use Within };
 ghost { from RattleSep.Proofs.Ieee.Class use NotNan };
 ghost { from Rattle.fast.types use project-Splat as SplatOf };
 ghost { from native.List use get_elem? };
-ghost { from Rattle.fast.specs.Tiles use Developed, Fresh, Levels, Light, TileInput, Unsigned };
+ghost { from Rattle.fast.specs.Tiles use Bounded, Developed, ExpClose, Fresh, Levels, LightB, TileInput, Unsigned };
 ghost { from Rattle.model.types use Camera as CameraOf, Scene as SceneOf };
 ghost { from std.List use List };
 ghost { from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned };
@@ -79,7 +79,9 @@ pub fn tile() -> Tile {
 /// e^(8 y) for y in [−0.57, 0], within a relative 9·10⁻⁶ (FACT exp in NOTES.md): a polynomial
 /// fitted to e^y there, to the 8th power. Outside that range it is finite for y ≥ −1.
 #[inline(always)]
-fn exp16(y: f32x8) -> f32x8 {
+fn exp16(y: f32x8) -> f32x8
+    ensures close { ExpClose y result }
+{
     let mut p = f32x8::splat(0.03118808940052986);
     p = p.mul_add(y, f32x8::splat(0.16152749955654144));
     p = p.mul_add(y, f32x8::splat(0.49893128871917725));
@@ -187,7 +189,7 @@ impl Tile {
         ensures pixels {
             (scene : SceneOf) (camera : CameraOf) (order : List ℕ) (index : ℕ → ℕ)
             → TileInput scene camera order index splats.now list.now x0 y0 columns rows
-            → Light scene camera order x0 y0 columns rows self.new.left self.new.red self.new.green self.new.blue
+            → LightB scene camera order x0 y0 columns rows self.new.left self.new.red self.new.green self.new.blue
         }
     {
         self.start(columns, rows);
@@ -234,7 +236,8 @@ impl Tile {
             i += 1;
             let hy = splat.hy as f64;
             let top = (splat.y - hy - fy0).ceil().max(0.0);
-            // `.max(0.0)` turns a −0.0 (y and hy both −0.0) into +0.0, which `as` takes exactly.
+            // `.max(0.0)` turns a −0.0 into +0.0, which `as` takes exactly, and a negative bottom
+            // into 0: a splat wholly above the tile is then tested on row 0, where its mask decides.
             let bottom = (splat.y + hy - fy0).floor().min(last_row).max(0.0);
             if !(top <= bottom) {
                 continue;
@@ -348,6 +351,7 @@ impl Tile {
         l >= 1,
         logic l
         requires { rows ≤ 64 }
+        requires narrow { columns ≤ 16 }
         requires fits {
             x0 + columns ≤ width × y0 + rows ≤ 32768 × width ≤ 32768
             × (y0 + rows) * width ≤ length out.old
@@ -355,8 +359,8 @@ impl Tile {
         ensures pixels {
             (scene : SceneOf) (camera : CameraOf) (order : List ℕ) (top : ℕ)
             → camera.width ≡ width → camera.background ≡ background
-            → Unsigned background
-            → Light scene camera order x0 (top + y0) columns rows self.now.left self.now.red self.now.green self.now.blue
+            → Bounded background
+            → LightB scene camera order x0 (top + y0) columns rows self.now.left self.now.red self.now.green self.now.blue
             → Developed scene camera order top x0 y0 columns rows out.new
         }
     {

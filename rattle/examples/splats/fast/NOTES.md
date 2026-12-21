@@ -80,8 +80,11 @@ T(1 − α) < 10⁻⁴ + ε, and the pixel may stop there with the background ge
 strict, only because of the skip at q = 9. The capped mode keeps the default mode's order, which
 is also inside strict, but nothing needs that.
 
-Both fall back to `plain::render` (a negative background, or a colour above 16384, below, or
-2³² pairs or more). `demo fast` takes the same three exits (`fast::declines`, `Frame::wild`,
+Both fall back to `plain::render` (a background channel below 0, above 4 or not a number, or a
+colour above 16384, below, or 2³² pairs or more). The bound 4 on the background is a fallback
+like the others: `develop`'s proof needs some bound B on the background (`Bounded`, round five,
+eighth part), and no test scene comes near 4. The public contract is unchanged by it, because
+`plain`'s is the stricter one (below). `demo fast` takes the same three exits (`fast::declines`, `Frame::wild`,
 `Frame::crowded`), so the gate and `cex.py` test the path that carries the contract. Its
 contract is `picture (strict (1 ÷ 1_000_000))`, and a strict picture at 10⁻⁶ is a strict picture
 at 10⁻³, since the ε is any up to the tolerance: so `render`'s fallbacks are inside its contract
@@ -1275,7 +1278,12 @@ source changed instead, in `draw_all`:
 
     let bottom = (splat.y + hy - fy0).floor().min(last_row).max(0.0);
 
-This turns only a −0.0 into +0.0. `facts/specs/Nans.antt` gains `value_le_in`, `bottom_le`,
+This turns a −0.0 into +0.0, and also any negative `bottom` into 0: a listed splat that lies
+wholly above the tile then passes `top <= bottom` with top = bottom = 0 and is tested on row 0
+instead of being skipped. The per-pixel `fq < reach` mask still decides what it draws, and the
+gate's pictures are byte-identical. No proof step relies on a skipped splat having
+bottom < top: the proofs read only the taken branch (`top ≤ bottom`, both whole, at most the
+last row). `facts/specs/Nans.antt` gains `value_le_in`, `bottom_le`,
 `floor_whole` and `bottom_whole`: `floor(w).min(L).max(+0)`, for L a whole r below 2⁵³, is
 `round(n)` for a whole n ≤ r. `rows_within`, `first_le` and `last_le` take the extra `max`.
 `cast-first-2` is proved in `proofs/Nan.antt`. `loop-first-init` now needs an explicit proof:
@@ -1446,7 +1454,8 @@ with no splat: the scene may lack it, or its `project` may be empty (a camera wi
 Gaussian behind the camera). `Faint` holds of such a Gaussian vacuously, so `Thins` lets the
 list leave it out. But the spec's `blend` at T = 1 has no light at all through such a Gaussian
 (the strict rules halt only below 1/10000 + ε), so no `Ends`, and no `Light`, holds.
-`empty_list_false` (`proofs/Bytes.antt`) proves it for `draw_all`'s early return: a scene with
+`empty_list_false` (`proofs/Bytes.antt` at 2736a407a; removed with the repair, which makes its
+premise impossible) proved it for `draw_all`'s early return: a scene with
 no Gaussians, order [0], an empty list, any tile. `TileInput` holds, and `Light` cannot, for
 any `left`/`red`/`green`/`blue`. The call meets `draw_all`'s `requires` (1 ≤ rows ≤ 64,
 1 ≤ columns ≤ 16), so `returns-then-len-eq0-clause-pixels` is false. The main `returns-clause-pixels`
@@ -1547,12 +1556,387 @@ figure the sixth part reported), because it also matches a hypothesis named `goa
 | `project_all`, `develop` | 1, 1 | (`stage`; `pixels`, false as stated: loops and lanes proved, and `developed_of` under the repair) |
 | `render`, `render_capped` | 1, 1 | |
 
+### Round five, eighth part: the repairs applied
+
+All of these are inner contracts between fast's stages; `render`, `render_capped`, `check`,
+`Tame` and the tolerances are as they were.
+
+1. `develop` and `draw_all` speak `LightB`/`ChannelB`/`Bounded` (`specs/Tiles.antt`; the old
+   `Light` and `Channel` are gone): finite lanes, `left` within an absolute 1/16384 of T,
+   0 ≤ T ≤ 1, L ≥ −1 where L ≤ 2, a channel lane at most 2¹⁵ where L > 2, and a background
+   from 0 to 4 (`Bounded`, a premise of `develop`'s `pixels`). `develop` also
+   `requires narrow { columns ≤ 16 }`. Its `pixels` is proved: `developed_of` applied to the
+   loop's last `Written` (`raster-impl-Tile-develop-returns-clause-pixels`, `proofs/Develop.antt`).
+2. `TileInput` gains `Seen` (moved to `specs/Tiles.antt`): each Gaussian of the order has a
+   splat. `render` will supply it by `seen_order`. `draw_all`'s early return is proved:
+   `quiet_light` (now giving `LightB`) applied to `start`'s `Fresh`
+   (`raster-impl-Tile-draw_all-returns-then-len-eq0-clause-pixels`, `proofs/Start.antt`).
+3. `Sortable` and `bins::sort` (`requires slots`) say the visible keys' slots rise strictly
+   (`RisingSlots`, `specs/Stages.antt`). `Frame::sort`'s call discharges it.
+4. `BoxedOne` says `p.x0 ≤ range % 2¹⁶`, the lower end of each stored row of columns.
+5. `Sortable` and `bins::sort` (`requires few`) say visible < 2³². Where `ready` gets it: from
+   `Tame`'s first conjunct, `length scene.gaussians < 4294967296` (`model/specs/Tame.antt`),
+   and `Projected`'s `count ≤ n` per chunk (the visible are at most the Gaussians). But
+   `Frame::project` does not require `Tame`: `ready` needs one more inner `requires` on
+   `Frame::project`, `length scene.gaussians.now < 2 ^ 32`, which `render` discharges from
+   `Tame`. `Projected`'s slots alone (first + k, a u32 in the key) give only ≤ 2³². It is not
+   added yet, as `ready` is far from closed (below).
+6. Source change: `declines` also hands a background channel above 4 (or a NaN) to `plain`
+   (B = 4 in `Bounded`). It is a fallback like the others: the public contract is unchanged,
+   because `plain`'s is the stricter one. Checks: gate 52 of 52 within 1 at 1 and 2 threads,
+   every line's statistics identical to the previous gate; `cex.py` 0 misses on both renderers,
+   with two new scenes, `bright` (background 4.5, which `demo fast` hands to plain) and `edge`
+   (background 3.99, drawn by fast); A/B at one thread, before → after: synth_big 318.49 →
+   319.01 ms (+0.2%), bicycle 223.01 → 222.45 ms (−0.3%), noise.
+
+*`draw_all`'s n per lane: the proof-only route, and the split.* A lane draws on for as long as
+another lane of its vector is bright, so n per lane is unbounded; the bounds per lane hold for
+every n. With u = 2⁻²⁴ and each drawn α at least 1/256:
+
+- `left`: each draw rounds `weight = α·left` and `left − weight`. The second error is relative
+  to the new `left`, the first is α of the old one, so a draw adds at most u·left_old of
+  absolute error, which later draws only shrink. After n draws the error is at most
+  u·left_n·Σₖ 1/(1 − αₖ) ≤ u·(max_n n(1 − 1/256)ⁿ⁻¹ + 1) ≈ 5.7·10⁻⁶, whatever n is.
+  `LightB` keeps 1/16384 ≈ 6.1·10⁻⁵.
+- a channel where L ≤ 2: colours are at least −1/2 (`Stands`), so Σₖ wₖ|cₖ| ≤ L + 1 + 1/2 ≤ 3.5
+  and every partial sum is below 4. The k-th weight is off by about k·u relatively, and
+  wₖ|cₖ| ≤ 16384(1 − 1/256)ᵏ⁻¹; the worst placement of the 3.5 gives at most 8.0·10⁻⁴. Each
+  FMA `red = weight·c + red` rounds once, by at most half an ulp of a sum below 4 (2⁻²³) and at
+  most the term itself: Σₖ min(2⁻²³, 16384(1 − 1/256)ᵏ⁻¹) ≤ 8.1·10⁻⁴. Together 1.6·10⁻³.
+- where L > 2, the same sums are off by a relative 10⁻³ or so, so the lane stays above 3/2.
+
+The split: `ChannelB` is now within 1/400 = 2.5·10⁻³ (was 1/1024), `left` stays within 1/16384.
+`develop` then spends 1/400 + 4/16384 + 3·2⁻²⁴ ≈ 2.74·10⁻³ of its 2.96·10⁻³, and its proof
+went through with only the constant changed (`lane_light`, `channel_develop`). The per-lane
+stop (a source change) is not needed. These are worst-case estimates, computed, not proved:
+the `Shown` invariant through `draw` that would carry them is the open part of `draw_all`.
+
+*NEXT B–D: what 3–5 unblocked, and what they did not.*
+
+- `overflow_sub-digit` (sort's histogram closure, `scatter`, `scatter_runs`): in the first
+  pass the keys are `keys`' visible ones and `Spans` gives base ≤ top. In passes 2 and 3 the
+  keys are what the previous pass wrote into `spare` (or `keys`), and `spare` starts as any
+  u64s. base ≤ top there needs that the previous pass wrote every one of `to[..visible]`, which
+  is the counting argument (the runs, from the histograms' prefix sums, tile `to[..visible]`
+  exactly), the same as `stage`'s permutation. So 3–5 do not unblock it by themselves.
+- `scatter`/`scatter_runs`' `next < length to` and `next + 1 < 2³²`: they need `requires` that
+  `next[d]` plus the number of `from`'s keys of digit d is at most `length to` (and below
+  2³²), and `sort` has to supply those from its histograms. That is the counting argument
+  too: the closures ensure their histograms (a ghost tally of keys by digit), and `sort`'s
+  prefix sums give the runs.
+- `Frame::project`'s `ready` and `Frame::bin`'s `drawable` need more of `project_all` than
+  `Projected` says: `Spans` needs the workers' low/high over the keys, `Counted` the
+  workers' tile counts, and `BoxedOne` the places' boxes and stored rows. So beyond the
+  `requires` in 5, they wait for a stronger `project_all` stage.
+
+Goals after this part (`dev.sh`, whole crate): **22**, against 24 at its start.
+
+| function | goals | change |
+|---|---|---|
+| `draw_all` | 1 | −1 (early return); left: `returns-clause-pixels` (the per-lane `Shown` invariant) |
+| `develop` | 0 | −1 (`pixels`, `developed_of`) |
+| `bins::bin` | 5 | (4 counting in the closure; `stage`) |
+| `bins::sort` | 3 | (`take`, `sum`, `stage`) |
+| `scatter`, `scatter_runs` | 3, 3 | (key ≥ base; counting ×2) |
+| sort's histogram closure | 2 | (key ≥ base, which in later passes needs the permutation; counting) |
+| `Frame::project`, `Frame::bin` | 1, 1 | (`ready`, `drawable`) |
+| `project_all` | 1 | (`stage`) |
+| `render`, `render_capped` | 1, 1 | |
+
+### Round five, ninth part: the counting goals
+
+NEXT B, the counting goals, is done but for `overflow_sub-digit`. The counts are ghost tallies
+in `specs/Stages.antt`: `digit_of` (a key's digit, as the code computes it), `count_digit` (a
+list's keys of digit e), `chunk_at` (chunk j's visible keys, `keys[j·2048 ..][.. counts[j]]`),
+`count_chunks` (digit e's keys of n chunks from a) and `summed` (a histogram's sum). The
+lemmas are in the new `proofs/Histogram.antt`; `proofs/Runs.antt` carries the multi-thread
+runs.
+
+- Histogram closure: `requires few` (visible < 2³², and in the first pass the shown keys are
+  `visible`); `ensures tallied` (the histogram's sum is at most the keys read, and `at` and
+  `at + count` are `part`'s bounds of the split) and `ensures counted` (entry e is
+  `count_chunks` of its chunks in the first pass, `count_digit` of its run after).
+  `overflow_add-histogram` is proved: an entry is at most the sum, at most `visible`.
+- `sort`, one thread: the prefix sums (`loop-d`) give entry d = the sum below d, and the sum
+  stays at most `visible` (`overflow_add-sum` proved). `scatter` gains `requires room` (entry d
+  plus `from`'s keys of digit d fit in `to` and stay below 2³²) and `ensures counted` (entry d
+  moves on by exactly those keys); its `in_bounds-to` and `overflow_add-next` are proved. Both
+  call sites are proved: in the first pass a `loop-j` invariant has entry e = its prefix sum
+  plus digit e's keys of the chunks below j, and with all chunks that is at most the sum
+  through e (`chunks_mono`, `chunk_is`); in later passes the sum through d.
+- `sort`, several threads: `take`'s `requires` is proved (`pend`: what the histograms still
+  hold, at most what is left of `to[..visible]`, telescoped over the parts by `tele`).
+  `scatter_runs` gains the same `room`/`counted` contract with run d in place of `to`, and
+  `ensures kept` (the runs keep their lengths); its `in_bounds-runs-2` and `overflow_add-next`
+  are proved. The scatter closure gains `requires filled`: for each digit e up to `mask`, the
+  part's entry is 0 and run e is as long as the part's keys of digit e (below 2³²). Its rooms
+  are proved (a `loop-j` invariant over the chunks, as for one thread), and `sort` proves
+  `filled` (`each-2-requires`): `Counts` (`loop-ws`) holds the closure's `counted` for every
+  worker, and `Filled` (`loop-d-2`, `loop-i-2`) says digits below d have their run, as long as
+  the count, from an entry now 0.
+
+Still open of B and C, with what they need:
+
+- `overflow_sub-digit` (histogram closure, `scatter`, `scatter_runs`): base ≤ a key's top half.
+  In the first pass `Spans` gives it. In later passes the keys are the previous pass's
+  `to[..visible]`, and `spare` starts as any u64s, so it needs every slot of `to[..visible]`
+  written: the runs (prefix sums to prefix sums through d) tile `[0, visible)` exactly. That
+  takes `summed (take (mask + 1) h) ≡ visible` (equality; only ≤ is proved) and `scatter`'s
+  `ensures` naming the slots it writes. It is the same covering as `stage`'s permutation, and
+  each goal is one goal for both passes, so none closes before that. Groundwork for it is
+  proved in `proofs/Histogram.antt`: `digits_total` (the counts of digits 0 to mask add up to
+  the keys, as every digit is at most the mask) and `summed_upto` (a histogram whose entries are
+  f's sums to f's), which together give the equality in later passes.
+- `sort`'s `stage` (the permutation and the order) and `bins::bin`'s four closure goals and
+  `stage`: the bin closure's `slot < length out` needs the per-tile counts, which are
+  `project_all`'s (`Counted`, FACT counts) and are not in `Binnable` yet. D (`ready`,
+  `drawable`) waits for a stronger `project_all` stage, as in the eighth part.
+
+NEXT E, as far as it went:
+
+- FACT exp is now `exp16`'s `ensures close { ExpClose y result }` (`specs/Tiles.antt`): each
+  lane of e^(8y), for y from −0.5725 to 0, within a relative 10⁻⁵. Its status is an open goal
+  (`raster-exp16` `returns-clause-close`), not an axiom. The bound was checked by running every
+  f32 y in [−0.5725, 0] through the code (numpy, the products in f32, the FMAs as an f64
+  product-and-sum rounded to f32): at most 8.84·10⁻⁶ relative, at y = −0.57235.
+- FACT rows is not stated: the rows are worked out inline in `draw_all`, with no function to
+  carry the contract, and making one is a source change.
+- `draw_all`'s `pixels` has the split above but no `Shown` invariant yet.
+
+Item 5 stands as written in the eighth part: `ready` gets visible < 2³² from `Tame`'s first
+conjunct through one more `requires` on `Frame::project`, not added while `ready` is far from
+closed. The `.max(0.0)` sentence of the seventh part already says that a negative bottom also
+becomes 0, and that no proof step relies on a skipped splat; none written since does.
+
+Goals after this part (`dev.sh`, whole crate): **16**, against 22 at its start.
+
+| function | goals | change |
+|---|---|---|
+| sort's histogram closure | 1 | −1 (`overflow_add-histogram`); left: `overflow_sub-digit` |
+| `bins::sort` | 1 | −2 (`sum`, `take`); left: `stage` |
+| `scatter` | 1 | −2 (`in_bounds-to`, `overflow_add-next`); left: `overflow_sub-digit` |
+| `scatter_runs` | 1 | −2 (`in_bounds-runs-2`, `overflow_add-next`); left: `overflow_sub-digit` |
+| sort's scatter closure | 0 | (its new `room` goals proved) |
+| `bins::bin` | 5 | (4 counting in the closure; `stage`) |
+| `Frame::project`, `Frame::bin` | 1, 1 | (`ready`, `drawable`) |
+| `project_all` | 1 | (`stage`) |
+| `draw_all` | 1 | (`pixels`) |
+| `exp16` | 1 | +1 (FACT exp, stated, open) |
+| `render`, `render_capped` | 1, 1 | |
+
+### Round five, tenth part: `bins::bin`'s counting, and two statements found false
+
+**The bin closure's slots, proved.** The closure's four counting goals (`in_bounds-out`,
+`overflow_add-deref_mut`, the same two in the wide-box branch) and the loop goals they needed
+are proved (`proofs/Bands.antt`). The closure gains `requires counted`: in its band, tile t's
+next start is t's start plus `length (listed …)` of t, and every start of the band's tiles is at
+most `first + length out`. Its invariants (`proofs/Invariants.antt`):
+
+- `loop-t`: each tile done so far has count = start − `first`.
+- `loop-k`: `Slots0`: each tile's count + `first` = its start + its ids among the first k places.
+- `loop-ty`, `loop-tx` (and `-2`): `Band`: the same, plus place k − 1's id (`cond (meets …) 1
+  0`) on the tiles `done` (rows before `ty`, and in row `ty` the columns before `tx`).
+
+So a tile's next slot is start + (ids so far) − `first` < start + (all its ids) − `first` = next
+start − `first` ≤ `length out` (`slot_fits`, with `listed_take_le`), and below 2³² because the
+next start is a u32. One step of a row is `band_step` (`at_set` and `tile_index`). The
+`meets_*` lemmas give `meets` in each case: outside the rows or columns, a thin box, a wide
+box's range.
+
+`bins::bin` proves `counted` (`each-requires`) from a new `Steps` invariant: each start is the one
+before plus `tally` of the workers' counts of its tile (`loop-t`, `loop-i`, then carried through
+`loop-i-2`, `loop-row` and `loop-ws`; lemmas `steps_set`, `tally_take_suc`, `tally_take_all`),
+with `Counted`'s tally = `length (listed …)`. `loop-ws`'s band facts gain `first + length out`
+= the start of the band's last row.
+
+The closure now also ensures what it wrote, proved:
+
+- `ensures wrote`: each tile's ids, `listed`, are in `band.new.out.old` from its start less
+  `first`, in order.
+- `ensures kept`: the band's `out.new`, its `first` and the run's length are unchanged.
+
+For these it gains `requires rising` (the starts rise up to the band's last tile), proved at
+`each` from `loop-ws`'s `Rising`. The invariants gain `Seg0` (`loop-k`: tile t's ids among the
+first k places are at `out[start − first ..]`) and `SegB` (the row loops: the same, plus place
+k − 1's id next on the tiles done that it meets). Lemmas:
+
+- `seg_next`: one more place;
+- `seg_step`: one write, which touches no other tile's ids. Runs of two tiles do not meet,
+  because the starts rise (`apart`).
+- `cond_one`, `tile_lt`, `tile_before`, `take_all`.
+
+**`bins::bin`'s `stage` was blocked, by the language; no longer.** `Bins` reads `list.new`. Per band, that
+is `out.new`, the prophecy of the `&mut [u32]` that `take` lent. The closure ensures
+`out.new ≡` the old prophecy and says what `out.old` ends as. Nothing then says `out.new ≡ out.old`:
+`drop(bands)` gives, for each `Binning`, only `x.worker.new ≡ x.worker.old`. `#[derive(Drop)]` on
+`Binning` resolves its `&mut Worker` field but not its `&mut [u32]` field, although `MutSlice`'s
+own `Drop` has `dropped = it.new ≡ it.old`. I found this by asking for the type of
+`known.drop.ensures.value` in `bins-bin-returns-clause-stage`:
+
+```
+(index : ℕ) → (x : bins-Binning-Value) → HasAt known.borrow-deref_mut-4.new index x
+  → Lift {0, 𝓁} (x.worker.new ≡ x.worker.old)
+```
+
+There were two ways out, a compiler change or taking each `Binning` apart in `bin`. A third,
+already used for `Projecting`, turned out to work and is now in: `Binning<'a, O>` takes its run's
+type as a parameter (always `&mut [u32]`), and a derived drop shows the drop of a field whose type
+is a parameter. `drop(bands)` now gives, for each band, `x.worker.new ≡ x.worker.old` and
+`x.out.new ≡ x.out.old`. `Scatter<'a, R>` in `sort` got the same (its runs, `Vec<&mut [u64]>`):
+`drop(runs)` now gives each run's `new ≡ old` as well, which `sort`'s `stage` and the later passes'
+`overflow_sub-digit` will need. In the proofs the values are `Band-Value` and `Scatter-Value`
+(`proofs/Invariants.antt`), the two types at `MutValue (List ℕ)`.
+
+This is a change of type only, but the binary differs (from byte 25, the entry point, same size, as
+with `Projecting`), so it was checked as a code change: the gate 52 of 52 at 1 and 2 threads;
+the 52 pictures the same bytes as the build before (`demo.s46pre`, 1 and 2 threads); `cex.py`
+0 misses for fast and plain; A/B at 1 thread, 4 rounds, before / after, ms: synth_big bin
+15.20 / 15.25, total 311.2 / 315.4 (project and raster, untouched, account for it); bicycle bin
+10.68 / 10.27, total 219.7 / 217.4. Noise. (`fast-proof-scratch/abt4.txt`, `abt5.txt`,
+`gate27.log`, `gate28.log`.)
+
+Part of the plumbing is already proved. `loop-ws` now carries five more facts, from `take`'s
+`writes_back`, `push`, the lengths of the lent runs and the rows the workers were given:
+
+- `rest-initial.new ≡ outs bands ++ rest.new`, where `outs` is the bands' `out.new`s, one after
+  another;
+- band p's run starts at `length (outs (take p bands)) = first`;
+- the next band starts at `length (outs bands)`;
+- the last worker left ends at `rows_count` (from `loop-i-2`'s new clause: once `i = parts`,
+  `row = rows_count`);
+- every row below the next worker's `at` is in some band (`at ≤ ty < count`), so at the loop's
+  end every row below `rows_count` is.
+
+The tactic no longer finds `loop-ws-init` on its own, so it is answered in `proofs/Bands.antt`:
+`grind_qf` for the old clauses, and by hand for the rest's length (`grown`: `resize` to a longer
+length leaves the list that long) and the two new clauses.
+
+**`bins::bin`'s `stage` is proved** (`proofs/Bands.antt`, `bins-bin-returns-clause-stage`). The
+end of `starts` is `Ends`. For a tile (tx, ty), `loop-ws`'s coverage gives the band p with
+`at ≤ ty < count`; `each`'s `done` gives its `wrote` and `kept`, and the drop `out.new ≡ out.old`,
+so the band's lent run (`out.new`, which is what `outs` reads) holds the tile's ids from its start
+less `first`. `index-rest`'s `LendsTo` and `loop-ws` give `list.new ≡ outs bands ++ …`, and
+`tile_run` reads the tile's run there; its length, b − a, is `Steps` with `Counted`.
+
+**`BoxedOne` was false; restated.** It said each wide-box row's range starts at or after `x0`
+and ends at or before `x1`. `columns` returns 1 (first 1, last 0) for a row where the region
+misses the box's columns, and then `range % 2¹⁶ = 1 < x0` whenever `x0 ≥ 2`. A tilted region
+past the picture's right edge can do that: in its rows wholly right of the picture, `first`
+is past `x1`. The clause now says it only of a range that is not empty:
+`range % 2¹⁶ ≤ range / 2¹⁶ → (x0 ≤ range % 2¹⁶) × (range / 2¹⁶ ≤ x1)`. The bin closure only
+reads a range's columns when it is not empty, so nothing that used it changed but `meets_wide`'s
+hypothesis.
+
+**`ready` was false when the frame is wild; restated.** `project_all` writes
+`at = worker << 28 | (ranges.len() & 0x0fff_ffff)` and flags `crowded` (so the worker `wild`)
+once `ranges` reaches 2²⁸. Past that a place's `at` names the wrong row, so `BoxedOne` and
+`Counted` fail, and `Sortable` with them. A tame scene can get there: thousands of Gaussians,
+each covering a 32768-by-32768 picture, have up to 512 rows of tiles each. `render` never sorts
+such a frame: it checks `Frame::wild` first. So:
+
+- `ready` is now `Mild self.new.workers → Sortable …`, with `Mild` = no worker wild
+  (`specs/Stages.antt`).
+- `Frame::wild` gains `ensures calm { result ≡ false → Mild self.now.workers }`, proved.
+- `render`'s call of `sort` still proves its `requires` from the two by itself.
+
+This is a contract-only change to `lib.rt`.
+
+**`Frame::bin`'s `drawable` is false as stated (witness).** Take a frame with `camera = Some c`,
+`c.width = 0`, no places, `visible = 0`, one worker with zero counts, and `columns = rows = 0`.
+`Binnable` holds and `bin` returns `Some(0)`, so `crowded` is false. But `Drawable` needs
+`1 ≤ c.width`. Separately, `list` only grows, so entries past `total` from an earlier frame may
+name an id ≥ `length found` or a splat that is not finite. Two ways out, both yours to choose:
+
+1. `Frame::bin` requires the frame's camera, `found` and `list` facts as a frame invariant, which
+   `Frame::project` would ensure and `Frame::sort` keep.
+2. `bin` truncates `list` to `total`. This is a source change.
+
+Not changed.
+
+**`overflow_sub-digit`.** Stands as in the ninth part. The other way is a source change, your
+call: compute the digit with `wrapping_sub`, so a key below `base` gives some digit instead of
+an overflow, and the obligation moves into `stage`'s covering argument.
+
+**Needed from the projection proof.** These are the clauses `ready` needs of
+`project_all`/`project::view`/`columns`, beyond `stage` (`Projected`), each on that function's
+own variables. `ready` is proved from them taken as hypotheses on `project_all`'s result.
+`project` (the one-splat function) is not called on fast's path, so nothing is needed of it.
+
+- `columns` (`project.rt`), new `ensures range`:
+  `result % 2 ^ 16 ≤ result / 2 ^ 16 → (x0 ≤ result % 2 ^ 16) × (result / 2 ^ 16 ≤ x1)`.
+  The empty case returns 1, which this allows.
+- `project_all`, new `requires`:
+  - `worker < 16`, which `Frame::project`'s closure has as `i < 16`;
+  - `length counts.old ≡ view.columns * view.rows`, or `≤`.
+- `project_all`, new `ensures`, with `R` the frame's final ranges and `rs` this worker's list
+  in it (`get_elem? R worker ≡ some rs`, and `take (length ranges.new) rs ≡ ranges.new`):
+  - `grows`: `take (length ranges.old) ranges.new ≡ ranges.old`. Earlier chunks' rows stay.
+  - `bounds`: `(k key : ℕ) → k < result.0 → get_elem? keys.new k ≡ some key →
+    (result.1 ≤ top key) × (top key ≤ result.2)`. This gives `Spans`, with `found = high ≥ low`.
+  - `boxed`: `result.3 ≡ false → (R : List (List ℕ)) (rs : List ℕ) → get_elem? R worker ≡ some rs
+    → take (length ranges.new) rs ≡ ranges.new → (k : ℕ) → k < result.0 → (p : project-Place)
+    → get_elem? places.new k ≡ some p → BoxedOne R view.columns view.rows p`.
+  - `counted`: `result.3 ≡ false →` (the same `R`, `rs` premises) `→ (length counts.new ≡ length
+    counts.old) × ((tx ty c0 c1 : ℕ) → tx < view.columns → ty < view.rows
+    → get_elem? counts.old (ty * view.columns + tx) ≡ some c0
+    → get_elem? counts.new (ty * view.columns + tx) ≡ some c1
+    → c1 ≡ c0 + length (listed R (take result.0 places.new) tx ty))`.
+- `project::view`, new `ensures`: `result.columns ≡ (camera.width + 16 - 1) / 16` and
+  `result.rows ≡ (camera.height + 64 - 1) / 64`. `Frame::project` sets its own `columns` and
+  `rows` the same way, and `boxed`/`counted` are over `view`'s.
+
+`RisingSlots` and the slots inside `found` follow from `Projected` as it is. `visible < 2³²` is
+item 5: one more `requires` on `Frame::project`, from `Tame`.
+
+Goals after this part (`dev.sh`, whole crate): **11**, against 16 at its start.
+
+| function | goals | change |
+|---|---|---|
+| sort's histogram closure | 1 | (`overflow_sub-digit`) |
+| `bins::sort` | 1 | (`stage`) |
+| `scatter`, `scatter_runs` | 1, 1 | (`overflow_sub-digit`) |
+| bin closure | 0 | −4 (`in_bounds-out`, `overflow_add-deref_mut`, both branches; new `wrote`, `kept` proved) |
+| `bins::bin` | 0 | −1 (`stage`, after `Binning<'a, O>`, whose drop ends the runs; `each-requires` with `counted`, `rising`) |
+| `Frame::wild` | 0 | (new `calm`, proved) |
+| `Frame::project`, `Frame::bin` | 1, 1 | (`ready`, now under `Mild`; `drawable`, false as stated) |
+| `project_all` | 1 | (`stage`, the other agent's) |
+| `draw_all` | 1 | (`pixels`) |
+| `exp16` | 1 | (FACT exp, open) |
+| `render`, `render_capped` | 1, 1 | |
+
+**Toward the sort's covering.** `sort`'s histogram closure now ensures, in later passes,
+`summed (take (mask + 1) histogram) ≡ count` (it said `≤`): `summed_upto` and `digits_total`
+give it (`proofs/Histogram.antt`, `bins-sort-closure-1-Fn-call-returns`, the other clauses by
+`grind_qf`). This is the equality the covering of `to[..visible]` needs, with `Scatter<'a, R>`'s
+drop above; the covering itself, and so `overflow_sub-digit` in later passes and `sort`'s
+`stage`, are not done.
+
+### Round five, tenth part, continued: `Modest`, `--untamed` and the regression scenes
+
+`Tame` gained `Modest` (`model/specs/Tame.antt`), and the demo refuses a scene that fails
+`plain::check`. The demo now takes `--untamed` (anywhere among its arguments): such a scene is
+then rendered anyway, with a line on standard error that it is outside every contract. Without the
+flag the refusal stays.
+
+`bench/tools/cex.py` marks the scenes that fail `check` (`UNTAME`: needle, loud, dim, far, all by
+`Modest`). It runs each untame scene as is, where the demo must refuse it (a miss otherwise), and
+with `--untamed`, where its pixels are still checked, as robustness tests. Tame now: tile, eye,
+bright, edge and the new farmodest. farmodest is far's mechanism as far as `Modest` lets it go: a
+side-on needle with scale·fx just under 2¹⁵ whose centre is 1.3·10⁵ pixels off (fast's far
+route), crossing the picture with α up to 0.46. A `Modest` splat reaches at most about 5.5·10⁵
+pixels from its centre, so far's 4·10⁷ cannot recur. Its bytes are the exact oracle's
+(`proof-scratch/study/oracle.py`), and 40 such needles from the same generator drew with no miss.
+needle, loud and dim have no tame variant: an uncompensated m.x is off by up to 2⁻⁵²·|pos|, and
+with |pos| ≤ 4096 and scale·fx ≤ 2¹⁵ that moves α by about 10⁻⁷, inside even plain's ε (a trial
+outside `Tame`, pos 2²⁰ at fx = 8, gave 3·10⁻⁵). `cex.py` 0 misses for fast and plain; the gate,
+with the demo that checks `Modest`, 52 of 52 at 1 and 2 threads, so every gate scene is `Modest`.
+
 ## The spec, from a fast renderer's side
 
 Nothing in the spec stood in the way of speed. Every optimisation kept here is inside it with
 room to spare, and the measured differences from the oracles are 1 level. The tolerance did cost
 care in three places: the f32 rows (the `far < 256` guard), the f32 colour (fallback above
-16384), and the f32 sums (fallback for a negative background).
+16384), and the f32 sums (fallback for a background below 0 or above 4).
 
 The spec as `fast` was first written against (now `standard`) was loose in three places, each
 letting a conforming renderer differ visibly from the reference: q ≥ 9 could be skipped (the

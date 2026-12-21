@@ -1,7 +1,19 @@
 #!/usr/bin/env python3
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
-"""Regression scenes: tame inputs on which a renderer has been outside its contract.
+"""Regression scenes: inputs on which a renderer has been outside its contract, and tame variants.
+
+They were all tame when written. `Tame` (model/specs/Tame.antt) has since gained `Modest`
+(|scale|·fx, fy ≤ 2¹⁵ and |pos|·fx, fy, |shift|·fx, fy ≤ 2²³), which needle, loud, dim and far
+fail; UNTAME lists them. `check` runs each tame scene as is, and each untame one twice: as is,
+where the demo must refuse it, and with the demo's `--untamed`, where its pixels are still checked
+against the bytes the spec allows, as a robustness test outside every contract.
+
+needle, loud and dim have no tame variant: their mechanism is m.x as a plain f64 sum, off by up to
+2⁻⁵²·|pos|, and an end-on needle that turns that into α through scale·fx/z². With |pos| ≤ 4096
+and scale·fx ≤ 2¹⁵ the same construction moves α by about 10⁻⁷ (a trial with fx = 8, scale·fx =
+2¹⁵ and pos 2²⁰, outside Tame, gave 3·10⁻⁵; at 4096 that is 256 times less), inside even plain's
+ε = 10⁻⁶. far's mechanism has the tame variant farmodest.
 
 Each scene is one Gaussian and one 64 x 64 camera, given here bit for bit (f32), with the bytes
 that `picture (strict tolerance)` allows at a few pixels. The allowed bytes were computed by an
@@ -25,6 +37,14 @@ plain/NOTES.md, "Conditioning"), for both tolerances in use: 1/1000000 (plain) a
           draws it. fast chooses the vectors a splat reaches by f32 arithmetic on the centre line
           (raster.rt, `draw_all`): x - x0 and s dy are each 4e7, and their f32 sum is 3.5 pixels
           off, so fast leaves out the vectors of (48, 8), alpha 0.55, and draws the background.
+  farmodest  far's mechanism as far as `Modest` lets it go: a side-on needle with scale·fx just
+          under 2¹⁵, whose centre is 1.3·10⁵ pixels from the picture (fast's far route, `far` ≥
+          256), crossing it with alpha up to 0.46. A `Modest` splat reaches at most about
+          2¹⁵/0.2·√(2 ln 255) ≈ 5.5·10⁵ pixels, so a centre 4·10⁷ pixels off, as in far, can no
+          longer reach the picture; at 1.3·10⁵ the f32 line is off by about 2⁻⁶ pixel, not 3.5.
+  bright  a wide Gaussian (alpha 0.99, colour 1/2) over a background of 4.5, above the 4 that
+          fast's `develop` is proved for: `render` hands it to plain (`declines`).
+  edge    the same with background 3.99, just below 4, which fast's `render` draws itself.
 
 usage:
   cex.py write DIR                     write DIR/NAME.splt and DIR/NAME.cams
@@ -100,7 +120,37 @@ SCENES = {
          [(0x3F842D6A, 0x3F842D6A, 0x3F842D6A)]),
         {(48, 8): {6: (114, 115), 3: (113, 116)}, (49, 8): {6: (46, 47), 3: (46, 48)}},
     ),
+    "farmodest": (
+        0,
+        (64, 64, (0x46C4F33B, 0x46C4F33B, 0x426B2813, 0x4215FD95),
+         ((0x3F03B447, 0xBF5B85B0, 0), (0x3F5B85B0, 0x3F03B447, 0), (0, 0, 0x3F800000)), (0x3DF4BF8A, 0x3F045A73, 0),
+         (0x3E278151, 0x3E278151, 0x3E278151)),
+        ((0x3F013BC9, 0x3E276E1D, 0x3E8A5F12), (0x3FA6608D, 0, 0), (0x3F7CDE88, 0, 0, 0x3E1FA818), 0x3F24641D,
+         [(0x3FC7CD39, 0x3FC7CD39, 0x3FC7CD39)]),
+        {(39, 7): {6: (132, 133), 3: (132, 134)}, (42, 26): {6: (45, 46), 3: (45, 47)}},
+    ),
+    "bright": (
+        0,
+        (64, 64, (0x42800000, 0x42800000, 0x42000000, 0x42000000), IDENTITY, (0, 0, 0),
+         (0x40900000, 0x40900000, 0x40900000)),
+        ((0, 0, 0x41200000), (0x42C80000, 0x42C80000, 0x42C80000), (0x3F800000, 0, 0, 0), 0x3F800000,
+         [(0, 0, 0)]),
+        {(32, 32): {6: (137, 138), 3: (136, 140)}, (5, 60): {6: (137, 138), 3: (136, 140)}},
+    ),
+    "edge": (
+        0,
+        (64, 64, (0x42800000, 0x42800000, 0x42000000, 0x42000000), IDENTITY, (0, 0, 0),
+         (0x407F5C29, 0x407F5C29, 0x407F5C29)),
+        ((0, 0, 0x41200000), (0x42C80000, 0x42C80000, 0x42C80000), (0x3F800000, 0, 0, 0), 0x3F800000,
+         [(0, 0, 0)]),
+        {(32, 32): {6: (136, 137), 3: (135, 138)}, (5, 60): {6: (136, 137), 3: (135, 138)}},
+    ),
 }
+
+
+# The scenes that fail `plain::check` under the current `Tame`, all by `Modest`: needle, loud
+# and dim have |pos|·fx = 2²⁸ and |scale|·fx = 2²⁸; far has |scale|·fx ≈ 3.1·10⁷.
+UNTAME = {"needle", "loud", "dim", "far"}
 
 
 def write(directory):
@@ -136,8 +186,15 @@ def check(demo, renderer, directory, exponent):
     misses = 0
     for name, (_, _, _, pixels) in SCENES.items():
         out = os.path.join(directory, "%s_%s.ppm" % (name, renderer))
-        run = subprocess.run([demo, renderer, os.path.join(directory, name + ".splt"),
-                              os.path.join(directory, name + ".cams"), "0", out, "1"], capture_output=True)
+        files = [os.path.join(directory, name + ".splt"), os.path.join(directory, name + ".cams"), "0", out, "1"]
+        run = subprocess.run([demo, renderer] + files, capture_output=True)
+        untame = name in UNTAME
+        if untame:
+            refused = run.returncode == 2 and b"isn't tame" in run.stderr
+            misses += not refused
+            print("%-7s %s: untame, %s" % (name, renderer, "refused  ok" if refused else
+                                           "NOT REFUSED (exit %d)  MISS" % run.returncode))
+            run = subprocess.run([demo, "--untamed", renderer] + files, capture_output=True)
         if run.returncode != 0:
             print("%-7s %s exited with %d" % (name, renderer, run.returncode))
             misses += 1
@@ -148,8 +205,9 @@ def check(demo, renderer, directory, exponent):
             got = tuple(rgb[3 * (py * w + px):3 * (py * w + px) + 3])
             ok = all(low <= b <= high for b in got)
             misses += not ok
-            print("%-7s (%d, %d) %s: %s, allowed %d..%d at 1e-%d  %s"
-                  % (name, px, py, renderer, got, low, high, exponent, "ok" if ok else "MISS"))
+            print("%-7s (%d, %d) %s%s: %s, allowed %d..%d at 1e-%d  %s"
+                  % (name, px, py, renderer, " --untamed" if untame else "", got, low, high, exponent,
+                     "ok" if ok else "MISS"))
     return misses
 
 

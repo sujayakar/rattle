@@ -9,8 +9,8 @@ use Rattle.fast.crate.needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
 from Rattle.fast.crate.invariants use OnesBelow, ZerosBelow
-from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip, inside_lane, lane_number, lane_numbers, whole32
-from Rattle.fast.specs.Tiles use Fresh, Lane
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip, inside_lane, lane_number, lane_numbers, quiet_light, whole32
+from Rattle.fast.specs.Tiles use Fresh, Lane, TileInput
 from RattleIeee.Float use Float, binary32, canonicalize
 from RattleIeee.Bits use of_bits
 use RattleIeee.Arithmetic as Ieee
@@ -123,3 +123,18 @@ raster-impl-Tile-start-returns known =
       , λ j lane x l. inv.3 j lane x (omega only (k128, at_bound _ j l.1, r.self-green-length)) l
       , λ j lane x l. inv.4 j lane x (omega only (k128, at_bound _ j l.1, r.self-blue-length)) l ) in
     subst (λ s. Fresh known.args.columns known.args.rows s.left s.red s.green s.blue) (sym known.end-self) fresh
+
+nil_of_length : {A : Type 0} (l : List A) → length l ≡ 0 → l ≡ []
+nil_of_length [] _ = refl
+nil_of_length (_ ∷ _) e = absurd (omega only e)
+
+-- `draw_all` with an empty list returns `start`'s tile, which is `LightB` (`quiet_light`).
+pub raster-impl-Tile-draw_all-returns-then-len-eq0-clause-pixels {𝓁} : needs.raster-impl-Tile-draw_all-returns-then-len-eq0-clause-pixels-goal {𝓁}
+raster-impl-Tile-draw_all-returns-then-len-eq0-clause-pixels known scene camera order index input =
+    let a = known.args in
+    let nil : a.list.now ≡ [] = nil_of_length _ (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    let fresh : Fresh a.columns a.rows a.self.new.left a.self.new.red a.self.new.green a.self.new.blue =
+      subst (λ s. Fresh a.columns a.rows s.left s.red s.green s.blue) (sym known.end-self) known.start.ensures.value in
+    let input' = subst (λ l. TileInput scene camera order index a.splats.now l a.x0 a.y0 a.columns a.rows) nil input in
+    quiet_light scene camera order index a.splats.now a.x0 a.y0 a.columns a.rows _ _ _ _ fresh
+      (omega only (known.requires)) input'

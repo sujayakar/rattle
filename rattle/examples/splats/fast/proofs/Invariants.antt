@@ -10,15 +10,15 @@ from RattleGenerated.Prelude use ⊤
 from Rattle.fast.types use Worker
 from native.List use get_elem?
 from std.Option use some
-from std.Bool use true
-from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use cond, false, true
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 
-from native.List use length
+from native.List use drop, length, take
 from std.List use List
 from std.Path use ◌≡◌
 from std.Logic use ◌⊎◌
-from Prim.Native.Nat use ◌%◌, ◌-◌, ◌^◌
-from Rattle.fast.specs.Stages use Dealt, Finite, Owed, SameCounts
+from Prim.Native.Nat use suc, ◌%◌, ◌-◌, ◌^◌
+from Rattle.fast.specs.Stages use Dealt, Finite, Owed, SameCounts, count_chunks, count_digit, listed, meets, shown, summed, tally
 from Rattle.fast.contracts use bins-Binning-Value, bins-Scatter-Value
 from std.List use [], ◌∷◌, ◌++◌
 
@@ -30,11 +30,15 @@ from RattleIeee.Bits use of_bits
 from RattleOwnership.References use MutValue
 
 -- The workers that `sort`'s runs lend, as they will be when the runs end, and as they are now.
-abbrev pub news : List bins-Scatter-Value → List Worker
+-- One thread's scatter in `bins::sort`, whose runs are `&mut [u64]`s.
+abbrev pub Scatter-Value : Type 0
+Scatter-Value = bins-Scatter-Value (MutValue (List ℕ))
+
+abbrev pub news : List Scatter-Value → List Worker
 news [] = []
 news (x ∷ rest) = x.worker.new ∷ news rest
 
-abbrev pub olds : List bins-Scatter-Value → List Worker
+abbrev pub olds : List Scatter-Value → List Worker
 olds [] = []
 olds (x ∷ rest) = x.worker.old ∷ olds rest
 
@@ -54,6 +58,11 @@ Below starts n sum = (a x : ℕ) → a < n → get_elem? starts a ≡ some x →
 
 -- The bands chain: each starts where the one before ended, ends no higher than it starts, and
 -- the first starts at row 0 (`row` is where the last one ended).
+-- Each of the first n tiles' starts is the one before plus the workers' counts of the tile.
+abbrev pub Steps : List ℕ → List Worker → ℕ → Type 0
+Steps starts workers n = (t a b : ℕ) → t < n → get_elem? starts t ≡ some a → get_elem? starts (t + 1) ≡ some b
+    → a + tally workers t ≡ b
+
 abbrev pub Chained : List Worker → ℕ → Type 0
 Chained workers i = (j : ℕ) (w v : Worker) → j + 1 < i → get_elem? workers j ≡ some w
     → get_elem? workers (j + 1) ≡ some v → (v.at ≡ w.count) × (w.at ≤ w.count)
@@ -67,6 +76,41 @@ Started workers i row = ((i ≡ 0) → row ≡ 0)
 abbrev pub Parted : ℕ → ℕ → ℕ → List Worker → Type 0
 Parted pass n m ws = (j : ℕ) (w : Worker) → get_elem? ws j ≡ some w
     → (pass ≡ 0 → w.at + w.count ≤ n) × (0 < pass → w.at + w.count ≤ m)
+
+-- What the workers' histograms count: their sums over the digits up to `mask`, added up.
+abbrev pub pend : ℕ → List Worker → ℕ
+pend _ [] = 0
+pend mask (w ∷ rest) = summed (take (mask + 1) w.histogram) + pend mask rest
+
+-- Worker j's histogram counts at most the keys of its part, as `part` cuts n things: in the first
+-- pass the shown keys of chunks n j / parts to n (j + 1) / parts, in later passes that many keys.
+-- What a worker's histogram entry e holds after the histogram pass: its part's keys of digit e.
+abbrev pub Expect : (pass base shift mask : ℕ) (counts from : List ℕ) → Worker → (e v : ℕ) → Type 0
+Expect pass base shift mask counts from w e v =
+    (pass ≡ 0 → v ≡ count_chunks base shift mask e counts from w.at w.count)
+    × (¬ (pass ≡ 0) → v ≡ count_digit base shift mask e (drop w.at (take (w.at + w.count) from)))
+
+-- Every worker's histogram as the histogram pass left it.
+abbrev pub Counts : (pass base shift mask : ℕ) (counts from : List ℕ) → List Worker → Type 0
+Counts pass base shift mask counts from ws = (p : ℕ) (w : Worker) → get_elem? ws p ≡ some w
+    → (e v : ℕ) → e ≤ mask → get_elem? w.histogram e ≡ some v → Expect pass base shift mask counts from w e v
+
+-- A run's digits below d have their runs of `to`, as long as their counts, which are now 0; those
+-- from d on still have their counts.
+abbrev pub Filled : (pass base shift mask : ℕ) (counts from : List ℕ) (d : ℕ) → Scatter-Value → Type 0
+Filled pass base shift mask counts from d a =
+    ((e v : ℕ) → d ≤ e → e ≤ mask → get_elem? a.worker.old.histogram e ≡ some v
+        → Expect pass base shift mask counts from a.worker.old e v)
+    × ((e : ℕ) (r : _) → e < d → get_elem? a.runs e ≡ some r
+        → (get_elem? a.worker.old.histogram e ≡ some 0) × (length r.old < 2 ^ 32)
+          × Expect pass base shift mask counts from a.worker.old e (length r.old))
+
+abbrev pub Read : (pass mask : ℕ) (counts from : List ℕ) (visible parts : ℕ) → List Worker → Type 0
+Read pass mask counts from visible parts ws = (j : ℕ) (w : Worker) → get_elem? ws j ≡ some w
+    → (pass ≡ 0 → summed (take (mask + 1) w.histogram)
+          + length (shown 0 (take (length counts * j / parts) counts) from)
+        ≤ length (shown 0 (take (length counts * suc j / parts) counts) from))
+      × (¬ (pass ≡ 0) → summed (take (mask + 1) w.histogram) + visible * j / parts ≤ visible * suc j / parts)
 
 -- Each worker's counts are at least n long (one a tile).
 abbrev pub Long : ℕ → List Worker → Type 0
@@ -165,26 +209,55 @@ bins-sort = record {
   loop-pass = λ now. (now.pass ≤ now.passes) × (now.passes ≤ 3) × (now.width ≤ 12)
       × (now.mask < 4096) × (length now.keys.old ≡ length now.args.keys.old)
       × (length now.spare.old ≡ length now.args.spare.old)
-      × SameCounts now.args.workers.old now.workers.old;
+      × SameCounts now.args.workers.old now.workers.old
+      × (now.pass ≡ 0 → now.keys.old ≡ now.args.keys.old);
   loop-i = λ now. (now.i ≤ now.parts) × (now.workers.old ≡ now.args.workers.old)
       × ((j : ℕ) (w : Worker) → j < now.i → get_elem? now.workers.old j ≡ some w → w.found ≡ true
           → (now.low ≤ w.low) × (w.high ≤ now.high));
-  loop-d = λ now. ⊤;
-  loop-j = λ now. ⊤;
+  loop-d = λ now. (now.d ≤ now.mask + 1)
+      × (now.sum ≡ summed (take now.d now.worker-initial.old.histogram))
+      × ((e v : ℕ) → now.d ≤ e → get_elem? now.worker.old.histogram e ≡ some v
+          → get_elem? now.worker-initial.old.histogram e ≡ some v)
+      × (summed (take (now.mask + 1) now.worker-initial.old.histogram) ≤ now.visible)
+      × ((e v : ℕ) → e < now.d → get_elem? now.worker.old.histogram e ≡ some v
+          → v ≡ summed (take e now.worker-initial.old.histogram))
+      × ((e v : ℕ) → e ≤ now.mask → get_elem? now.worker-initial.old.histogram e ≡ some v
+          → (now.pass ≡ 0 → v ≡ count_chunks now.base now.shift now.mask e now.counts.now now.from.now 0
+                (length now.counts.now))
+            × (¬ (now.pass ≡ 0) → v ≡ count_digit now.base now.shift now.mask e (take now.visible now.from.now)))
+      × (length now.worker-initial.old.histogram ≡ 4096);
+  loop-j = λ now. (now.j ≤ length now.counts.now)
+      × (length now.worker-initial.old.histogram ≡ 4096)
+      × ((e p : ℕ) → e ≤ now.mask → get_elem? now.worker-initial.old.histogram e ≡ some p
+          → p + count_chunks now.base now.shift now.mask e now.counts.now now.from.now 0 (length now.counts.now)
+            ≤ now.visible)
+      × ((e v p : ℕ) → e ≤ now.mask → get_elem? now.worker.old.histogram e ≡ some v
+          → get_elem? now.worker-initial.old.histogram e ≡ some p
+          → v ≡ p + count_chunks now.base now.shift now.mask e now.counts.now now.from.now 0 now.j);
   loop-ws = λ now. (length now.runs + length now.ws.old ≡ now.parts)
       × (now.workers.old ≡ news now.runs ++ now.ws.new)
       × SameCounts now.args.workers.old (olds now.runs ++ now.ws.old)
       × Parted now.pass (length now.args.counts.now) now.args.visible (olds now.runs ++ now.ws.old)
-      × ((p : ℕ) (a : bins-Scatter-Value) → get_elem? now.runs p ≡ some a → length a.runs ≡ 0);
+      × ((p : ℕ) (a : Scatter-Value) → get_elem? now.runs p ≡ some a → length a.runs ≡ 0)
+      × Read now.pass now.mask now.args.counts.now now.from.now now.args.visible now.parts
+          (olds now.runs ++ now.ws.old)
+      × Counts now.pass now.base now.shift now.mask now.args.counts.now now.from.now (olds now.runs ++ now.ws.old);
   loop-d-2 = λ now. (length now.runs ≡ now.parts)
       × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs)
       × Parted now.pass (length now.args.counts.now) now.args.visible (olds now.runs)
-      × ((p : ℕ) (a : bins-Scatter-Value) → get_elem? now.runs p ≡ some a → length a.runs ≡ now.d);
+      × ((p : ℕ) (a : Scatter-Value) → get_elem? now.runs p ≡ some a → length a.runs ≡ now.d)
+      × (pend now.mask (olds now.runs) ≤ length now.rest.old)
+      × ((p : ℕ) (a : Scatter-Value) → get_elem? now.runs p ≡ some a
+          → Filled now.pass now.base now.shift now.mask now.args.counts.now now.from.now now.d a);
   loop-i-2 = λ now. (now.i ≤ now.parts) × (length now.runs ≡ now.parts)
       × (now.workers.old ≡ news now.runs) × SameCounts now.args.workers.old (olds now.runs)
       × Parted now.pass (length now.args.counts.now) now.args.visible (olds now.runs)
-      × ((p : ℕ) (a : bins-Scatter-Value) → get_elem? now.runs p ≡ some a
-          → (p < now.i → length a.runs ≡ now.d + 1) × (now.i ≤ p → length a.runs ≡ now.d));
+      × ((p : ℕ) (a : Scatter-Value) → get_elem? now.runs p ≡ some a
+          → (p < now.i → length a.runs ≡ now.d + 1) × (now.i ≤ p → length a.runs ≡ now.d))
+      × (pend now.mask (olds now.runs) ≤ length now.rest.old)
+      × ((p : ℕ) (a : Scatter-Value) → get_elem? now.runs p ≡ some a
+          → (p < now.i → Filled now.pass now.base now.shift now.mask now.args.counts.now now.from.now (now.d + 1) a)
+            × (now.i ≤ p → Filled now.pass now.base now.shift now.mask now.args.counts.now now.from.now now.d a));
 }
 
 -- `Frame::sort` folds the workers' bounds into locals, which then bound every worker that found
@@ -256,10 +329,75 @@ gather = record {
               → get_elem? now.rest.new (k - now.visible * now.i / now.parts) ≡ some x));
 }
 
+-- A histogram's entries up to `mask` count the keys read: in the first pass those of the n chunks
+-- from `start`, in later passes those from `start` to `start + n`, and then those of `extra`.
+abbrev pub Digits : (pass base shift mask : ℕ) (counts from : List ℕ) (start n : ℕ) (extra h : List ℕ) → Type 0
+Digits pass base shift mask counts from start n extra h = (e v : ℕ) → e ≤ mask → get_elem? h e ≡ some v
+    → (pass ≡ 0 → v ≡ count_chunks base shift mask e counts from start n + count_digit base shift mask e extra)
+      × (¬ (pass ≡ 0) → v ≡ count_digit base shift mask e (drop start (take (start + n) from))
+          + count_digit base shift mask e extra)
+
+-- `bins::sort`'s histogram closure counts at most the keys it has read: in the first pass those of
+-- its chunks below j (`shown`'s first j less its first `start`), in later passes the j − start of
+-- its run, and k more.
+abbrev pub bins-sort-closure-1-Fn-call {𝓁} : given.bins-sort-closure-1-Fn-call-given {𝓁, _}
+bins-sort-closure-1-Fn-call = record {
+  loop-d = λ now. (e v : ℕ) → e < now.d → get_elem? now.worker.old.histogram e ≡ some v → v ≡ 0;
+  loop-j = λ now. (now.start ≤ now.j) × (now.j ≤ now.start + now.count)
+      × (now.args.self.now.pass.now ≡ 0
+          → summed (take (now.args.self.now.mask.now + 1) now.worker.old.histogram)
+              + length (shown 0 (take now.start now.args.self.now.counts.now) now.args.self.now.from.now)
+            ≤ length (shown 0 (take now.j now.args.self.now.counts.now) now.args.self.now.from.now))
+      × (¬ (now.args.self.now.pass.now ≡ 0) → ((now.j ≡ now.start) ⊎ (now.j ≡ now.start + now.count))
+          × (summed (take (now.args.self.now.mask.now + 1) now.worker.old.histogram) ≤ now.j - now.start))
+      × Digits now.args.self.now.pass.now now.args.self.now.base.now now.args.self.now.shift.now
+          now.args.self.now.mask.now now.args.self.now.counts.now now.args.self.now.from.now now.start
+          (now.j - now.start) [] now.worker.old.histogram;
+  loop-k = λ now. (now.k ≤ length now.from.now)
+      × (now.args.self.now.pass.now ≡ 0
+          → summed (take (now.args.self.now.mask.now + 1) now.worker.old.histogram)
+              + length (shown 0 (take now.start now.args.self.now.counts.now) now.args.self.now.from.now)
+            ≤ length (shown 0 (take now.j now.args.self.now.counts.now) now.args.self.now.from.now) + now.k)
+      × (¬ (now.args.self.now.pass.now ≡ 0)
+          → summed (take (now.args.self.now.mask.now + 1) now.worker.old.histogram) ≤ now.j - now.start + now.k)
+      × Digits now.args.self.now.pass.now now.args.self.now.base.now now.args.self.now.shift.now
+          now.args.self.now.mask.now now.args.self.now.counts.now now.args.self.now.from.now now.start
+          (now.j - now.start) (take now.k now.from.now) now.worker.old.histogram;
+}
+
+-- `scatter` has moved each digit's `next` on by the keys of that digit it has read.
+abbrev pub bins-scatter {𝓁} : given.bins-scatter-given {𝓁, _}
+bins-scatter = record {
+  loop-k = λ now. (now.k ≤ length now.args.from.now)
+      × ((d n m : ℕ) → d ≤ now.args.mask → get_elem? now.args.next.old d ≡ some n
+          → get_elem? now.next.old d ≡ some m
+          → m ≡ n + count_digit now.args.base now.args.shift now.args.mask d (take now.k now.args.from.now));
+}
+
+-- `scatter_runs`, likewise; the runs keep their lengths.
+abbrev pub bins-scatter_runs {𝓁} : given.bins-scatter_runs-given {𝓁, _}
+bins-scatter_runs = record {
+  loop-k = λ now. (now.k ≤ length now.args.from.now)
+      × ((d n m : ℕ) → d ≤ now.args.mask → get_elem? now.args.next.old d ≡ some n
+          → get_elem? now.next.old d ≡ some m
+          → m ≡ n + count_digit now.args.base now.args.shift now.args.mask d (take now.k now.args.from.now))
+      × ((d : ℕ) (r s : _) → get_elem? now.args.runs.old d ≡ some r → get_elem? now.runs.old d ≡ some s
+          → length s.old ≡ length r.old);
+}
+
 -- `bins::sort`'s scatter closure keeps a run for each digit.
 abbrev pub bins-sort-closure-2-Fn-call {𝓁} : given.bins-sort-closure-2-Fn-call-given {𝓁, _}
 bins-sort-closure-2-Fn-call = record {
-  loop-j = λ now. now.args.self.now.mask.now < length now.part.old.runs;
+  loop-j = λ now. (now.args.self.now.mask.now < length now.part.old.runs)
+      × (now.part.old.worker.old.at ≤ now.j) × (now.j ≤ now.part.old.worker.old.at + now.part.old.worker.old.count)
+      × ((e v : ℕ) → e ≤ now.args.self.now.mask.now → get_elem? now.part.old.worker.old.histogram e ≡ some v
+          → v ≡ count_chunks now.args.self.now.base.now now.args.self.now.shift.now now.args.self.now.mask.now e
+              now.args.self.now.counts.now now.args.self.now.from.now now.part.old.worker.old.at
+              (now.j - now.part.old.worker.old.at))
+      × ((e : ℕ) (r s : _) → get_elem? now.part-initial.old.runs e ≡ some r → get_elem? now.part.old.runs e ≡ some s
+          → length s.old ≡ length r.old)
+      × (now.part.old.worker.old.at ≡ now.part-initial.old.worker.old.at)
+      × (now.part.old.worker.old.count ≡ now.part-initial.old.worker.old.count);
 }
 
 -- `gather`'s closure puts at k of its piece the place of the slot of key start + k.
@@ -272,6 +410,12 @@ gather-closure-1-Fn-call = record {
 
 -- `Frame::project` keeps one list of ranges a worker, and deals out whole chunks: what is left
 -- of each buffer starts at chunk j.
+-- `Frame::wild` has found no wild worker below i.
+abbrev pub impl-Frame-wild {𝓁} : given.impl-Frame-wild-given {𝓁, _}
+impl-Frame-wild = record {
+  loop-i = λ now. (i : ℕ) (w : Worker) → i < now.i → get_elem? now.self.now.workers i ≡ some w → w.wild ≡ false;
+}
+
 abbrev pub impl-Frame-project {𝓁} : given.impl-Frame-project-given {𝓁, _}
 impl-Frame-project = record {
   loop-self = λ now. length now.self.old.ranges ≡ length now.self.old.workers;
@@ -292,49 +436,134 @@ impl-Frame-project = record {
       × ((j x : ℕ) → get_elem? now.self.old.found_counts j ≡ some x → x ≤ 2048);
 }
 
+-- The bands' runs of `list`, as they will end, one after another.
+-- A band of `bins::bin`, whose run is a `&mut [u32]`.
+abbrev pub Band-Value : Type 0
+Band-Value = bins-Binning-Value (MutValue (List ℕ))
+
+abbrev pub outs : List Band-Value → List ℕ
+outs [] = []
+outs (b ∷ rest) = b.out.new ++ outs rest
+
 -- `bin` keeps one start a tile and one past the last.
 abbrev pub bins-bin {𝓁} : given.bins-bin-given {𝓁, _}
 bins-bin = record {
   loop-t = λ now. (now.t ≤ now.tiles) × (length now.starts.old ≡ now.tiles + 1)
       × Rising now.starts.old now.t × Below now.starts.old now.t now.sum
-      × (0 < now.t → get_elem? now.starts.old 0 ≡ some 0) × (now.t ≡ 0 → now.sum ≡ 0);
+      × (0 < now.t → get_elem? now.starts.old 0 ≡ some 0) × (now.t ≡ 0 → now.sum ≡ 0)
+      × Steps now.starts.old now.args.workers.old (now.t - 1)
+      × ((a : ℕ) → 0 < now.t → get_elem? now.starts.old (now.t - 1) ≡ some a
+          → a + tally now.args.workers.old (now.t - 1) ≡ now.sum);
   loop-i = λ now. (now.i ≤ now.parts) × (now.sum ≤ 4294967295 + now.i * 4294967296)
       × Rising now.starts.old (now.t + 1) × Below now.starts.old (now.t + 1) now.sum
-      × (get_elem? now.starts.old 0 ≡ some 0);
+      × (get_elem? now.starts.old 0 ≡ some 0)
+      × Steps now.starts.old now.args.workers.old now.t
+      × ((a : ℕ) → get_elem? now.starts.old now.t ≡ some a
+          → a + tally (take now.i now.args.workers.old) now.t ≡ now.sum);
   loop-i-2 = λ now. (now.i ≤ now.parts) × (now.row ≤ now.rows_count)
       × Banded now.rows_count now.workers.old now.i × Rising now.starts.old (now.tiles + 1)
       × Chained now.workers.old now.i × Started now.workers.old now.i now.row
       × Ends now.starts.old now.tiles now.total
-      × Long (now.columns_count * now.rows_count) now.workers.old;
+      × Long (now.columns_count * now.rows_count) now.workers.old
+      × Steps now.starts.old now.args.workers.old now.tiles
+      × (now.i ≡ now.parts → now.row ≡ now.rows_count);
   loop-row = λ now. (now.row ≤ now.rows_count) × Banded now.rows_count now.workers.old now.i
       × ((w : Worker) → get_elem? now.workers.old now.i ≡ some w → w.at ≤ now.rows_count)
       × Rising now.starts.old (now.tiles + 1)
       × Chained now.workers.old now.i × Started now.workers.old now.i now.row-initial
       × ((w : Worker) → get_elem? now.workers.old now.i ≡ some w → w.at ≡ now.row-initial)
       × (now.row-initial ≤ now.row) × Ends now.starts.old now.tiles now.total
-      × Long (now.columns_count * now.rows_count) now.workers.old;
+      × Long (now.columns_count * now.rows_count) now.workers.old
+      × Steps now.starts.old now.args.workers.old now.tiles;
   loop-ws = λ now. Banded now.rows_count now.ws.old (length now.ws.old) × Rising now.starts.old (now.tiles + 1)
       × Chained now.ws.old (length now.ws.old) × Ends now.starts.old now.tiles now.total
       × ((j : ℕ) (w : Worker) → j + 1 ≡ length now.ws.old → get_elem? now.ws.old j ≡ some w → w.at ≤ w.count)
       × ((w : Worker) (s : ℕ) → get_elem? now.ws.old 0 ≡ some w → get_elem? now.starts.old (w.at * now.columns_count) ≡ some s
           → length now.rest.old + s ≡ now.total)
-      × ((p : ℕ) (a : bins-Binning-Value) → get_elem? now.bands p ≡ some a
+      × ((p : ℕ) (a : Band-Value) → get_elem? now.bands p ≡ some a
           → (a.worker.old.at ≤ now.rows_count) × (a.worker.old.count ≤ now.rows_count)
             × (now.columns_count * now.rows_count ≤ length a.worker.old.counts)
-            × (get_elem? now.starts.old (a.worker.old.at * now.columns_count) ≡ some a.first))
-      × Long (now.columns_count * now.rows_count) now.ws.old;
+            × (get_elem? now.starts.old (a.worker.old.at * now.columns_count) ≡ some a.first)
+            × ((s : ℕ) → get_elem? now.starts.old (max a.worker.old.at a.worker.old.count * now.columns_count) ≡ some s
+                → a.first + length a.out.old ≡ s))
+      × Long (now.columns_count * now.rows_count) now.ws.old
+      × Steps now.starts.old now.args.workers.old now.tiles
+      × (now.rest-initial.new ≡ outs now.bands ++ now.rest.new)
+      × ((p : ℕ) (a : Band-Value) → get_elem? now.bands p ≡ some a → length (outs (take p now.bands)) ≡ a.first)
+      × ((w : Worker) (s : ℕ) → get_elem? now.ws.old 0 ≡ some w → get_elem? now.starts.old (w.at * now.columns_count) ≡ some s
+          → length (outs now.bands) ≡ s)
+      × ((j : ℕ) (w : Worker) → j + 1 ≡ length now.ws.old → get_elem? now.ws.old j ≡ some w → w.count ≡ now.rows_count)
+      × ((ty : ℕ) → ty < now.rows_count → ((w : Worker) → get_elem? now.ws.old 0 ≡ some w → ty < w.at)
+          → (p : ℕ) × (a : Band-Value) × (get_elem? now.bands p ≡ some a)
+            × (a.worker.old.at ≤ ty) × (ty < a.worker.old.count));
 }
 
 -- `bins::bin`'s binning closure keeps its worker's counts as long as they were, so long enough for
 -- its band, and walks its tiles and rows from the first.
+-- A band's tile (tx, ty), with count c and start a: c is a less `first`, plus the band's ids so
+-- far (those of the first k places that meet the tile).
+abbrev pub Slots0 : List (List ℕ) → List project-Place → (cols r0 r1 first k : ℕ) → (starts counts : List ℕ) → Type 0
+Slots0 ranges places cols r0 r1 first k starts counts = (tx ty c a : ℕ) → tx < cols → r0 ≤ ty → ty < r1
+    → get_elem? counts (ty * cols + tx) ≡ some c → get_elem? starts (ty * cols + tx) ≡ some a
+    → c + first ≡ a + length (listed ranges (take k places) tx ty)
+
+-- The same while place p is listed: the tiles `done` have its id too where it meets them.
+abbrev pub Band : List (List ℕ) → List project-Place → (cols r0 r1 first k : ℕ) → (starts counts : List ℕ)
+    → project-Place → (ℕ → ℕ → Type 0) → Type 0
+Band ranges places cols r0 r1 first k starts counts p done = (tx ty c a : ℕ) → tx < cols → r0 ≤ ty → ty < r1
+    → get_elem? counts (ty * cols + tx) ≡ some c → get_elem? starts (ty * cols + tx) ≡ some a
+    → (done tx ty → c + first ≡ a + length (listed ranges (take k places) tx ty) + cond (meets ranges p tx ty) 1 0)
+      × (¬ (done tx ty) → c + first ≡ a + length (listed ranges (take k places) tx ty))
+
+-- A band's tile (tx, ty) starting at a: its ids among the first k places are in `out` from
+-- a − `first` on.
+abbrev pub Seg0 : List (List ℕ) → List project-Place → (cols r0 r1 first k : ℕ) → (starts out : List ℕ) → Type 0
+Seg0 ranges places cols r0 r1 first k starts out = (tx ty a j x : ℕ) → tx < cols → r0 ≤ ty → ty < r1
+    → get_elem? starts (ty * cols + tx) ≡ some a → get_elem? (listed ranges (take k places) tx ty) j ≡ some x
+    → get_elem? out (a - first + j) ≡ some x
+
+-- The same while place p is listed: the tiles `done` that it meets have its id next.
+abbrev pub SegB : List (List ℕ) → List project-Place → (cols r0 r1 first k : ℕ) → (starts out : List ℕ)
+    → project-Place → (ℕ → ℕ → Type 0) → Type 0
+SegB ranges places cols r0 r1 first k starts out p done = Seg0 ranges places cols r0 r1 first k starts out
+    × ((tx ty a : ℕ) → tx < cols → r0 ≤ ty → ty < r1 → get_elem? starts (ty * cols + tx) ≡ some a
+        → done tx ty → meets ranges p tx ty ≡ true
+        → get_elem? out (a - first + length (listed ranges (take k places) tx ty)) ≡ some p.id)
+
 abbrev pub bins-bin-closure-1-Fn-call {𝓁} : given.bins-bin-closure-1-Fn-call-given {𝓁, _}
 bins-bin-closure-1-Fn-call = record {
-  loop-t = λ now. (now.t-initial ≤ now.t) × (now.r1 * now.columns_count ≤ length now.worker.old.counts);
-  loop-k = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
-  loop-ty = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
-  loop-tx = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
-  loop-ty-2 = λ now. (now.ty-initial ≤ now.ty) × (now.r1 * now.columns_count ≤ length now.worker.old.counts);
-  loop-tx-2 = λ now. now.r1 * now.columns_count ≤ length now.worker.old.counts;
+  loop-t = λ now. (now.t-initial ≤ now.t) × (now.r1 * now.columns_count ≤ length now.worker.old.counts)
+      × ((t c a : ℕ) → now.r0 * now.columns_count ≤ t → t < now.t → get_elem? now.worker.old.counts t ≡ some c
+          → get_elem? now.args.self.now.starts.now t ≡ some a → c + now.first ≡ a);
+  loop-k = λ now. (now.r1 * now.columns_count ≤ length now.worker.old.counts)
+      × Slots0 now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          now.k now.args.self.now.starts.now now.worker.old.counts
+      × Seg0 now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          now.k now.args.self.now.starts.now now.out.old;
+  loop-ty = λ now. (now.r1 * now.columns_count ≤ length now.worker.old.counts) × (now.ty0 ≤ now.ty)
+      × Band now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.worker.old.counts now.place.now (λ tx ty. ty < now.ty)
+      × SegB now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.out.old now.place.now (λ tx ty. ty < now.ty);
+  loop-tx = λ now. (now.r1 * now.columns_count ≤ length now.worker.old.counts) × (now.tx-initial ≤ now.tx)
+      × Band now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.worker.old.counts now.place.now
+          (λ tx ty. (ty < now.ty) ⊎ ((ty ≡ now.ty) × (tx < now.tx)))
+      × SegB now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.out.old now.place.now
+          (λ tx ty. (ty < now.ty) ⊎ ((ty ≡ now.ty) × (tx < now.tx)));
+  loop-ty-2 = λ now. (now.ty-initial ≤ now.ty) × (now.r1 * now.columns_count ≤ length now.worker.old.counts)
+      × Band now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.worker.old.counts now.place.now (λ tx ty. ty < now.ty)
+      × SegB now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.out.old now.place.now (λ tx ty. ty < now.ty);
+  loop-tx-2 = λ now. (now.r1 * now.columns_count ≤ length now.worker.old.counts) × (now.tx-initial ≤ now.tx)
+      × Band now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.worker.old.counts now.place.now
+          (λ tx ty. (ty < now.ty) ⊎ ((ty ≡ now.ty) × (tx < now.tx)))
+      × SegB now.args.self.now.ranges.now now.args.self.now.places.now now.columns_count now.r0 now.r1 now.first
+          (now.k - 1) now.args.self.now.starts.now now.out.old now.place.now
+          (λ tx ty. (ty < now.ty) ⊎ ((ty ≡ now.ty) × (tx < now.tx)));
 }
 
 -- `Frame::project`'s closure keeps its chunks' indices and lengths as it projects them.

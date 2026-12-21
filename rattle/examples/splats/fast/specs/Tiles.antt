@@ -7,7 +7,7 @@
 -- of the picture (`Shown … T L` with nothing left, or a halt). `develop` then gives a byte that
 -- the spec's `pixel` allows. What a splat must mean for that (`Stands`) is the numerical part of
 -- `project`'s contract; the f32 arithmetic of the rows, the exp and the sums is what a proof of
--- `draw_all` spends between `Stands` and `Light` (NOTES.md, the error budget).
+-- `draw_all` spends between `Stands` and `LightB` (NOTES.md, the error budget).
 
 use Prim.Native.Nat as Nat
 from Prim.Native.Nat use ℕ
@@ -93,8 +93,15 @@ abbrev pub gaussians_of : (ℕ → ℕ) → List ℕ → List ℕ
 gaussians_of _ [] = []
 gaussians_of index (k ∷ rest) = index k ∷ gaussians_of index rest
 
+-- Each Gaussian of a list has a splat (`render` gives it for an `Order` of a tame scene:
+-- `seen_order`). Without it `Faint` holds of a Gaussian with no splat, which the blend cannot skip.
+abbrev pub Seen : Scene → Camera → List ℕ → Type 1
+Seen _ _ [] = Unit {1}
+Seen scene camera (i ∷ rest) =
+    ((sp : Splat) × sp ∈ (gaussian scene i >>= project camera scene.sh_degree)) × Seen scene camera rest
+
 -- What `draw_all` needs: each listed splat stands for its Gaussian, and at every pixel of the
--- tile the list's Gaussians are the picture's order without faint ones.
+-- tile the list's Gaussians are the picture's order without faint ones, each of which has a splat.
 abbrev pub TileInput :
     Scene → Camera → (order : List ℕ) → (ℕ → ℕ) → List project-Splat → List ℕ
     → (x0 y0 columns rows : ℕ) → Type 1
@@ -103,6 +110,7 @@ TileInput scene camera order index splats list x0 y0 columns rows =
         → Stands scene camera s (index id))
     × ((c r : ℕ) → c Nat.< columns → r Nat.< rows
         → Thins scene camera (x0 Nat.+ c) (y0 Nat.+ r) order (gaussians_of index list))
+    × Seen scene camera order
 
 -- Lane `lane` of vector k of a tile's array.
 abbrev pub Lane : List (List Float) → (k lane : ℕ) → Float → Type 0
@@ -114,25 +122,6 @@ abbrev pub Ends : Scene → Camera → (px py : ℕ) → List ℕ → (T : ℝ) 
 Ends scene camera px py order T L =
     (rest : List ℕ) × Shown rules ε ceiling scene camera (whole px) (whole py) order T L rest
     × ((rest ≡ []) ⊎ rules.halt ε T)
-
--- A channel as the tile holds it: within 1/1024 of the light where that is at most 2 (the f32
--- sums, at most 4.3·10⁻⁴ of it), and above 3/2 where the light is above 2 (the pixel saturates).
-abbrev pub Channel : ℝ → Float → Type 0
-Channel light x = (light ≤ whole 2 → near (𝟙 / 1024) light (real x))
-    × (whole 2 < light → 𝟙 + 𝟙 / 2 < real x)
-
--- What `draw_all` leaves: pixel (c, r) of the tile is lane c % 8 of vector 64 (c / 8) + r, whose
--- light so far and light to come end the spec's blend within the f32 error (FACT stop, sums).
-abbrev pub Light :
-    Scene → Camera → (order : List ℕ) → (x0 y0 columns rows : ℕ)
-    → (left red green blue : List (List Float)) → Type 1
-Light scene camera order x0 y0 columns rows left red green blue =
-    (c r : ℕ) → c Nat.< columns → r Nat.< rows
-    → (T : ℝ) × (L : Vec) × Ends scene camera (x0 Nat.+ c) (y0 Nat.+ r) order T L
-      × ((x : Float) → Lane left (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → near (T / 4096 + 𝟙 / 1099511627776) T (real x))
-      × ((x : Float) → Lane red (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.x x)
-      × ((x : Float) → Lane green (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.y x)
-      × ((x : Float) → Lane blue (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → Channel L.z x)
 
 -- What `start` leaves: every pixel of the tile in the picture (in its 64 rows) has all of its
 -- light to come (`left` 1.0), and no channel has any light yet.
@@ -148,17 +137,19 @@ Fresh columns rows left red green blue =
 abbrev pub Unsigned : Rgb → Type 0
 Unsigned background = (𝟘 ≤ real background.red) × (𝟘 ≤ real background.green) × (𝟘 ≤ real background.blue)
 
--- ---- The repair of `Light` that NOTES.md (seventh part) proposes; not yet any contract's
+-- ---- What `draw_all` leaves and `develop` takes (NOTES.md, seventh and eighth parts)
 
--- A channel lane: finite, and within 1/1024 of a light from −1 to 2, or above 3/2 (and below 2¹⁵,
--- as fast's sums are) where the light is 2 or more.
+-- A channel lane: finite, and within 1/400 of a light from −1 to 2, or above 3/2 (and below 2¹⁵,
+-- as fast's sums are) where the light is 2 or more. The f32 sums' error, per lane and for any
+-- number of draws, is about 1.6·10⁻³ where the light is at most 2 (NOTES.md, eighth part).
 abbrev pub ChannelB : ℝ → Float → Type 0
 ChannelB light x =
-    IsFinite x × (light ≤ whole 2 → (𝟘 - 𝟙 ≤ light) × (real x - light ≤± 𝟙 / 1024))
+    IsFinite x × (light ≤ whole 2 → (𝟘 - 𝟙 ≤ light) × (real x - light ≤± 𝟙 / 400))
     × (whole 2 ≤ light → (𝟙 + 𝟙 / 2 ≤ real x) × (real x ≤± whole 32768))
 
--- `Light` with finite lanes, T from 0 to 1, `left` within an absolute 1/16384 of T, and
--- `ChannelB` for the colours.
+-- What `draw_all` leaves: pixel (c, r) of the tile is lane c % 8 of vector 64 (c / 8) + r, whose
+-- light so far and light to come end the spec's blend (FACT stop) with T from 0 to 1; its `left`
+-- is finite and within an absolute 1/16384 of T, and its colours are `ChannelB`.
 abbrev pub LightB :
     Scene → Camera → (order : List ℕ) → (x0 y0 columns rows : ℕ)
     → (left red green blue : List (List Float)) → Type 1
@@ -170,6 +161,15 @@ LightB scene camera order x0 y0 columns rows left red green blue =
       × ((x : Float) → Lane red (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB L.x x)
       × ((x : Float) → Lane green (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB L.y x)
       × ((x : Float) → Lane blue (64 Nat.* (c Nat./ 8) Nat.+ r) (c Nat.% 8) x → ChannelB L.z x)
+
+-- FACT exp, as `exp16` states it: each lane of e^(8 y), for y from −0.5725 to 0, within a
+-- relative 1/100000 (the fit is within 8.9·10⁻⁶; an exhaustive run over every f32 y there, with
+-- the f32 operations emulated, finds at most 8.84·10⁻⁶ in all; NOTES.md, ninth part). No proof
+-- yet: it is `exp16`'s open goal.
+abbrev pub ExpClose : List Float → List Float → Type 0
+ExpClose ys rs = (i : ℕ) (y r : Float) → get_elem? ys i ≡ some y → get_elem? rs i ≡ some r
+    → IsFinite y → 𝟘 ≤ whole 10000 * real y + whole 5725 → real y ≤ 𝟘
+    → whole 100000 * (real r - exp (whole 8 * real y)) ≤± exp (whole 8 * real y)
 
 -- A background with finite channels from 0 to 4.
 abbrev pub Bounded : Rgb → Type 0

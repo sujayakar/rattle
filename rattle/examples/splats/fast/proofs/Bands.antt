@@ -8,18 +8,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod Bands ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌, max, min, bit_and
-from native.Nat use add-mul, mul-le-mul_right
+from native.Nat use add-mul, mul-le-mul_right, zero-mul
 from native.Bits use bit_and-two-pow-sub-one
-from native.List use get_elem?, length, length-drop, length-set, set, take, drop
-from std.List use List, [], ◌∷◌
+from native.List use get_elem?, get_elem?-eq-none, get_or, length, length-drop, length-set, set, take, drop
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
+from native.List use length-append, length-replicate, length-take, length-take_of_le, replicate
+from Rattle.core.specs.Traits.Clone use Appends, Equal, all_equal, or_itself
+from Rattle.fast.specs.Stages use listed, meets, within, columns, tally
+from Rattle.fast.crate.invariants use Band, Seg0, SegB, Slots0, Steps, outs
+from Rattle.fast.crate.invariants use Band-Value
+from Rattle.fast.crate.proofs.Binnable use listed_take_suc, listed_take_le, tile_index
+from Rattle.fast.crate.proofs.Histogram use decide_lt, get_or_of
 from std.Option use some, some-injective
 from Rattle.fast.types use Worker, project-Place
 from Rattle.fast.crate.invariants use Banded, Below, Chained, Ends, Long, Rising, Started
 from Rattle.fast.crate.proofs.Draw use get_drop, get_take
 from Rattle.fast.crate.proofs.Project use in_snoc
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some, at_front, at_back, same_or_not, same_elements, at_take
 
 -- Setting worker i leaves the workers before it.
 banded_set : (rows : ℕ) (ws : List Worker) (i : ℕ) (x : Worker) → Banded rows ws i
@@ -126,7 +135,8 @@ bins-bin-loop-row-init known =
     , omega tt
     , inv.6
     , long_set _ known.loop-i-2.workers known.loop-i-2.i _ _ inv.7 known.element-workers.is
-        (inv.7 _ _ known.element-workers.is) )
+        (inv.7 _ _ known.element-workers.is)
+    , inv.8 )
 
 pub bins-bin-loop-i-2-preserved {𝓁} : needs.bins-bin-loop-i-2-preserved-goal {𝓁}
 bins-bin-loop-i-2-preserved known =
@@ -145,7 +155,11 @@ bins-bin-loop-i-2-preserved known =
     , started_next _ known.loop-i-2.i _ known.loop-i-2.row _ rinv.5 at_is rinv.7 e1
     , rinv.8
     , long_set _ _ known.loop-i-2.i _ _ rinv.9 known.element-workers-2.is
-        (rinv.9 _ _ known.element-workers-2.is) )
+        (rinv.9 _ _ known.element-workers-2.is)
+    , rinv.10
+    , λ e. elim known.not-then-row-rows_count.branch [
+          inl way ↦ omega (way.if-row-rows_count.is, rinv.0)
+        | inr way ↦ absurd (way.if-i-parts.is (omega (e, known.i.is))) ] )
 
 -- The workers left after the first: the chain, and the last ending no lower than it starts,
 -- carry over.
@@ -268,6 +282,93 @@ zero_set starts n (suc t) sum len z0 z1 =
     let pos : 0 < suc t = omega tt in
     at_set_other starts (suc t) 0 sum (λ e. omega only e) ∙ z0 pos
 
+-- ---- Each start is the one before plus the workers' counts of its tile.
+
+-- Setting start t to the sum, which is start t - 1 plus tile t - 1's counts, makes t steps.
+steps_set : (St : List ℕ) (W : List Worker) (t sum : ℕ) → Steps St W (t - 1)
+    → ((a : ℕ) → 0 < t → get_elem? St (t - 1) ≡ some a → a + tally W (t - 1) ≡ sum)
+    → Steps (set St t sum) W t
+steps_set St W t sum st last t' a b lt ha hb =
+    let ha' : get_elem? St t' ≡ some a = elim (at_set St t t' sum ha) [
+        inl same ↦ absurd (omega (same.0, lt))
+      | inr other ↦ other.1 ] in
+    elim (at_set St t (t' + 1) sum hb) [
+      inl same ↦
+        let e : t - 1 ≡ t' = omega (same.0) in
+        let h : get_elem? St (t - 1) ≡ some a = ap (λ i. get_elem? St i) e ∙ ha' in
+        let q = last a (omega (same.0)) h in
+        let tq : tally W (t - 1) ≡ tally W t' = ap (tally W) e in
+        omega (q, tq, same.1)
+    | inr other ↦ st t' a b (omega (lt, other.0)) ha' other.1 ]
+
+-- One more worker's counts.
+tally_take_suc : (W : List Worker) (i t : ℕ) (w : Worker) → get_elem? W i ≡ some w
+    → tally (take (suc i) W) t ≡ tally (take i W) t + get_or w.counts t 0
+tally_take_suc [] i t w h = absurd (grind only h)
+tally_take_suc (x ∷ r) zero t w h =
+    let xw : x ≡ w = grind only h in
+    let a : tally (take (suc zero) (x ∷ r)) t ≡ get_or x.counts t 0 + 0 = refl in
+    let b : tally (take zero (x ∷ r)) t ≡ 0 = refl in
+    let c : get_or x.counts t 0 ≡ get_or w.counts t 0 = ap (λ v. get_or v.counts t 0) xw in
+    omega (a, b, c)
+tally_take_suc (x ∷ r) (suc i) t w h =
+    let ih = tally_take_suc r i t w h in
+    let a : tally (take (suc (suc i)) (x ∷ r)) t ≡ get_or x.counts t 0 + tally (take (suc i) r) t = refl in
+    let b : tally (take (suc i) (x ∷ r)) t ≡ get_or x.counts t 0 + tally (take i r) t = refl in
+    omega (a, b, ih)
+
+-- All the workers' counts.
+tally_take_all : (W : List Worker) (t : ℕ) → tally (take (length W) W) t ≡ tally W t
+tally_take_all [] t = refl
+tally_take_all (x ∷ r) t =
+    let ih = tally_take_all r t in
+    let a : tally (take (length (x ∷ r)) (x ∷ r)) t ≡ get_or x.counts t 0 + tally (take (length r) r) t = refl in
+    let b : tally (x ∷ r) t ≡ get_or x.counts t 0 + tally r t = refl in
+    omega (a, b, ih)
+
+pub bins-bin-loop-i-preserved {𝓁} : needs.bins-bin-loop-i-preserved-goal {𝓁}
+bins-bin-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let W = known.args.workers.old in
+    let t = known.loop-t.t in
+    let w = known.element-workers.value in
+    let hv : get_elem? w.counts t ≡ some known.element-value-2.value =
+      ap (λ l. get_elem? l t) (sym known.deref.ensures.value) ∙ known.element-value-2.is in
+    let g = get_or_of w.counts t known.element-value-2.value hv in
+    let ts = tally_take_suc W known.loop-i.i t w known.element-workers.is in
+    let ie : known.i.result ≡ suc known.loop-i.i = omega (known.i.is) in
+    let ti : tally (take known.i.result W) t ≡ tally (take (suc known.loop-i.i) W) t = ap (λ n. tally (take n W) t) ie in
+    ( omega (known.i.is, known.loop-i-test.is, known.len-parts.ensures.value, inv.0)
+    , omega (inv.1, known.sum.is, known.ranges-value.value, known.i.is)
+    , inv.2
+    , λ a x lt h. omega (inv.3 a x lt h, known.sum.is)
+    , inv.4
+    , inv.5
+    , λ a h. omega (inv.6 a h, ts, g, ti, known.sum.is) )
+
+pub bins-bin-loop-t-preserved {𝓁} : needs.bins-bin-loop-t-preserved-goal {𝓁}
+bins-bin-loop-t-preserved known =
+    let tinv = known.loop-t.invariant in
+    let inv = known.loop-i.invariant in
+    let W = known.args.workers.old in
+    let t = known.loop-t.t in
+    let St = known.borrow-deref_mut.new in
+    let d = known.deref_mut.ensures in
+    let e1 : t + 1 ≡ known.t.result = sym known.t.is in
+    let e2 : t ≡ known.t.result - 1 = omega (known.t.is) in
+    let all : known.loop-i.i ≡ length W = omega (inv.0, known.loop-i-test.is, known.len-parts.ensures.value) in
+    let ta : tally (take known.loop-i.i W) t ≡ tally W t = ap (λ n. tally (take n W) t) all ∙ tally_take_all W t in
+    ( omega (known.t.is, known.loop-t-test.is)
+    , ap length (sym d.after ∙ known.end-value) ∙ length-set known.deref_mut.result.old t known.loop-t.sum
+        ∙ ap length d.before ∙ tinv.1
+    , subst (Rising St) e1 inv.2
+    , subst (λ n. Below St n known.loop-i.sum) e1 inv.3
+    , λ _. inv.4
+    , λ z. absurd (omega (z, known.t.is))
+    , subst (Steps St W) e2 inv.5
+    , subst (λ n. (a : ℕ) → 0 < known.t.result → get_elem? St n ≡ some a → a + tally W n ≡ known.loop-i.sum) e2
+        (λ a _ h. omega (inv.6 a h, ta)) )
+
 pub bins-bin-loop-i-init {𝓁} : needs.bins-bin-loop-i-init-goal {𝓁}
 bins-bin-loop-i-init known =
     let inv = known.loop-t.invariant in
@@ -278,7 +379,16 @@ bins-bin-loop-i-init known =
     , omega (known.if-sum.is)
     , subst (λ l. Rising l (known.loop-t.t + 1)) (sym is) (rising_set _ _ _ inv.2 inv.3)
     , subst (λ l. Below l (known.loop-t.t + 1) known.loop-t.sum) (sym is) (below_set _ _ _ inv.3)
-    , subst (λ l. get_elem? l 0 ≡ some 0) (sym is) (zero_set _ known.tiles.result _ _ inv.1 inv.4 inv.5) )
+    , subst (λ l. get_elem? l 0 ≡ some 0) (sym is) (zero_set _ known.tiles.result _ _ inv.1 inv.4 inv.5)
+    , subst (λ l. Steps l known.args.workers.old known.loop-t.t) (sym is)
+        (steps_set known.loop-t.starts known.args.workers.old known.loop-t.t known.loop-t.sum inv.6 inv.7)
+    , λ a h.
+        let h' : get_elem? (set known.loop-t.starts known.loop-t.t known.loop-t.sum) known.loop-t.t ≡ some a =
+          ap (λ l. get_elem? l known.loop-t.t) (sym is) ∙ h in
+        let z : tally (take 0 known.args.workers.old) known.loop-t.t ≡ 0 = refl in
+        elim (at_set known.loop-t.starts known.loop-t.t known.loop-t.t known.loop-t.sum h') [
+          inl same ↦ omega (same.1, z)
+        | inr other ↦ absurd (other.0 refl) ] )
 
 pub bins-bin-loop-i-2-init {𝓁} : needs.bins-bin-loop-i-2-init-goal {𝓁}
 bins-bin-loop-i-2-init known =
@@ -306,7 +416,13 @@ bins-bin-loop-i-2-init known =
         ( zero_set known.loop-t.starts known.tiles.result known.tiles.result known.loop-t.sum inv.1 z0 z1
         , subst (λ v. get_elem? (set known.loop-t.starts known.tiles.result known.loop-t.sum) known.tiles.result ≡ some v)
             tot (at_set_same known.loop-t.starts known.tiles.result known.loop-t.sum below) )
-    , known.requires.counted.0 )
+    , known.requires.counted.0
+    , subst (λ l. Steps l known.args.workers.old known.tiles.result) (sym is)
+        (steps_set known.loop-t.starts known.args.workers.old known.tiles.result known.loop-t.sum
+          (subst (λ n. Steps known.loop-t.starts known.args.workers.old (n - 1)) t_is inv.6)
+          (subst (λ n. (a : ℕ) → 0 < n → get_elem? known.loop-t.starts (n - 1) ≡ some a
+              → a + tally known.args.workers.old (n - 1) ≡ known.loop-t.sum) t_is inv.7))
+    , λ e. grind_qf )
 
 -- A band's first start is at most its last.
 pub bins-bin-overflow_sub-out {𝓁} : needs.bins-bin-overflow_sub-out-goal {𝓁}
@@ -352,6 +468,126 @@ bins-bin-take-out-requires known =
     let left : length known.loop-ws.rest.old + known.element-value-3.value ≡ known.total.result =
       inv.5 w known.element-value-3.value at0 h3 in
     omega (top, left)
+
+-- ---- The bands' runs, one after another, are `list[..total]` as it will end.
+
+app_nil_n : (l : List ℕ) → l ++ [] ≡ l
+app_nil_n [] = refl
+app_nil_n (x ∷ l) = ap (λ r. x ∷ r) (app_nil_n l)
+
+app_assoc_n : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+app_assoc_n [] b c = refl
+app_assoc_n (x ∷ a) b c = ap (λ r. x ∷ r) (app_assoc_n a b c)
+
+outs_snoc : (bs : List Band-Value) (x : Band-Value) → outs (bs ++ [ x ]) ≡ outs bs ++ x.out.new
+outs_snoc [] x = app_nil_n x.out.new
+outs_snoc (b ∷ r) x = ap (λ l. b.out.new ++ l) (outs_snoc r x) ∙ sym (app_assoc_n b.out.new (outs r) x.out.new)
+
+-- For `bin`'s stage: a run of L from a that has M's elements at a + j is M.
+run_is : (L M : List ℕ) (a : ℕ)
+    → ((j x : ℕ) → get_elem? M j ≡ some x → get_elem? L (a + j) ≡ some x)
+    → take (length M) (drop a L) ≡ M
+run_is L M a at = same_elements (take (length M) (drop a L)) M λ i.
+    elim (decide_lt i (length M)) [
+      inl lt ↦
+        let pr = has_some M i lt in
+        at_take (drop a L) (length M) i lt ∙ get_drop L a i ∙ at i pr.0 pr.1 ∙ sym pr.1
+    | inr ge ↦
+        get_elem?-eq-none (take (length M) (drop a L)) (omega (length-take (length M) (drop a L), ge))
+        ∙ sym (get_elem?-eq-none M ge) ]
+
+-- Band p's run is in `outs` from the length of the runs before it.
+outs_at : (bands : List Band-Value) (p : ℕ) (b : Band-Value) → get_elem? bands p ≡ some b
+    → (i x : ℕ) → get_elem? b.out.new i ≡ some x
+    → get_elem? (outs bands) (length (outs (take p bands)) + i) ≡ some x
+unfolding get_elem? take
+outs_at [] p b h i x hx = absurd (omega (at_bound [] p h))
+outs_at (c ∷ r) zero b h i x hx =
+    let cb : c ≡ b = some-injective c b h in
+    let hc : get_elem? c.out.new i ≡ some x = subst (λ y. get_elem? y.out.new i ≡ some x) (sym cb) hx in
+    let z : 0 + i ≡ i = omega tt in
+    ap (get_elem? (outs (c ∷ r))) z ∙ at_front c.out.new (outs r) i (at_bound c.out.new i hc) ∙ hc
+outs_at (c ∷ r) (suc p) b h i x hx =
+    let k : length (outs (take (suc p) (c ∷ r))) + i ≡ length c.out.new + (length (outs (take p r)) + i) =
+      omega (length-append c.out.new (outs (take p r))) in
+    ap (get_elem? (outs (c ∷ r))) k
+    ∙ at_back c.out.new (outs r) (length c.out.new + (length (outs (take p r)) + i)) (length (outs (take p r)) + i) refl
+    ∙ outs_at r p b h i x hx
+
+-- A tile of band p: where the band wrote its ids, from its start a less `first`, the whole
+-- list, which begins with the bands' runs, has them from a.
+tile_run : (L R M : List ℕ) (bands : List Band-Value) (p a : ℕ) (bd : Band-Value)
+    → L ≡ outs bands ++ R
+    → get_elem? bands p ≡ some bd
+    → length (outs (take p bands)) ≡ bd.first
+    → bd.first ≤ a
+    → ((j x : ℕ) → get_elem? M j ≡ some x → get_elem? bd.out.new (a - bd.first + j) ≡ some x)
+    → take (length M) (drop a L) ≡ M
+tile_run L R M bands p a bd whole hp off le wrote = run_is L M a λ j x h.
+    let k : length (outs (take p bands)) + (a - bd.first + j) ≡ a + j = omega (off, le) in
+    let inside : get_elem? (outs bands) (a + j) ≡ some x =
+      sym (ap (get_elem? (outs bands)) k) ∙ outs_at bands p bd hp (a - bd.first + j) x (wrote j x h) in
+    ap (λ l. get_elem? l (a + j)) whole ∙ at_front (outs bands) R (a + j) (at_bound (outs bands) (a + j) inside) ∙ inside
+
+take_app_le : (bs ys : List Band-Value) (p : ℕ) → p ≤ length bs → take p (bs ++ ys) ≡ take p bs
+take_app_le [] ys zero le = refl
+take_app_le [] ys (suc p) le = absurd (omega (le))
+take_app_le (b ∷ r) ys zero le = refl
+take_app_le (b ∷ r) ys (suc p) le = ap (λ l. b ∷ l) (take_app_le r ys p (omega (le)))
+
+take_self : (bs : List Band-Value) → take (length bs) bs ≡ bs
+take_self [] = refl
+take_self (b ∷ r) = ap (λ l. b ∷ l) (take_self r)
+
+-- `resize` to a longer length leaves the list that long.
+grown : (count : ℕ) (old new : List ℕ)
+    → Appends (or_itself Equal) (take count old) (replicate (count - length old) 0) new
+    → length old < count → length new ≡ count
+grown count old new appended lt =
+    let clones : appended.0 ≡ replicate (count - length old) 0 =
+      all_equal {R = or_itself Equal} (λ o c h. elim h [ inl e ↦ e | inr e ↦ e ])
+        (replicate (count - length old) 0) appended.0 appended.1 in
+    let whole : new ≡ take count old ++ replicate (count - length old) 0 =
+      appended.2 ∙ ap (λ c. take count old ++ c) clones in
+    omega (ap length whole ∙ length-append (take count old) (replicate {A = ℕ} (count - length old) 0), length-take count old, length-replicate {A = ℕ} (count - length old) 0, lt)
+
+pub bins-bin-loop-ws-init {𝓁} : needs.bins-bin-loop-ws-init-goal {𝓁}
+bins-bin-loop-ws-init known =
+    let inv = known.loop-i-2.invariant in
+    let wsq : known.index-ws.result.old ≡ known.loop-i-2.workers = ap (λ r. r.old) known.index-ws.ensures.value in
+    let ip : known.loop-i-2.i ≡ known.len-parts.result = omega (inv.0, known.loop-i-2-test.is) in
+    let i0 : 0 < known.loop-i-2.i = omega (ip, known.len-parts.ensures.value, known.requires.parts.0) in
+    let room : known.total.result ≤ length known.if-len-total.list = elim known.if-len-total.branch [
+        inl way ↦
+          let g = grown known.total.result known.args.list.old way.borrow-resize-then-len-total.new
+            way.resize-then-len-total.ensures.value (omega (way.if-len-total.is, known.len.ensures.value)) in
+          omega (ap length way.list-is, g)
+      | inr way ↦ omega (ap length way.list-is, way.if-len-total.is, known.len.ensures.value) ] in
+    let rl : length known.index-rest.result.old ≡ known.total.result =
+      ap length known.index-rest.ensures.value.0
+      ∙ length-take_of_le known.total.result _ (omega (room, ap length known.deref_mut-3.ensures.before)) in
+    ( grind_qf, grind_qf, grind_qf, grind_qf, grind_qf
+    , λ w s h0 hs.
+        let z : w.at ≡ 0 = inv.5.1 w i0 (sym (ap (λ l. get_elem? l 0) wsq) ∙ h0) in
+        let k : w.at * known.args.columns_count ≡ 0 = ap (λ a. a * known.args.columns_count) z ∙ zero-mul known.args.columns_count in
+        let hs0 : get_elem? known.borrow-deref_mut-2.new 0 ≡ some s =
+          subst (λ j. get_elem? known.borrow-deref_mut-2.new j ≡ some s) k hs in
+        let s0 : s ≡ 0 = some-injective s 0 (sym hs0 ∙ inv.6.0) in
+        omega (rl, s0)
+    , grind_qf
+    , grind_qf, grind_qf, grind_qf, grind_qf, grind_qf
+    , λ j w e h.
+        let r : known.loop-i-2.row ≡ known.args.rows_count = inv.9 ip in
+        let hj : get_elem? known.loop-i-2.workers j ≡ some w = sym (ap (λ l. get_elem? l j) wsq) ∙ h in
+        let ji : j + 1 ≡ known.loop-i-2.i =
+          omega (e, ip, known.len-parts.ensures.value, known.loop-i-2.workers-keeps_length, ap length wsq) in
+        omega ((inv.5.2 j w ji hj).0, r)
+    , λ ty lt hw.
+        let len : 0 < length known.loop-i-2.workers =
+          omega (known.loop-i-2.workers-keeps_length, known.requires.parts.0) in
+        let pr = has_some known.loop-i-2.workers 0 len in
+        let z : pr.0.at ≡ 0 = inv.5.1 pr.0 i0 pr.1 in
+        absurd (omega (hw pr.0 (ap (λ l. get_elem? l 0) wsq ∙ pr.1), z)) )
 
 pub bins-bin-loop-ws-preserved {𝓁} : needs.bins-bin-loop-ws-preserved-goal {𝓁}
 bins-bin-loop-ws-preserved known =
@@ -403,8 +639,88 @@ bins-bin-loop-ws-preserved known =
           inl was ↦ inv.6 p a was
         | inr new ↦ ( omega (ap (λ x. x.worker.old.at) new, b.0), omega (ap (λ x. x.worker.old.count) new, b.1)
             , omega (ap (λ x. length x.worker.old.counts) new, inv.7 0 w at0)
-            , subst (λ x. get_elem? known.borrow-deref_mut-2.new (x.worker.old.at * cols) ≡ some x.first) (sym new) h3 ) ]
-    , λ j v h. inv.7 (j + 1) v (shifted ws.old nws j v t.back h) )
+            , subst (λ x. get_elem? known.borrow-deref_mut-2.new (x.worker.old.at * cols) ≡ some x.first) (sym new) h3
+            , subst (λ x. (s : ℕ) → get_elem? known.borrow-deref_mut-2.new (max x.worker.old.at x.worker.old.count * cols) ≡ some s
+                  → x.first + length x.out.old ≡ s) (sym new)
+                (λ s hs.
+                  let me : max w.at w.count * cols ≡ known.max.result * cols = ap (λ r. r * cols) (omega (known.max.ensures.value)) in
+                  let hs4 : get_elem? known.borrow-deref_mut-2.new (known.max.result * cols) ≡ some s =
+                    subst (λ k. get_elem? known.borrow-deref_mut-2.new k ≡ some s) me hs in
+                  let eq : s ≡ known.element-value-4.value = some-injective s known.element-value-4.value (sym hs4 ∙ h4) in
+                  omega (eq, took, rises)) ) ]
+    , λ j v h. inv.7 (j + 1) v (shifted ws.old nws j v t.back h)
+    , inv.8
+    , let x : Band-Value = record { worker = record { old = known.element-value-2.value; new = known.borrow-worker.new };
+          out = record { old = known.take-out.result.old; new = known.borrow-push-2.new }; first = known.element-value-3.value } in
+      let pv : known.borrow-push-3.new ≡ known.loop-ws.bands ++ [ x ] = known.push.ensures.value in
+      let wb : known.loop-ws.rest.new ≡ known.take-out.result.new ++ known.borrow-take-2.new.new = known.take-out.ensures.writes_back in
+      inv.9 ∙ ap (λ l. outs known.loop-ws.bands ++ l) (wb ∙ ap (λ l. l ++ known.borrow-take-2.new.new) known.end-out)
+        ∙ sym (app_assoc_n (outs known.loop-ws.bands) known.borrow-push-2.new known.borrow-take-2.new.new)
+        ∙ ap (λ l. l ++ known.borrow-take-2.new.new) (sym (outs_snoc known.loop-ws.bands x))
+        ∙ ap (λ bs. outs bs ++ known.borrow-take-2.new.new) (sym pv)
+    , λ p a h.
+        let x : Band-Value = record { worker = record { old = known.element-value-2.value; new = known.borrow-worker.new };
+            out = record { old = known.take-out.result.old; new = known.borrow-push-2.new }; first = known.element-value-3.value } in
+        let bands = known.loop-ws.bands in
+        let pv : known.borrow-push-3.new ≡ bands ++ [ x ] = known.push.ensures.value in
+        let h' : get_elem? (bands ++ [ x ]) p ≡ some a = ap (λ l. get_elem? l p) (sym pv) ∙ h in
+        let tq : take p known.borrow-push-3.new ≡ take p (bands ++ [ x ]) = ap (take p) pv in
+        elim (decide_lt p (length bands)) [
+          inl lt ↦
+            let ha : get_elem? bands p ≡ some a = sym (at_front bands [ x ] p lt) ∙ h' in
+            ap (λ l. length (outs l)) (tq ∙ take_app_le bands [ x ] p (omega (lt))) ∙ inv.10 p a ha
+        | inr ge ↦
+            let ax : a ≡ x = elim (in_snoc bands x p h') [
+                inl was ↦ absurd (omega (at_bound bands p was, ge))
+              | inr e ↦ e ] in
+            let pe : p ≡ length bands = omega (ge, at_bound _ p h', length-append bands [ x ]) in
+            let tk : take p known.borrow-push-3.new ≡ bands =
+              tq ∙ ap (λ n. take n (bands ++ [ x ])) pe ∙ take_app_le bands [ x ] (length bands) (omega tt) ∙ take_self bands in
+            ap (λ l. length (outs l)) tk ∙ inv.11 w known.element-value-3.value at0 h3 ∙ sym (ap (λ y. y.first) ax) ]
+    , λ v s hv hs.
+        let x : Band-Value = record { worker = record { old = known.element-value-2.value; new = known.borrow-worker.new };
+            out = record { old = known.take-out.result.old; new = known.borrow-push-2.new }; first = known.element-value-3.value } in
+        let pv : known.borrow-push-3.new ≡ known.loop-ws.bands ++ [ x ] = known.push.ensures.value in
+        let hv1 : get_elem? ws.old (0 + 1) ≡ some v = shifted ws.old nws 0 v t.back hv in
+        let two : 0 + 1 < length ws.old = omega (at_bound nws 0 hv, n) in
+        let c = inv.2 0 w v two at0 hv1 in
+        let same : v.at * cols ≡ known.max.result * cols = ap (λ r. r * cols) (c.0 ∙ sym mx) in
+        let hs4 : get_elem? known.borrow-deref_mut-2.new (known.max.result * cols) ≡ some s =
+          subst (λ k. get_elem? known.borrow-deref_mut-2.new k ≡ some s) same hs in
+        let eq : s ≡ known.element-value-4.value = some-injective s known.element-value-4.value (sym hs4 ∙ h4) in
+        let lo : length (outs known.borrow-push-3.new) ≡ length (outs known.loop-ws.bands) + length known.borrow-push-2.new =
+          ap (λ bs. length (outs bs)) pv ∙ ap length (outs_snoc known.loop-ws.bands x) ∙ length-append _ _ in
+        omega (lo, eq, inv.11 w known.element-value-3.value at0 h3, known.borrow-push-2.length,
+          known.take-out.ensures.lengths.0, rises)
+    , λ j v e h. inv.12 (j + 1) v (omega (e, n)) (shifted ws.old nws j v t.back h)
+    , λ ty lt hv.
+        let x : Band-Value = record { worker = record { old = known.element-value-2.value; new = known.borrow-worker.new };
+            out = record { old = known.take-out.result.old; new = known.borrow-push-2.new }; first = known.element-value-3.value } in
+        let bands = known.loop-ws.bands in
+        let pv : known.borrow-push-3.new ≡ bands ++ [ x ] = known.push.ensures.value in
+        elim (decide_lt ty w.at) [
+          inl below ↦
+            let old = inv.13 ty lt (λ w' h'. let ww : w' ≡ w = some-injective w' w (sym h' ∙ at0) in
+                subst (λ u. ty < u.at) (sym ww) below) in
+            let p = old.0 in
+            let ha : get_elem? bands p ≡ some old.1 = old.2 in
+            ( p, old.1
+            , ap (λ l. get_elem? l p) pv ∙ at_front bands [ x ] p (at_bound bands p ha) ∙ ha
+            , old.3, old.4 )
+        | inr above ↦
+            let top : ty < w.count =
+              elim (decide_lt 0 (length nws)) [
+                inl some_left ↦
+                  let pr = has_some nws 0 some_left in
+                  let hv1 : get_elem? ws.old (0 + 1) ≡ some pr.0 = shifted ws.old nws 0 pr.0 t.back pr.1 in
+                  let c = inv.2 0 w pr.0 (omega (some_left, n)) at0 hv1 in
+                  omega (hv pr.0 pr.1, c.0)
+              | inr none_left ↦
+                  let last : w.count ≡ known.args.rows_count = inv.12 0 w (omega (none_left, n)) at0 in
+                  omega (lt, last) ] in
+            ( length bands, x
+            , ap (λ l. get_elem? l (length bands)) pv ∙ at_back bands [ x ] (length bands) 0 (omega tt)
+            , above, top ) ] )
 
 -- ---- The binning closure, told its band's rows (`fits`), starts (`starts`) and boxes (`boxed`).
 
@@ -481,7 +797,12 @@ bins-bin-closure-1-Fn-call-in_bounds-value-4 known =
       ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
       ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
     let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
-    let tx_lt : known.loop-tx-2.tx < cols = omega (known.loop-tx-2-test.is, same, got.4, b.1) in
+    let m16 : bit_and known.element-rows.value 65535 ≡ known.element-rows.value % 2 ^ 16 =
+      bit_and-two-pow-sub-one 16 known.element-rows.value in
+    let sm : known.element-rows.value % 2 ^ 16 ≡ got.1 % 2 ^ 16 = ap (λ t. t % 2 ^ 16) same in
+    let sd : known.element-rows.value / 2 ^ 16 ≡ got.1 / 2 ^ 16 = ap (λ t. t / 2 ^ 16) same in
+    let inv = known.loop-tx-2.invariant in
+    let tx_lt : known.loop-tx-2.tx < cols = omega (known.loop-tx-2-test.is, sd, (got.4 (omega (inv.1, known.tx.is, m16, sm, known.loop-tx-2-test.is, sd))).1, b.1) in
     let ty_lt : ty + 1 ≤ n = omega (known.loop-ty-2-test.is, known.min.ensures.value, known.if-r0-r1.is) in
     let m : (ty + 1) * cols ≤ n * cols = mul-le-mul_right cols ty_lt in
     let e : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
@@ -492,6 +813,836 @@ pub bins-bin-closure-1-Fn-call-in_bounds-value-5 {𝓁} : needs.bins-bin-closure
 bins-bin-closure-1-Fn-call-in_bounds-value-5 known =
     omega (at_bound known.deref-slot-2.result.now _ known.element-value.is, ap length known.deref-slot-2.ensures.value,
       ap length known.deref_mut-2.ensures.before)
+
+
+-- ---- The binning closure's counts: tile t's count is its start less `first`, plus the ids of
+-- the places so far that meet it (NOTES.md, ninth part).
+
+-- A place meets no tile outside its rows …
+meets_row_out : (R : List (List ℕ)) (p : project-Place) (tx ty : ℕ) → (ty < p.y0) ⊎ (p.y1 < ty)
+    → meets R p tx ty ≡ false
+meets_row_out R p tx ty h = elim h [
+    inl lt ↦ let f : leb p.y0 ty ≡ false = (leb-eq-false_iff p.y0 ty).1 lt in grind (f)
+  | inr gt ↦ let f : leb ty p.y1 ≡ false = (leb-eq-false_iff ty p.y1).1 gt in grind (f) ]
+
+-- … or its columns.
+meets_col_out : (R : List (List ℕ)) (p : project-Place) (tx ty : ℕ) → (tx < p.x0) ⊎ (p.x1 < tx)
+    → meets R p tx ty ≡ false
+meets_col_out R p tx ty h = elim h [
+    inl lt ↦ let f : leb p.x0 tx ≡ false = (leb-eq-false_iff p.x0 tx).1 lt in grind (f)
+  | inr gt ↦ let f : leb tx p.x1 ≡ false = (leb-eq-false_iff tx p.x1).1 gt in grind (f) ]
+
+-- A box one tile wide or high meets each of its tiles.
+meets_thin : (R : List (List ℕ)) (p : project-Place) (tx ty : ℕ) → p.x0 ≤ tx → tx ≤ p.x1 → p.y0 ≤ ty → ty ≤ p.y1
+    → (p.x1 ≤ p.x0) ⊎ (p.y1 ≤ p.y0) → meets R p tx ty ≡ true
+meets_thin R p tx ty a b c d h =
+    let fa : leb p.x0 tx ≡ true = (leb-eq-true_iff p.x0 tx).1 a in
+    let fb : leb tx p.x1 ≡ true = (leb-eq-true_iff tx p.x1).1 b in
+    let fc : leb p.y0 ty ≡ true = (leb-eq-true_iff p.y0 ty).1 c in
+    let fd : leb ty p.y1 ≡ true = (leb-eq-true_iff ty p.y1).1 d in
+    elim h [
+      inl x ↦ let fx : leb p.x1 p.x0 ≡ true = (leb-eq-true_iff p.x1 p.x0).1 x in grind (fa, fb, fc, fd, fx)
+    | inr y ↦ let fy : leb p.y1 p.y0 ≡ true = (leb-eq-true_iff p.y1 p.y0).1 y in grind (fa, fb, fc, fd, fy) ]
+
+-- A wider box meets tile (tx, ty) of its rows when tx is inside the row's range.
+meets_wide : (R : List (List ℕ)) (p : project-Place) (tx ty row range : ℕ) → p.x0 < p.x1 → p.y0 < p.y1
+    → p.y0 ≤ ty → ty ≤ p.y1 → (rows : List ℕ) → get_elem? R (p.at / 2 ^ 28) ≡ some rows
+    → get_elem? rows (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some range
+    → (range % 2 ^ 16 ≤ range / 2 ^ 16 → (p.x0 ≤ range % 2 ^ 16) × (range / 2 ^ 16 ≤ p.x1))
+    → (range % 2 ^ 16 ≤ tx → tx ≤ range / 2 ^ 16 → meets R p tx ty ≡ true)
+      × ((tx < range % 2 ^ 16) ⊎ (range / 2 ^ 16 < tx) → meets R p tx ty ≡ false)
+meets_wide R p tx ty row range xs ys c d rows hr hg lh =
+    let fc : leb p.y0 ty ≡ true = (leb-eq-true_iff p.y0 ty).1 c in
+    let fd : leb ty p.y1 ≡ true = (leb-eq-true_iff ty p.y1).1 d in
+    let fx : leb p.x1 p.x0 ≡ false = (leb-eq-false_iff p.x1 p.x0).1 xs in
+    let fy : leb p.y1 p.y0 ≡ false = (leb-eq-false_iff p.y1 p.y0).1 ys in
+    let cr : columns (get_elem? R (p.at / 2 ^ 28)) (p.at % 2 ^ 28 + (ty - p.y0)) tx
+        ≡ within (some range) tx = ap (λ o. columns o (p.at % 2 ^ 28 + (ty - p.y0)) tx) hr ∙ ap (λ o. within o tx) hg in
+    ( λ a b.
+        let lo : p.x0 ≤ range % 2 ^ 16 = (lh (omega (a, b))).0 in
+        let hi : range / 2 ^ 16 ≤ p.x1 = (lh (omega (a, b))).1 in
+        let fa : leb p.x0 tx ≡ true = (leb-eq-true_iff p.x0 tx).1 (omega (lo, a)) in
+        let fb : leb tx p.x1 ≡ true = (leb-eq-true_iff tx p.x1).1 (omega (hi, b)) in
+        let wa : leb (range % 2 ^ 16) tx ≡ true = (leb-eq-true_iff (range % 2 ^ 16) tx).1 a in
+        let wb : leb tx (range / 2 ^ 16) ≡ true = (leb-eq-true_iff tx (range / 2 ^ 16)).1 b in
+        grind (fa, fb, fc, fd, fx, fy, cr, wa, wb)
+    , λ h. elim h [
+        inl l ↦
+          let wa : leb (range % 2 ^ 16) tx ≡ false = (leb-eq-false_iff (range % 2 ^ 16) tx).1 l in
+          grind (fc, fd, fx, fy, cr, wa)
+      | inr g ↦
+          let wb : leb tx (range / 2 ^ 16) ≡ false = (leb-eq-false_iff tx (range / 2 ^ 16)).1 g in
+          grind (fc, fd, fx, fy, cr, wb) ] )
+
+-- A one-id list, or none.
+len_cond : (b : Bool) (x : ℕ) → length (cond b [ x ] []) ≡ cond b 1 0
+len_cond true x = refl
+len_cond false x = refl
+
+-- Place k more: a tile's count of ids gains 1 if place k meets it.
+listed_suc : (R : List (List ℕ)) (Pl : List project-Place) (k : ℕ) (p : project-Place) (tx ty : ℕ)
+    → get_elem? Pl k ≡ some p
+    → length (listed R (take (suc k) Pl) tx ty) ≡ length (listed R (take k Pl) tx ty) + cond (meets R p tx ty) 1 0
+listed_suc R Pl k p tx ty h =
+    ap length (listed_take_suc R Pl k p tx ty h) ∙ length-append _ _ ∙ ap (λ n. length (listed R (take k Pl) tx ty) + n) (len_cond _ _)
+
+-- ---- The binning closure's ids: tile t's ids so far are in `out` from its start less `first`.
+
+-- A one-id list, or none, read.
+cond_one : (b : Bool) (v i x : ℕ) → get_elem? (cond b [ v ] []) i ≡ some x → (b ≡ true) × (i ≡ 0) × (x ≡ v)
+cond_one true v zero x h = (refl, refl, grind only h)
+cond_one true v (suc i) x h = absurd (grind only h)
+cond_one false v i x h = absurd (grind only h)
+
+-- Place k more: each tile that it meets has its id next.
+seg_next : (R : List (List ℕ)) (Pl : List project-Place) (p : project-Place) (cols r0 r1 first k : ℕ) (St O : List ℕ)
+    → get_elem? Pl k ≡ some p → Seg0 R Pl cols r0 r1 first k St O
+    → ((tx ty a : ℕ) → tx < cols → r0 ≤ ty → ty < r1 → get_elem? St (ty * cols + tx) ≡ some a
+        → meets R p tx ty ≡ true → get_elem? O (a - first + length (listed R (take k Pl) tx ty)) ≡ some p.id)
+    → Seg0 R Pl cols r0 r1 first (suc k) St O
+seg_next R Pl p cols r0 r1 first k St O hp sg last tx ty a j x ltx lo hi ha hj =
+    let e = listed_take_suc R Pl k p tx ty hp in
+    let hj' : get_elem? (listed R (take k Pl) tx ty ++ cond (meets R p tx ty) [ p.id ] []) j ≡ some x =
+      ap (λ l. get_elem? l j) (sym e) ∙ hj in
+    elim (decide_lt j (length (listed R (take k Pl) tx ty))) [
+      inl lt ↦ sg tx ty a j x ltx lo hi ha (sym (at_front _ _ j lt) ∙ hj')
+    | inr ge ↦
+        let c = cond_one (meets R p tx ty) p.id (j - length (listed R (take k Pl) tx ty)) x
+          (sym (at_back _ _ j (j - length (listed R (take k Pl) tx ty)) (omega (ge))) ∙ hj') in
+        let jj : a - first + length (listed R (take k Pl) tx ty) ≡ a - first + j = omega (ge, c.1) in
+        subst (λ w. get_elem? O (a - first + j) ≡ some w) (sym c.2)
+          (sym (ap (get_elem? O) jj) ∙ last tx ty a ltx lo hi ha c.0) ]
+
+-- Two tiles' runs do not meet: the starts rise.
+apart : (St : List ℕ) (n first i i' a a' b b' j j' : ℕ)
+    → ((t u x y : ℕ) → t ≤ u → u ≤ n → get_elem? St t ≡ some x → get_elem? St u ≡ some y → x ≤ y)
+    → i + 1 ≤ n → i' + 1 ≤ n → ¬ (i ≡ i')
+    → get_elem? St i ≡ some a → get_elem? St (i + 1) ≡ some b → get_elem? St i' ≡ some a' → get_elem? St (i' + 1) ≡ some b'
+    → first ≤ a → first ≤ a' → a + j < b → a' + j' < b'
+    → ¬ (a - first + j ≡ a' - first + j')
+apart St n first i i' a a' b b' j j' rise li li' ne ha hb ha' hb' fa fa' ja ja' =
+    elim (decide_lt i i') [
+      inl lt ↦ let r = rise (i + 1) i' b a' (omega (lt)) (omega (li')) hb ha' in λ e. omega (r, e, fa, fa', ja)
+    | inr ge ↦ let r = rise (i' + 1) i b' a (omega (ge, ne)) (omega (li)) hb' ha in λ e. omega (r, e, fa, fa', ja') ]
+
+-- A tile of the band is below its last.
+tile_lt : (cols r1 x y : ℕ) → x < cols → y < r1 → y * cols + x + 1 ≤ r1 * cols
+tile_lt cols r1 x y lx ly =
+    let m : (y + 1) * cols ≤ r1 * cols = mul-le-mul_right cols (omega (ly)) in
+    let e : (y + 1) * cols ≡ y * cols + 1 * cols = add-mul y 1 cols in
+    omega (m, e, lx)
+
+-- A tile in an earlier row, or earlier in the row, is earlier.
+tile_before : (cols x y x0 y0 : ℕ) → x < cols → (y < y0) ⊎ ((y ≡ y0) × (x < x0)) → y * cols + x < y0 * cols + x0
+tile_before cols x y x0 y0 lx h = elim h [
+    inl l ↦ let m : (y + 1) * cols ≤ y0 * cols = mul-le-mul_right cols (omega (l)) in
+      let e : (y + 1) * cols ≡ y * cols + 1 * cols = add-mul y 1 cols in omega (m, e, lx)
+  | inr r ↦ let m : y * cols ≡ y0 * cols = ap (λ t. t * cols) r.0 in omega (m, r.1) ]
+
+-- One step of a row's loop: place p's id goes to tile (tx0, ty)'s next slot v.
+seg_step : (R : List (List ℕ)) (Pl : List project-Place) (p : project-Place) (cols r0 r1 first k ty tx0 tx1 a0 v : ℕ)
+    (St O O' : List ℕ) → tx0 < cols → r0 ≤ ty → ty < r1 → tx1 ≡ tx0 + 1
+    → get_elem? St (ty * cols + tx0) ≡ some a0 → v + first ≡ a0 + length (listed R (take k Pl) tx0 ty)
+    → meets R p tx0 ty ≡ true → get_elem? Pl k ≡ some p → v < length O → O' ≡ set O v p.id
+    → ((x y a : ℕ) → x < cols → r0 ≤ y → y < r1 → get_elem? St (y * cols + x) ≡ some a
+        → (b : ℕ) × (get_elem? St (y * cols + x + 1) ≡ some b) × (a + length (listed R Pl x y) ≡ b) × (first ≤ a))
+    → ((t u x y : ℕ) → t ≤ u → u ≤ r1 * cols → get_elem? St t ≡ some x → get_elem? St u ≡ some y → x ≤ y)
+    → SegB R Pl cols r0 r1 first k St O p (λ x y. (y < ty) ⊎ ((y ≡ ty) × (x < tx0)))
+    → SegB R Pl cols r0 r1 first k St O' p (λ x y. (y < ty) ⊎ ((y ≡ ty) × (x < tx1)))
+seg_step R Pl p cols r0 r1 first k ty tx0 tx1 a0 v St O O' htx lo0 hi0 h1 ha0 hv mt hp vlen hO info rise sb =
+    let i0 = ty * cols + tx0 in
+    let in0 = info tx0 ty a0 htx lo0 hi0 ha0 in
+    let z : ◌≡◌ {A = ℕ} (cond (meets R p tx0 ty) 1 0) 1 = ap (λ t. cond t 1 0) mt in
+    let s0 : length (listed R (take k Pl) tx0 ty) + 1 ≤ length (listed R Pl tx0 ty) =
+      omega (listed_suc R Pl k p tx0 ty hp, z, listed_take_le R Pl (suc k) tx0 ty) in
+    let other : (x y a j : ℕ) → x < cols → r0 ≤ y → y < r1 → get_elem? St (y * cols + x) ≡ some a
+        → ¬ (y * cols + x ≡ i0) → j < length (listed R Pl x y) → ¬ (a - first + j ≡ v) =
+      λ x y a j lx ly hy ha ne jl.
+        let inx = info x y a lx ly hy ha in
+        let ap0 = apart St (r1 * cols) first (y * cols + x) i0 a a0 inx.0 in0.0 j (length (listed R (take k Pl) tx0 ty)) rise
+          (tile_lt cols r1 x y lx hy) (tile_lt cols r1 tx0 ty htx hi0) ne ha inx.1 ha0 in0.1 inx.3 in0.3
+          (omega (jl, inx.2)) (omega (s0, in0.2)) in
+        λ e. ap0 (omega (e, hv, in0.3)) in
+    let same_tile : (x y a : ℕ) → x < cols → get_elem? St (y * cols + x) ≡ some a → y * cols + x ≡ i0
+        → (a ≡ a0) × (length (listed R (take k Pl) x y) ≡ length (listed R (take k Pl) tx0 ty)) =
+      λ x y a lx ha e.
+        let ix = tile_index cols y x ty tx0 lx htx e in
+        ( some-injective _ _ (sym ha ∙ ap (get_elem? St) e ∙ ha0)
+        , ap (λ t. length (listed R (take k Pl) t y)) ix.1 ∙ ap (λ t. length (listed R (take k Pl) tx0 t)) ix.0 ) in
+    ( λ x y a j xv lx ly hy ha hj.
+        let old = sb.0 x y a j xv lx ly hy ha hj in
+        let jl : j < length (listed R (take k Pl) x y) = at_bound _ j hj in
+        let ne : ¬ (a - first + j ≡ v) = elim (same_or_not (y * cols + x) i0) [
+            inl e ↦ let st = same_tile x y a lx ha e in λ q. omega (q, st.0, st.1, jl, hv, in0.3)
+          | inr n ↦ other x y a j lx ly hy ha n (omega (jl, listed_take_le R Pl k x y)) ] in
+        ap (λ l. get_elem? l (a - first + j)) hO ∙ at_set_other O v (a - first + j) p.id ne ∙ old
+    , λ x y a lx ly hy ha dn mxy.
+        let zx : ◌≡◌ {A = ℕ} (cond (meets R p x y) 1 0) 1 = ap (λ t. cond t 1 0) mxy in
+        let sx : length (listed R (take k Pl) x y) + 1 ≤ length (listed R Pl x y) =
+          omega (listed_suc R Pl k p x y hp, zx, listed_take_le R Pl (suc k) x y) in
+        let earlier : (y < ty) ⊎ ((y ≡ ty) × (x < tx0)) → get_elem? O' (a - first + length (listed R (take k Pl) x y)) ≡ some p.id =
+          λ d.
+            let old = sb.1 x y a lx ly hy ha d mxy in
+            let lt = tile_before cols x y tx0 ty lx d in
+            let ne = other x y a (length (listed R (take k Pl) x y)) lx ly hy ha (λ e. omega (e, lt)) (omega (sx)) in
+            ap (λ l. get_elem? l (a - first + length (listed R (take k Pl) x y))) hO
+              ∙ at_set_other O v _ p.id ne ∙ old in
+        elim dn [
+          inl l ↦ earlier (inl l)
+        | inr r ↦ elim (decide_lt x tx0) [
+            inl l2 ↦ earlier (inr (r.0, l2))
+          | inr ge ↦
+              let e : y * cols + x ≡ i0 = omega (ap (λ t. t * cols) r.0, r.1, ge, h1) in
+              let st = same_tile x y a lx ha e in
+              let pos : v ≡ a - first + length (listed R (take k Pl) x y) = omega (st.0, st.1, hv, in0.3) in
+              ap (λ l. get_elem? l (a - first + length (listed R (take k Pl) x y))) hO
+                ∙ ap (get_elem? (set O v p.id)) (sym pos) ∙ at_set_same O v p.id vlen ] ] )
+
+-- The first loop: each tile of the band starts at its start less `first`.
+pub bins-bin-closure-1-Fn-call-loop-t-preserved {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-t-preserved-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-t-preserved known =
+    let inv = known.loop-t.invariant in
+    let d = known.deref_mut.result in
+    let bf : d.old ≡ known.loop-t.worker-counts = known.deref_mut.ensures.before in
+    let af : d.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+    let t = known.loop-t.t in
+    let first = known.args.parameter-1.1.old.first in
+    let St = known.args.self.now.starts.now in
+    ( omega (inv.0, known.t.is)
+    , omega (inv.1, ap length af, known.deref_mut.range-last_length, ap length bf)
+    , λ t' c a lo lt hc ha.
+        let hc' : get_elem? (set d.old t (known.element-starts.value - first)) t' ≡ some c =
+          ap (λ l. get_elem? l t') (sym known.end-value) ∙ ap (λ l. get_elem? l t') af ∙ hc in
+        elim (at_set d.old t t' _ hc') [
+          inl same ↦
+            let tt : t' ≡ t = omega (same.0) in
+            let ha' : get_elem? St t ≡ some a = subst (λ x. get_elem? St x ≡ some a) tt ha in
+            let ae : known.element-starts.value ≡ a = some-injective _ _ (sym known.element-starts.is ∙ ha') in
+            let fl = known.requires.lower.starts t known.element-starts.value (omega (inv.0, known.first_tile.is))
+              (omega (known.loop-t-test.is, known.last_tile.is)) known.element-starts.is in
+            omega (same.1, ae, fl)
+        | inr other ↦ inv.2 t' c a lo (omega (lt, known.t.is, other.0)) (ap (λ l. get_elem? l t') (sym bf) ∙ other.1) ha ] )
+
+-- A place outside the band's rows meets none of its tiles.
+pub bins-bin-closure-1-Fn-call-loop-k-preserved {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-k-preserved-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let p = known.element-places.value in
+    let k0 = known.loop-k.k in
+    ( inv.0
+    , λ tx ty c a ltx lo hi hc ha.
+        let prev = inv.1 tx ty c a ltx lo hi hc ha in
+        let ls = listed_suc R Pl k0 p tx ty known.element-places.is in
+        let kk : known.k.result ≡ suc k0 = omega (known.k.is) in
+        let lk : length (listed R (take known.k.result Pl) tx ty) ≡ length (listed R (take (suc k0) Pl) tx ty) =
+          ap (λ x. length (listed R (take x Pl) tx ty)) kk in
+        let out : (ty < p.y0) ⊎ (p.y1 < ty) = elim known.after-if-y1-r0-2.branch [
+            inl w ↦ inr (omega (w.if-y1-r0.is, lo))
+          | inr w ↦ inl (omega (w.if-y0-r1.is, hi)) ] in
+        let z : ◌≡◌ {A = ℕ} (cond (meets R p tx ty) 1 0) 0 = ap (λ b. cond b 1 0) (meets_row_out R p tx ty out) in
+        omega (prev, ls, lk, z)
+    , let kk : suc k0 ≡ known.k.result = omega (known.k.is) in
+      subst (λ n. Seg0 R Pl known.args.self.now.columns_count.now known.args.parameter-1.1.old.worker.old.at
+          known.args.parameter-1.1.old.worker.old.count known.args.parameter-1.1.old.first n known.args.self.now.starts.now
+          known.loop-k.out) kk
+        (seg_next R Pl p known.args.self.now.columns_count.now known.args.parameter-1.1.old.worker.old.at
+          known.args.parameter-1.1.old.worker.old.count known.args.parameter-1.1.old.first k0 known.args.self.now.starts.now
+          known.loop-k.out known.element-places.is inv.2
+          (λ tx ty a ltx lo hi ha mt.
+            let out : (ty < p.y0) ⊎ (p.y1 < ty) = elim known.after-if-y1-r0-2.branch [
+                inl w ↦ inr (omega (w.if-y1-r0.is, lo))
+              | inr w ↦ inl (omega (w.if-y0-r1.is, hi)) ] in
+            absurd (grind only (mt, meets_row_out R p tx ty out)))) )
+
+-- After a thin box's rows: the tiles of rows before `ty` have its id, and those after are past
+-- its last row.
+pub bins-bin-closure-1-Fn-call-loop-k-preserved-2 {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-k-preserved-2-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-k-preserved-2 known =
+    let inv = known.loop-ty.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let p = known.element-places.value in
+    let k0 = known.loop-k.k in
+    ( inv.0
+    , λ tx ty c a ltx lo hi hc ha.
+        let b = inv.2 tx ty c a ltx lo hi hc ha in
+        let k1 : known.k.result - 1 ≡ k0 = omega (known.k.is) in
+        let l1 : length (listed R (take (known.k.result - 1) Pl) tx ty) ≡ length (listed R (take k0 Pl) tx ty) =
+          ap (λ x. length (listed R (take x Pl) tx ty)) k1 in
+        let ls = listed_suc R Pl k0 p tx ty known.element-places.is in
+        let kk : known.k.result ≡ suc k0 = omega (known.k.is) in
+        let lk : length (listed R (take known.k.result Pl) tx ty) ≡ length (listed R (take (suc k0) Pl) tx ty) =
+          ap (λ x. length (listed R (take x Pl) tx ty)) kk in
+        elim (decide_lt ty known.loop-ty.ty) [
+          inl d ↦ omega (b.0 d, l1, ls, lk)
+        | inr nd ↦
+            let out : p.y1 < ty = omega (known.loop-ty-test.is, known.min.ensures.value, nd, hi) in
+            let z : ◌≡◌ {A = ℕ} (cond (meets R p tx ty) 1 0) 0 = ap (λ v. cond v 1 0) (meets_row_out R p tx ty (inr out)) in
+            omega (b.1 (λ x. omega (x, nd)), l1, ls, lk, z) ]
+    , let sb = known.loop-ty.invariant.3 in
+      let kk : suc (known.k.result - 1) ≡ known.k.result = omega (known.k.is) in
+      let kq : known.k.result - 1 ≡ k0 = omega (known.k.is) in
+      let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kq ∙ known.element-places.is in
+      subst (λ n. Seg0 R Pl known.args.self.now.columns_count.now known.args.parameter-1.1.old.worker.old.at
+          known.args.parameter-1.1.old.worker.old.count known.args.parameter-1.1.old.first n known.args.self.now.starts.now
+          known.loop-ty.out) kk
+        (seg_next R Pl p known.args.self.now.columns_count.now known.args.parameter-1.1.old.worker.old.at
+          known.args.parameter-1.1.old.worker.old.count known.args.parameter-1.1.old.first (known.k.result - 1)
+          known.args.self.now.starts.now known.loop-ty.out hp sb.0
+          (λ tx ty a ltx lo hi ha mt. elim (decide_lt ty known.loop-ty.ty) [
+              inl d ↦ sb.1 tx ty a ltx lo hi ha d mt
+            | inr nd ↦ absurd (grind only (mt, meets_row_out R p tx ty
+                (inr (omega (known.loop-ty-test.is, known.min.ensures.value, nd, hi))))) ])) )
+
+-- After a wider box's rows, likewise.
+pub bins-bin-closure-1-Fn-call-loop-k-preserved-3 {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-k-preserved-3-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-k-preserved-3 known =
+    let inv = known.loop-ty-2.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let p = known.element-places.value in
+    let k0 = known.loop-k.k in
+    ( inv.1
+    , λ tx ty c a ltx lo hi hc ha.
+        let b = inv.2 tx ty c a ltx lo hi hc ha in
+        let k1 : known.k.result - 1 ≡ k0 = omega (known.k.is) in
+        let l1 : length (listed R (take (known.k.result - 1) Pl) tx ty) ≡ length (listed R (take k0 Pl) tx ty) =
+          ap (λ x. length (listed R (take x Pl) tx ty)) k1 in
+        let ls = listed_suc R Pl k0 p tx ty known.element-places.is in
+        let kk : known.k.result ≡ suc k0 = omega (known.k.is) in
+        let lk : length (listed R (take known.k.result Pl) tx ty) ≡ length (listed R (take (suc k0) Pl) tx ty) =
+          ap (λ x. length (listed R (take x Pl) tx ty)) kk in
+        elim (decide_lt ty known.loop-ty-2.ty) [
+          inl d ↦ omega (b.0 d, l1, ls, lk)
+        | inr nd ↦
+            let out : p.y1 < ty = omega (known.loop-ty-2-test.is, known.min.ensures.value, nd, hi) in
+            let z : ◌≡◌ {A = ℕ} (cond (meets R p tx ty) 1 0) 0 = ap (λ v. cond v 1 0) (meets_row_out R p tx ty (inr out)) in
+            omega (b.1 (λ x. omega (x, nd)), l1, ls, lk, z) ]
+    , let sb = known.loop-ty-2.invariant.3 in
+      let kk : suc (known.k.result - 1) ≡ known.k.result = omega (known.k.is) in
+      let kq : known.k.result - 1 ≡ k0 = omega (known.k.is) in
+      let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kq ∙ known.element-places.is in
+      subst (λ n. Seg0 R Pl known.args.self.now.columns_count.now known.args.parameter-1.1.old.worker.old.at
+          known.args.parameter-1.1.old.worker.old.count known.args.parameter-1.1.old.first n known.args.self.now.starts.now
+          known.loop-ty-2.out) kk
+        (seg_next R Pl p known.args.self.now.columns_count.now known.args.parameter-1.1.old.worker.old.at
+          known.args.parameter-1.1.old.worker.old.count known.args.parameter-1.1.old.first (known.k.result - 1)
+          known.args.self.now.starts.now known.loop-ty-2.out hp sb.0
+          (λ tx ty a ltx lo hi ha mt. elim (decide_lt ty known.loop-ty-2.ty) [
+              inl d ↦ sb.1 tx ty a ltx lo hi ha d mt
+            | inr nd ↦ absurd (grind only (mt, meets_row_out R p tx ty
+                (inr (omega (known.loop-ty-2-test.is, known.min.ensures.value, nd, hi))))) ])) )
+
+-- One step of a row's loop: tile (tx0, ty) gets place p's id, so it joins the tiles done.
+band_step : (R : List (List ℕ)) (Pl : List project-Place) (p : project-Place) (cols r0 r1 first k ty tx0 tx1 row v : ℕ)
+    (St old new : List ℕ) → row ≡ ty * cols → tx0 < cols → tx1 ≡ tx0 + 1
+    → get_elem? old (row + tx0) ≡ some v → new ≡ set old (row + tx0) (v + 1) → meets R p tx0 ty ≡ true
+    → Band R Pl cols r0 r1 first k St old p (λ x y. (y < ty) ⊎ ((y ≡ ty) × (x < tx0)))
+    → Band R Pl cols r0 r1 first k St new p (λ x y. (y < ty) ⊎ ((y ≡ ty) × (x < tx1)))
+band_step R Pl p cols r0 r1 first k ty tx0 tx1 row v St old new hrow htx h1 hv hn mt b =
+  λ x y c a ltx lo hi hc ha.
+    let hc' : get_elem? (set old (row + tx0) (v + 1)) (y * cols + x) ≡ some c =
+      ap (λ l. get_elem? l (y * cols + x)) (sym hn) ∙ hc in
+    elim (at_set old (row + tx0) (y * cols + x) _ hc') [
+      inl same ↦
+        let e : y * cols + x ≡ ty * cols + tx0 = omega (same.0, hrow) in
+        let ix = tile_index cols y x ty tx0 ltx htx e in
+        let hv' : get_elem? old (y * cols + x) ≡ some v = ap (λ i. get_elem? old i) same.0 ∙ hv in
+        let o = b x y v a ltx lo hi hv' ha in
+        let ov = o.1 (λ dn. elim dn [ inl l ↦ omega (l, ix.0) | inr r ↦ omega (r.1, ix.1) ]) in
+        let mt' : meets R p x y ≡ true = ap (λ t. meets R p t y) ix.1 ∙ ap (λ t. meets R p tx0 t) ix.0 ∙ mt in
+        let z : ◌≡◌ {A = ℕ} (cond (meets R p x y) 1 0) 1 = ap (λ t. cond t 1 0) mt' in
+        ( λ _. omega (same.1, ov, z)
+        , λ nd. absurd (nd (inr (ix.0, omega (ix.1, h1)))) )
+    | inr other ↦
+        let o = b x y c a ltx lo hi other.1 ha in
+        ( λ dn. elim dn [
+            inl l ↦ o.0 (inl l)
+          | inr r ↦ elim (decide_lt x tx0) [
+              inl l2 ↦ o.0 (inr (r.0, l2))
+            | inr ge ↦
+                let m : y * cols ≡ ty * cols = ap (λ t. t * cols) r.0 in
+                absurd (other.0 (omega (m, hrow, r.1, h1, ge))) ] ]
+        , λ nd. o.1 (λ od. nd (elim od [ inl l ↦ inl l | inr r ↦ inr (r.0, omega (r.1, h1)) ])) ) ]
+
+-- A thin box's row: each tile of its columns gets its id.
+pub bins-bin-closure-1-Fn-call-loop-tx-preserved {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-tx-preserved-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-tx-preserved known =
+    let inv = known.loop-tx.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let p = known.element-places.value in
+    let cols = known.args.self.now.columns_count.now in
+    let ty = known.loop-ty.ty in
+    let tx0 = known.loop-tx.tx in
+    let row = known.row.result in
+    let v = known.element-value.value in
+    let wc = known.loop-tx.worker-counts in
+    let d = known.deref_mut-then-x0-x1.result in
+    let bf : d.old ≡ wc = known.deref_mut-then-x0-x1.ensures.before in
+    let af : d.new ≡ known.borrow-deref_mut-then-x0-x1.new = known.deref_mut-then-x0-x1.ensures.after in
+    let ds : known.deref-slot.result.now ≡ wc = known.deref-slot.ensures.value in
+    let hv : get_elem? wc (row + tx0) ≡ some v = ap (λ l. get_elem? l (row + tx0)) (sym ds) ∙ known.element-value.is in
+    let hn : known.borrow-deref_mut-then-x0-x1.new ≡ set wc (row + tx0) (v + 1) =
+      sym af ∙ known.end-value ∙ ap (λ l. set l (row + tx0) (v + 1)) bf in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let thin : (p.x1 ≤ p.x0) ⊎ (p.y1 ≤ p.y0) = elim known.after-if-y0-y1-2.branch [
+        inl w ↦ inr (omega (w.if-y0-y1.is))
+      | inr w ↦ inl (omega (w.if-x0-x1.is)) ] in
+    let mt : meets R p tx0 ty ≡ true = meets_thin R p tx0 ty (omega (inv.1, known.tx.is)) known.loop-tx-test.is
+      (omega (known.loop-ty.invariant.1, known.max.ensures.value)) (omega (known.loop-ty-test.is, known.min.ensures.value)) thin in
+    let St = known.args.self.now.starts.now in
+    let r0 = known.args.parameter-1.1.old.worker.old.at in
+    let r1 = known.args.parameter-1.1.old.worker.old.count in
+    let first = known.args.parameter-1.1.old.first in
+    let f = known.requires.lower.fits in
+    let ltx : tx0 < cols = omega (known.loop-tx-test.is, b.1) in
+    let lo : r0 ≤ ty = omega (known.loop-ty.invariant.1, known.max.ensures.value) in
+    let hi : ty < r1 = omega (known.loop-ty-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let info : (x y a : ℕ) → x < cols → r0 ≤ y → y < r1 → get_elem? St (y * cols + x) ≡ some a
+        → (b : ℕ) × (get_elem? St (y * cols + x + 1) ≡ some b) × (a + length (listed R Pl x y) ≡ b) × (first ≤ a) =
+      λ x y a lx ly hy ha.
+        let tl = tile_lt cols r1 x y lx hy in
+        let gb = has_some St (y * cols + x + 1) (omega (tl, f.5)) in
+        let m0 : r0 * cols ≤ y * cols = mul-le-mul_right cols ly in
+        ( gb.0, gb.1, known.requires.lower.counted.0 x y a gb.0 lx ly hy ha gb.1
+        , known.requires.lower.starts (y * cols + x) a (omega (m0)) (omega (tl)) ha ) in
+    let ga = has_some St (ty * cols + tx0) (omega (tile_lt cols r1 tx0 ty ltx hi, f.5)) in
+    let hv0 : get_elem? wc (ty * cols + tx0) ≡ some v = ap (λ i. get_elem? wc (i + tx0)) (sym known.row.is) ∙ hv in
+    let ov = (inv.2 tx0 ty v ga.0 ltx lo hi hv0 ga.1).1 (λ dn. elim dn [ inl l ↦ omega (l) | inr r ↦ omega (r.1) ]) in
+    let kq : known.k.result - 1 ≡ known.loop-k.k = omega (known.k.is) in
+    let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kq ∙ known.element-places.is in
+    let i0 = info tx0 ty ga.0 ltx lo hi ga.1 in
+    let m0 : r0 * cols ≤ ty * cols = mul-le-mul_right cols lo in
+    let cb = known.requires.lower.counted.1 (ty * cols + tx0) i0.0 (omega (m0)) (omega (tile_lt cols r1 tx0 ty ltx hi)) i0.1 in
+    let z : ◌≡◌ {A = ℕ} (cond (meets R p tx0 ty) 1 0) 1 = ap (λ t. cond t 1 0) mt in
+    let s0 : length (listed R (take (known.k.result - 1) Pl) tx0 ty) + 1 ≤ length (listed R Pl tx0 ty) =
+      omega (listed_suc R Pl (known.k.result - 1) p tx0 ty hp, z, listed_take_le R Pl (suc (known.k.result - 1)) tx0 ty) in
+    let vlen : v < length known.loop-tx.out = omega (ov, s0, i0.2, cb, known.loop-tx.out-keeps_length, known.loop-ty.out-keeps_length,
+      known.loop-k.out-keeps_length) in
+    ( omega (inv.0, ap length af, known.deref_mut-then-x0-x1.range-last_length, ap length bf)
+    , omega (inv.1, known.tx-2.is)
+    , band_step R Pl p cols known.args.parameter-1.1.old.worker.old.at known.args.parameter-1.1.old.worker.old.count
+        known.args.parameter-1.1.old.first (known.k.result - 1) ty tx0 known.tx-2.result row v known.args.self.now.starts.now
+        wc known.borrow-deref_mut-then-x0-x1.new known.row.is (omega (known.loop-tx-test.is, b.1)) known.tx-2.is hv hn mt inv.2
+    , seg_step R Pl p cols r0 r1 first (known.k.result - 1) ty tx0 known.tx-2.result ga.0 v St known.loop-tx.out
+        (set known.loop-tx.out v p.id) ltx lo hi known.tx-2.is ga.1 ov mt hp vlen refl info known.requires.lower.rising inv.3 )
+
+-- A wider box's row: the tiles of its range get its id.
+pub bins-bin-closure-1-Fn-call-loop-tx-2-preserved {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-tx-2-preserved-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-tx-2-preserved known =
+    let inv = known.loop-tx-2.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let p = known.element-places.value in
+    let cols = known.args.self.now.columns_count.now in
+    let ty = known.loop-ty-2.ty in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let lo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty lo hi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    let mask : bit_and p.at 268435455 ≡ p.at % 2 ^ 28 = bit_and-two-pow-sub-one 28 p.at in
+    let at_row : get_elem? got.0 (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some known.element-rows.value =
+      sym (ap (λ l. get_elem? l (p.at % 2 ^ 28 + (ty - p.y0))) (d ∙ row_is))
+      ∙ sym (ap (λ a. get_elem? known.deref.result.now (a + (ty - p.y0))) mask)
+      ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
+      ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
+    let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
+    let m16 : bit_and known.element-rows.value 65535 ≡ known.element-rows.value % 2 ^ 16 =
+      bit_and-two-pow-sub-one 16 known.element-rows.value in
+    let sm : known.element-rows.value % 2 ^ 16 ≡ got.1 % 2 ^ 16 = ap (λ t. t % 2 ^ 16) same in
+    let sd : known.element-rows.value / 2 ^ 16 ≡ got.1 / 2 ^ 16 = ap (λ t. t / 2 ^ 16) same in
+    let tx0 = known.loop-tx-2.tx in
+    let row = known.row.result in
+    let v = known.element-value.value in
+    let wc = known.loop-tx-2.worker-counts in
+    let dm = known.deref_mut-2.result in
+    let bf : dm.old ≡ wc = known.deref_mut-2.ensures.before in
+    let af : dm.new ≡ known.borrow-deref_mut-2.new = known.deref_mut-2.ensures.after in
+    let ds : known.deref-slot-2.result.now ≡ wc = known.deref-slot-2.ensures.value in
+    let hv : get_elem? wc (row + tx0) ≡ some v = ap (λ l. get_elem? l (row + tx0)) (sym ds) ∙ known.element-value.is in
+    let hn : known.borrow-deref_mut-2.new ≡ set wc (row + tx0) (v + 1) =
+      sym af ∙ known.end-value ∙ ap (λ l. set l (row + tx0) (v + 1)) bf in
+    let mt : meets R p tx0 ty ≡ true = (meets_wide R p tx0 ty 0 got.1 xs ys lo hi got.0 got.2 got.3 got.4).0
+      (omega (inv.1, known.tx.is, m16, sm)) (omega (known.loop-tx-2-test.is, sd)) in
+    let St = known.args.self.now.starts.now in
+    let r0 = known.args.parameter-1.1.old.worker.old.at in
+    let r1 = known.args.parameter-1.1.old.worker.old.count in
+    let first = known.args.parameter-1.1.old.first in
+    let f = known.requires.lower.fits in
+    let ltx : tx0 < cols = omega (known.loop-tx-2-test.is, sd, (got.4 (omega (inv.1, known.tx.is, m16, sm, known.loop-tx-2-test.is, sd))).1, b.1) in
+    let lo : r0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty < r1 = omega (known.loop-ty-2-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let info : (x y a : ℕ) → x < cols → r0 ≤ y → y < r1 → get_elem? St (y * cols + x) ≡ some a
+        → (b : ℕ) × (get_elem? St (y * cols + x + 1) ≡ some b) × (a + length (listed R Pl x y) ≡ b) × (first ≤ a) =
+      λ x y a lx ly hy ha.
+        let tl = tile_lt cols r1 x y lx hy in
+        let gb = has_some St (y * cols + x + 1) (omega (tl, f.5)) in
+        let m0 : r0 * cols ≤ y * cols = mul-le-mul_right cols ly in
+        ( gb.0, gb.1, known.requires.lower.counted.0 x y a gb.0 lx ly hy ha gb.1
+        , known.requires.lower.starts (y * cols + x) a (omega (m0)) (omega (tl)) ha ) in
+    let ga = has_some St (ty * cols + tx0) (omega (tile_lt cols r1 tx0 ty ltx hi, f.5)) in
+    let hv0 : get_elem? wc (ty * cols + tx0) ≡ some v = ap (λ i. get_elem? wc (i + tx0)) (sym known.row.is) ∙ hv in
+    let ov = (inv.2 tx0 ty v ga.0 ltx lo hi hv0 ga.1).1 (λ dn. elim dn [ inl l ↦ omega (l) | inr r ↦ omega (r.1) ]) in
+    let kq : known.k.result - 1 ≡ known.loop-k.k = omega (known.k.is) in
+    let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kq ∙ known.element-places.is in
+    let i0 = info tx0 ty ga.0 ltx lo hi ga.1 in
+    let m0 : r0 * cols ≤ ty * cols = mul-le-mul_right cols lo in
+    let cb = known.requires.lower.counted.1 (ty * cols + tx0) i0.0 (omega (m0)) (omega (tile_lt cols r1 tx0 ty ltx hi)) i0.1 in
+    let z : ◌≡◌ {A = ℕ} (cond (meets R p tx0 ty) 1 0) 1 = ap (λ t. cond t 1 0) mt in
+    let s0 : length (listed R (take (known.k.result - 1) Pl) tx0 ty) + 1 ≤ length (listed R Pl tx0 ty) =
+      omega (listed_suc R Pl (known.k.result - 1) p tx0 ty hp, z, listed_take_le R Pl (suc (known.k.result - 1)) tx0 ty) in
+    let vlen : v < length known.loop-tx-2.out = omega (ov, s0, i0.2, cb, known.loop-tx-2.out-keeps_length, known.loop-ty-2.out-keeps_length,
+      known.loop-k.out-keeps_length) in
+    ( omega (inv.0, ap length af, known.deref_mut-2.range-last_length, ap length bf)
+    , omega (inv.1, known.tx-2.is)
+    , band_step R Pl p cols known.args.parameter-1.1.old.worker.old.at known.args.parameter-1.1.old.worker.old.count
+        known.args.parameter-1.1.old.first (known.k.result - 1) ty tx0 known.tx-2.result row v known.args.self.now.starts.now
+        wc known.borrow-deref_mut-2.new known.row.is (omega (known.loop-tx-2-test.is, sd, (got.4 (omega (inv.1, known.tx.is, m16, sm, known.loop-tx-2-test.is, sd))).1, b.1)) known.tx-2.is hv hn mt inv.2
+    , seg_step R Pl p cols r0 r1 first (known.k.result - 1) ty tx0 known.tx-2.result ga.0 v St known.loop-tx-2.out
+        (set known.loop-tx-2.out v p.id) ltx lo hi known.tx-2.is ga.1 ov mt hp vlen refl info known.requires.lower.rising inv.3 )
+
+-- A wider box's row starts: the tiles before its range do not meet it.
+pub bins-bin-closure-1-Fn-call-loop-tx-2-init {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-tx-2-init-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-tx-2-init known =
+    let inv = known.loop-ty-2.invariant in
+    let R = known.args.self.now.ranges.now in
+    let p = known.element-places.value in
+    let ty = known.loop-ty-2.ty in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let lo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty lo hi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    let mask : bit_and p.at 268435455 ≡ p.at % 2 ^ 28 = bit_and-two-pow-sub-one 28 p.at in
+    let at_row : get_elem? got.0 (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some known.element-rows.value =
+      sym (ap (λ l. get_elem? l (p.at % 2 ^ 28 + (ty - p.y0))) (d ∙ row_is))
+      ∙ sym (ap (λ a. get_elem? known.deref.result.now (a + (ty - p.y0))) mask)
+      ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
+      ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
+    let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
+    let m16 : bit_and known.element-rows.value 65535 ≡ known.element-rows.value % 2 ^ 16 =
+      bit_and-two-pow-sub-one 16 known.element-rows.value in
+    let sm : known.element-rows.value % 2 ^ 16 ≡ got.1 % 2 ^ 16 = ap (λ t. t % 2 ^ 16) same in
+    ( inv.1
+    , omega (known.tx.is)
+    , λ x y c a ltx lo' hi' hc ha.
+        let o = inv.2 x y c a ltx lo' hi' hc ha in
+        ( λ dn. elim dn [
+            inl l ↦ o.0 l
+          | inr q ↦
+              let f : meets R p x ty ≡ false = (meets_wide R p x ty 0 got.1 xs ys lo hi got.0 got.2 got.3 got.4).1
+                (inl (omega (q.1, known.tx.is, m16, sm))) in
+              let f' : meets R p x y ≡ false = ap (λ t. meets R p x t) q.0 ∙ f in
+              let z : ◌≡◌ {A = ℕ} (cond (meets R p x y) 1 0) 0 = ap (λ t. cond t 1 0) f' in
+              omega (o.1 (λ l. omega (l, q.0)), z) ]
+        , λ nd. o.1 (λ l. nd (inl l)) )
+    , let sbi = known.loop-ty-2.invariant.3 in
+      ( sbi.0
+      , λ x y a lx ly hy ha dn mxy. elim dn [
+          inl l ↦ sbi.1 x y a lx ly hy ha l mxy
+        | inr q ↦
+            let f : meets R p x ty ≡ false = (meets_wide R p x ty 0 got.1 xs ys lo hi got.0 got.2 got.3 got.4).1
+              (inl (omega (q.1, known.tx.is, m16, sm))) in
+            let f' : meets R p x y ≡ false = ap (λ t. meets R p x t) q.0 ∙ f in
+            absurd (grind only (mxy, f')) ] ) )
+
+-- A wider box's row ends: the tiles after its range do not meet it.
+pub bins-bin-closure-1-Fn-call-loop-ty-2-preserved {𝓁} : needs.bins-bin-closure-1-Fn-call-loop-ty-2-preserved-goal {𝓁}
+bins-bin-closure-1-Fn-call-loop-ty-2-preserved known =
+    let inv = known.loop-tx-2.invariant in
+    let R = known.args.self.now.ranges.now in
+    let p = known.element-places.value in
+    let ty = known.loop-ty-2.ty in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let lo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty lo hi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    let mask : bit_and p.at 268435455 ≡ p.at % 2 ^ 28 = bit_and-two-pow-sub-one 28 p.at in
+    let at_row : get_elem? got.0 (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some known.element-rows.value =
+      sym (ap (λ l. get_elem? l (p.at % 2 ^ 28 + (ty - p.y0))) (d ∙ row_is))
+      ∙ sym (ap (λ a. get_elem? known.deref.result.now (a + (ty - p.y0))) mask)
+      ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
+      ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
+    let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
+    let sd : known.element-rows.value / 2 ^ 16 ≡ got.1 / 2 ^ 16 = ap (λ t. t / 2 ^ 16) same in
+    let tx = known.loop-tx-2.tx in
+    ( omega (known.loop-ty-2.invariant.0, known.ty.is)
+    , inv.0
+    , λ x y c a ltx lo' hi' hc ha.
+        let o = inv.2 x y c a ltx lo' hi' hc ha in
+        ( λ dn. elim (decide_lt y ty) [
+            inl l ↦ o.0 (inl l)
+          | inr ge ↦
+              let e : y ≡ ty = omega (dn, ge, known.ty.is) in
+              elim (decide_lt x tx) [
+                inl l2 ↦ o.0 (inr (e, l2))
+              | inr ge2 ↦
+                  let f : meets R p x ty ≡ false = (meets_wide R p x ty 0 got.1 xs ys lo hi got.0 got.2 got.3 got.4).1
+                    (inr (omega (ge2, known.loop-tx-2-test.is, sd))) in
+                  let f' : meets R p x y ≡ false = ap (λ t. meets R p x t) e ∙ f in
+                  let z : ◌≡◌ {A = ℕ} (cond (meets R p x y) 1 0) 0 = ap (λ t. cond t 1 0) f' in
+                  omega (o.1 (λ od. elim od [ inl l ↦ omega (l, e) | inr q ↦ omega (q.1, ge2) ]), z) ] ]
+        , λ nd. o.1 (λ od. nd (elim od [ inl l ↦ omega (l, known.ty.is) | inr q ↦ omega (q.0, known.ty.is) ])) )
+    , let sbx = known.loop-tx-2.invariant.3 in
+      ( sbx.0
+      , λ x y a lx ly hy ha dn mxy. elim (decide_lt y ty) [
+          inl l ↦ sbx.1 x y a lx ly hy ha (inl l) mxy
+        | inr ge ↦
+            let e : y ≡ ty = omega (dn, ge, known.ty.is) in
+            elim (decide_lt x tx) [
+              inl l2 ↦ sbx.1 x y a lx ly hy ha (inr (e, l2)) mxy
+            | inr ge2 ↦
+                let f : meets R p x ty ≡ false = (meets_wide R p x ty 0 got.1 xs ys lo hi got.0 got.2 got.3 got.4).1
+                  (inr (omega (ge2, known.loop-tx-2-test.is, sd))) in
+                let f' : meets R p x y ≡ false = ap (λ t. meets R p x t) e ∙ f in
+                absurd (grind only (mxy, f')) ] ] ) )
+
+-- A tile's next slot is inside the band's run of the list: the tile's ids so far, and this one,
+-- are among all of its ids, which end where the next tile starts.
+slot_fits : (R : List (List ℕ)) (Pl : List project-Place) (p : project-Place) (cols r0 r1 first k ty tx0 v n : ℕ)
+    (St old : List ℕ) (done : ℕ → ℕ → Type 0)
+    → tx0 < cols → r0 ≤ ty → ty < r1 → ty * cols + tx0 + 1 < length St
+    → get_elem? old (ty * cols + tx0) ≡ some v → get_elem? Pl k ≡ some p → meets R p tx0 ty ≡ true
+    → Band R Pl cols r0 r1 first k St old p done → ¬ (done tx0 ty)
+    → ((a b : ℕ) → get_elem? St (ty * cols + tx0) ≡ some a → get_elem? St (ty * cols + tx0 + 1) ≡ some b
+        → a + length (listed R Pl tx0 ty) ≡ b)
+    → ((x : ℕ) → get_elem? St (ty * cols + tx0 + 1) ≡ some x → x ≤ first + n)
+    → ((x : ℕ) → get_elem? St (ty * cols + tx0 + 1) ≡ some x → x < 2 ^ 32)
+    → (v < n) × (v + 1 < 2 ^ 32)
+slot_fits R Pl p cols r0 r1 first k ty tx0 v n St old done ltx lo hi len hv hp mt b nd whole ends small =
+    let ga = has_some St (ty * cols + tx0) (omega (len)) in
+    let gb = has_some St (ty * cols + tx0 + 1) len in
+    let e = (b tx0 ty v ga.0 ltx lo hi hv ga.1).1 nd in
+    let ls = listed_suc R Pl k p tx0 ty hp in
+    let z : ◌≡◌ {A = ℕ} (cond (meets R p tx0 ty) 1 0) 1 = ap (λ t. cond t 1 0) mt in
+    let le = listed_take_le R Pl (suc k) tx0 ty in
+    let w = whole ga.0 gb.0 ga.1 gb.1 in
+    let en = ends gb.0 gb.1 in
+    let sm = small gb.0 gb.1 in
+    ( omega (e, ls, z, le, w, en), omega (e, ls, z, le, w, sm) )
+
+-- Its facts in a thin box's row.
+pub bins-bin-closure-1-Fn-call-in_bounds-out {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-out-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-out known =
+    let inv = known.loop-tx.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let St = known.args.self.now.starts.now in
+    let p = known.element-places.value in
+    let cols = known.args.self.now.columns_count.now in
+    let r0 = known.args.parameter-1.1.old.worker.old.at in
+    let r1 = known.args.parameter-1.1.old.worker.old.count in
+    let ty = known.loop-ty.ty in
+    let tx0 = known.loop-tx.tx in
+    let wc = known.loop-tx.worker-counts in
+    let ds : known.deref-slot.result.now ≡ wc = known.deref-slot.ensures.value in
+    let hv : get_elem? wc (ty * cols + tx0) ≡ some known.element-value.value =
+      ap (λ i. get_elem? wc (i + tx0)) (sym known.row.is) ∙ ap (λ l. get_elem? l (known.row.result + tx0)) (sym ds)
+      ∙ known.element-value.is in
+    let kk : known.k.result - 1 ≡ known.loop-k.k = omega (known.k.is) in
+    let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kk ∙ known.element-places.is in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let thin : (p.x1 ≤ p.x0) ⊎ (p.y1 ≤ p.y0) = elim known.after-if-y0-y1-2.branch [
+        inl w ↦ inr (omega (w.if-y0-y1.is))
+      | inr w ↦ inl (omega (w.if-x0-x1.is)) ] in
+    let mt : meets R p tx0 ty ≡ true = meets_thin R p tx0 ty (omega (inv.1, known.tx.is)) known.loop-tx-test.is
+      (omega (known.loop-ty.invariant.1, known.max.ensures.value)) (omega (known.loop-ty-test.is, known.min.ensures.value)) thin in
+    let ltx : tx0 < cols = omega (known.loop-tx-test.is, b.1) in
+    let lo : r0 ≤ ty = omega (known.loop-ty.invariant.1, known.max.ensures.value) in
+    let hi : ty < r1 = omega (known.loop-ty-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let m0 : r0 * cols ≤ ty * cols = mul-le-mul_right cols lo in
+    let hi1 : ty + 1 ≤ r1 = omega (hi) in
+    let m : (ty + 1) * cols ≤ r1 * cols = mul-le-mul_right cols hi1 in
+    let e1 : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+    let f = known.requires.lower.fits in
+    let len : ty * cols + tx0 + 1 < length St = omega (m, e1, ltx, f.5) in
+    let sf = slot_fits R Pl p cols r0 r1 known.args.parameter-1.1.old.first (known.k.result - 1) ty tx0
+      known.element-value.value (length known.args.parameter-1.1.old.out.old) St wc _ ltx lo hi len hv hp mt inv.2
+      (λ dn. elim dn [ inl l ↦ omega (l) | inr r ↦ omega (r.1) ])
+      (λ a b' ha hb. known.requires.lower.counted.0 tx0 ty a b' ltx lo hi ha hb)
+      (λ x hx. known.requires.lower.counted.1 (ty * cols + tx0) x (omega (m0)) (omega (m, e1, ltx)) hx)
+      (λ x hx. known.ranges.self-starts-items _ x hx) in
+    omega (sf.0, known.loop-tx.out-keeps_length, known.loop-ty.out-keeps_length, known.loop-k.out-keeps_length)
+-- And its count stays below 2^32.
+pub bins-bin-closure-1-Fn-call-overflow_add-deref_mut {𝓁} : needs.bins-bin-closure-1-Fn-call-overflow_add-deref_mut-goal {𝓁}
+bins-bin-closure-1-Fn-call-overflow_add-deref_mut known =
+    let inv = known.loop-tx.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let St = known.args.self.now.starts.now in
+    let p = known.element-places.value in
+    let cols = known.args.self.now.columns_count.now in
+    let r0 = known.args.parameter-1.1.old.worker.old.at in
+    let r1 = known.args.parameter-1.1.old.worker.old.count in
+    let ty = known.loop-ty.ty in
+    let tx0 = known.loop-tx.tx in
+    let wc = known.loop-tx.worker-counts in
+    let ds : known.deref-slot.result.now ≡ wc = known.deref-slot.ensures.value in
+    let hv : get_elem? wc (ty * cols + tx0) ≡ some known.element-value.value =
+      ap (λ i. get_elem? wc (i + tx0)) (sym known.row.is) ∙ ap (λ l. get_elem? l (known.row.result + tx0)) (sym ds)
+      ∙ known.element-value.is in
+    let kk : known.k.result - 1 ≡ known.loop-k.k = omega (known.k.is) in
+    let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kk ∙ known.element-places.is in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let thin : (p.x1 ≤ p.x0) ⊎ (p.y1 ≤ p.y0) = elim known.after-if-y0-y1-2.branch [
+        inl w ↦ inr (omega (w.if-y0-y1.is))
+      | inr w ↦ inl (omega (w.if-x0-x1.is)) ] in
+    let mt : meets R p tx0 ty ≡ true = meets_thin R p tx0 ty (omega (inv.1, known.tx.is)) known.loop-tx-test.is
+      (omega (known.loop-ty.invariant.1, known.max.ensures.value)) (omega (known.loop-ty-test.is, known.min.ensures.value)) thin in
+    let ltx : tx0 < cols = omega (known.loop-tx-test.is, b.1) in
+    let lo : r0 ≤ ty = omega (known.loop-ty.invariant.1, known.max.ensures.value) in
+    let hi : ty < r1 = omega (known.loop-ty-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let m0 : r0 * cols ≤ ty * cols = mul-le-mul_right cols lo in
+    let hi1 : ty + 1 ≤ r1 = omega (hi) in
+    let m : (ty + 1) * cols ≤ r1 * cols = mul-le-mul_right cols hi1 in
+    let e1 : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+    let f = known.requires.lower.fits in
+    let len : ty * cols + tx0 + 1 < length St = omega (m, e1, ltx, f.5) in
+    let sf = slot_fits R Pl p cols r0 r1 known.args.parameter-1.1.old.first (known.k.result - 1) ty tx0
+      known.element-value.value (length known.args.parameter-1.1.old.out.old) St wc _ ltx lo hi len hv hp mt inv.2
+      (λ dn. elim dn [ inl l ↦ omega (l) | inr r ↦ omega (r.1) ])
+      (λ a b' ha hb. known.requires.lower.counted.0 tx0 ty a b' ltx lo hi ha hb)
+      (λ x hx. known.requires.lower.counted.1 (ty * cols + tx0) x (omega (m0)) (omega (m, e1, ltx)) hx)
+      (λ x hx. known.ranges.self-starts-items _ x hx) in
+    sf.1
+-- The same in a wider box's row.
+pub bins-bin-closure-1-Fn-call-in_bounds-out-2 {𝓁} : needs.bins-bin-closure-1-Fn-call-in_bounds-out-2-goal {𝓁}
+bins-bin-closure-1-Fn-call-in_bounds-out-2 known =
+    let inv = known.loop-tx-2.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let St = known.args.self.now.starts.now in
+    let p = known.element-places.value in
+    let cols = known.args.self.now.columns_count.now in
+    let r0 = known.args.parameter-1.1.old.worker.old.at in
+    let r1 = known.args.parameter-1.1.old.worker.old.count in
+    let ty = known.loop-ty-2.ty in
+    let tx0 = known.loop-tx-2.tx in
+    let wc = known.loop-tx-2.worker-counts in
+    let ds : known.deref-slot-2.result.now ≡ wc = known.deref-slot-2.ensures.value in
+    let hv : get_elem? wc (ty * cols + tx0) ≡ some known.element-value.value =
+      ap (λ i. get_elem? wc (i + tx0)) (sym known.row.is) ∙ ap (λ l. get_elem? l (known.row.result + tx0)) (sym ds)
+      ∙ known.element-value.is in
+    let kk : known.k.result - 1 ≡ known.loop-k.k = omega (known.k.is) in
+    let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kk ∙ known.element-places.is in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let ylo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let yhi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty ylo yhi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    let mask : bit_and p.at 268435455 ≡ p.at % 2 ^ 28 = bit_and-two-pow-sub-one 28 p.at in
+    let at_row : get_elem? got.0 (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some known.element-rows.value =
+      sym (ap (λ l. get_elem? l (p.at % 2 ^ 28 + (ty - p.y0))) (d ∙ row_is))
+      ∙ sym (ap (λ a. get_elem? known.deref.result.now (a + (ty - p.y0))) mask)
+      ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
+      ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
+    let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
+    let m16 : bit_and known.element-rows.value 65535 ≡ known.element-rows.value % 2 ^ 16 =
+      bit_and-two-pow-sub-one 16 known.element-rows.value in
+    let sm : known.element-rows.value % 2 ^ 16 ≡ got.1 % 2 ^ 16 = ap (λ t. t % 2 ^ 16) same in
+    let sd : known.element-rows.value / 2 ^ 16 ≡ got.1 / 2 ^ 16 = ap (λ t. t / 2 ^ 16) same in
+    let mt : meets R p tx0 ty ≡ true = (meets_wide R p tx0 ty 0 got.1 xs ys ylo yhi got.0 got.2 got.3 got.4).0
+      (omega (inv.1, known.tx.is, m16, sm)) (omega (known.loop-tx-2-test.is, sd)) in
+    let ltx : tx0 < cols = omega (known.loop-tx-2-test.is, sd, (got.4 (omega (inv.1, known.tx.is, m16, sm, known.loop-tx-2-test.is, sd))).1, b.1) in
+    let lo : r0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty < r1 = omega (known.loop-ty-2-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let m0 : r0 * cols ≤ ty * cols = mul-le-mul_right cols lo in
+    let hi1 : ty + 1 ≤ r1 = omega (hi) in
+    let m : (ty + 1) * cols ≤ r1 * cols = mul-le-mul_right cols hi1 in
+    let e1 : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+    let f = known.requires.lower.fits in
+    let len : ty * cols + tx0 + 1 < length St = omega (m, e1, ltx, f.5) in
+    let sf = slot_fits R Pl p cols r0 r1 known.args.parameter-1.1.old.first (known.k.result - 1) ty tx0
+      known.element-value.value (length known.args.parameter-1.1.old.out.old) St wc _ ltx lo hi len hv hp mt inv.2
+      (λ dn. elim dn [ inl l ↦ omega (l) | inr r ↦ omega (r.1) ])
+      (λ a b' ha hb. known.requires.lower.counted.0 tx0 ty a b' ltx lo hi ha hb)
+      (λ x hx. known.requires.lower.counted.1 (ty * cols + tx0) x (omega (m0)) (omega (m, e1, ltx)) hx)
+      (λ x hx. known.ranges.self-starts-items _ x hx) in
+    omega (sf.0, known.loop-tx-2.out-keeps_length, known.loop-ty-2.out-keeps_length, known.loop-k.out-keeps_length)
+-- And its count stays below 2^32.
+pub bins-bin-closure-1-Fn-call-overflow_add-deref_mut-2 {𝓁} : needs.bins-bin-closure-1-Fn-call-overflow_add-deref_mut-2-goal {𝓁}
+bins-bin-closure-1-Fn-call-overflow_add-deref_mut-2 known =
+    let inv = known.loop-tx-2.invariant in
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let St = known.args.self.now.starts.now in
+    let p = known.element-places.value in
+    let cols = known.args.self.now.columns_count.now in
+    let r0 = known.args.parameter-1.1.old.worker.old.at in
+    let r1 = known.args.parameter-1.1.old.worker.old.count in
+    let ty = known.loop-ty-2.ty in
+    let tx0 = known.loop-tx-2.tx in
+    let wc = known.loop-tx-2.worker-counts in
+    let ds : known.deref-slot-2.result.now ≡ wc = known.deref-slot-2.ensures.value in
+    let hv : get_elem? wc (ty * cols + tx0) ≡ some known.element-value.value =
+      ap (λ i. get_elem? wc (i + tx0)) (sym known.row.is) ∙ ap (λ l. get_elem? l (known.row.result + tx0)) (sym ds)
+      ∙ known.element-value.is in
+    let kk : known.k.result - 1 ≡ known.loop-k.k = omega (known.k.is) in
+    let hp : get_elem? Pl (known.k.result - 1) ≡ some p = ap (λ i. get_elem? Pl i) kk ∙ known.element-places.is in
+    let b = known.requires.lower.boxed.1 _ p known.element-places.is in
+    let xs : p.x0 < p.x1 = omega (b.0, known.if-x0-x1.is) in
+    let ys : p.y0 < p.y1 = omega (b.2, known.if-y0-y1.is) in
+    let ylo : p.y0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let yhi : ty ≤ p.y1 = omega (known.loop-ty-2-test.is, known.min.ensures.value) in
+    let got = b.4 xs ys ty ylo yhi in
+    let row_is : known.element-ranges.value ≡ got.0 = grind only (known.element-ranges.is, got.2) in
+    let d : known.deref.result.now ≡ known.element-ranges.value = known.deref.ensures.value in
+    let r : known.index-rows.result.now ≡ drop (bit_and p.at 268435455) known.deref.result.now =
+      known.index-rows.ensures.value in
+    let mask : bit_and p.at 268435455 ≡ p.at % 2 ^ 28 = bit_and-two-pow-sub-one 28 p.at in
+    let at_row : get_elem? got.0 (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some known.element-rows.value =
+      sym (ap (λ l. get_elem? l (p.at % 2 ^ 28 + (ty - p.y0))) (d ∙ row_is))
+      ∙ sym (ap (λ a. get_elem? known.deref.result.now (a + (ty - p.y0))) mask)
+      ∙ sym (get_drop known.deref.result.now (bit_and p.at 268435455) (ty - p.y0))
+      ∙ ap (λ l. get_elem? l (ty - p.y0)) (sym r) ∙ known.element-rows.is in
+    let same : known.element-rows.value ≡ got.1 = grind only (at_row, got.3) in
+    let m16 : bit_and known.element-rows.value 65535 ≡ known.element-rows.value % 2 ^ 16 =
+      bit_and-two-pow-sub-one 16 known.element-rows.value in
+    let sm : known.element-rows.value % 2 ^ 16 ≡ got.1 % 2 ^ 16 = ap (λ t. t % 2 ^ 16) same in
+    let sd : known.element-rows.value / 2 ^ 16 ≡ got.1 / 2 ^ 16 = ap (λ t. t / 2 ^ 16) same in
+    let mt : meets R p tx0 ty ≡ true = (meets_wide R p tx0 ty 0 got.1 xs ys ylo yhi got.0 got.2 got.3 got.4).0
+      (omega (inv.1, known.tx.is, m16, sm)) (omega (known.loop-tx-2-test.is, sd)) in
+    let ltx : tx0 < cols = omega (known.loop-tx-2-test.is, sd, (got.4 (omega (inv.1, known.tx.is, m16, sm, known.loop-tx-2-test.is, sd))).1, b.1) in
+    let lo : r0 ≤ ty = omega (known.loop-ty-2.invariant.0, known.max.ensures.value) in
+    let hi : ty < r1 = omega (known.loop-ty-2-test.is, known.min.ensures.value, known.if-r0-r1.is) in
+    let m0 : r0 * cols ≤ ty * cols = mul-le-mul_right cols lo in
+    let hi1 : ty + 1 ≤ r1 = omega (hi) in
+    let m : (ty + 1) * cols ≤ r1 * cols = mul-le-mul_right cols hi1 in
+    let e1 : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+    let f = known.requires.lower.fits in
+    let len : ty * cols + tx0 + 1 < length St = omega (m, e1, ltx, f.5) in
+    let sf = slot_fits R Pl p cols r0 r1 known.args.parameter-1.1.old.first (known.k.result - 1) ty tx0
+      known.element-value.value (length known.args.parameter-1.1.old.out.old) St wc _ ltx lo hi len hv hp mt inv.2
+      (λ dn. elim dn [ inl l ↦ omega (l) | inr r ↦ omega (r.1) ])
+      (λ a b' ha hb. known.requires.lower.counted.0 tx0 ty a b' ltx lo hi ha hb)
+      (λ x hx. known.requires.lower.counted.1 (ty * cols + tx0) x (omega (m0)) (omega (m, e1, ltx)) hx)
+      (λ x hx. known.ranges.self-starts-items _ x hx) in
+    sf.1
 
 -- ---- What the lending loop knows of each band (`loop-ws`) is what the binning closure is told.
 
@@ -524,4 +1675,121 @@ bins-bin-each-requires known i a h w e =
           (λ t x lo hi ht.
             inv.1 (a.worker.old.at * cols) t a.first x lo (omega (hi, count_le, known.tiles.is)) f.3
               (ap (λ l. get_elem? l t) (sym sl) ∙ ht));
-      boxed = (rows, known.requires.boxed) } }
+      rising = subst (λ y. (t u x y' : ℕ) → t ≤ u → u ≤ y.worker.old.count * cols
+            → get_elem? known.index-starts.result.now t ≡ some x → get_elem? known.index-starts.result.now u ≡ some y' → x ≤ y') to_w
+          (λ t u x y' le hu hx hy. inv.1 t u x y' le (omega (hu, count_le, known.tiles.is))
+            (ap (λ l. get_elem? l t) (sym sl) ∙ hx) (ap (λ l. get_elem? l u) (sym sl) ∙ hy));
+      boxed = (rows, known.requires.boxed);
+      counted = subst (λ y.
+            ((tx ty a' b : ℕ) → tx < cols → y.worker.old.at ≤ ty → ty < y.worker.old.count
+              → get_elem? known.index-starts.result.now (ty * cols + tx) ≡ some a'
+              → get_elem? known.index-starts.result.now (ty * cols + tx + 1) ≡ some b
+              → a' + length (listed known.args.ranges.now known.args.places.now tx ty) ≡ b)
+            × ((t x : ℕ) → y.worker.old.at * cols ≤ t → t < y.worker.old.count * cols
+              → get_elem? known.index-starts.result.now (t + 1) ≡ some x → x ≤ y.first + length y.out.old)) to_w
+          ( λ tx ty a' b ltx lo hi ha hb.
+              let hi1 : ty + 1 ≤ a.worker.old.count = omega (hi) in
+              let m : (ty + 1) * cols ≤ a.worker.old.count * cols = mul-le-mul_right cols hi1 in
+              let e1 : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+              let st = inv.8 (ty * cols + tx) a' b (omega (m, e1, ltx, count_le, known.tiles.is))
+                (ap (λ l. get_elem? l (ty * cols + tx)) (sym sl) ∙ ha)
+                (ap (λ l. get_elem? l (ty * cols + tx + 1)) (sym sl) ∙ hb) in
+              let c = known.requires.counted.1 tx ty ltx (omega (hi, f.1)) in
+              omega (st, c)
+          , λ t x lo hi hx.
+              let mr : max a.worker.old.at a.worker.old.count ≤ rows = omega (f.0, f.1) in
+              let max_le : max a.worker.old.at a.worker.old.count * cols ≤ cols * rows = band_row rows cols _ mr s in
+              let cm : a.worker.old.count * cols ≤ max a.worker.old.at a.worker.old.count * cols =
+                mul-le-mul_right cols (omega tt) in
+              let gs = has_some starts (max a.worker.old.at a.worker.old.count * cols) (omega (max_le, ends, known.tiles.is)) in
+              let up = f.4 gs.0 gs.1 in
+              let rises = inv.1 (t + 1) (max a.worker.old.at a.worker.old.count * cols) x gs.0 (omega (hi, cm))
+                (omega (max_le, known.tiles.is)) (ap (λ l. get_elem? l (t + 1)) (sym sl) ∙ hx) gs.1 in
+              omega (up, rises) ) } }
+
+
+-- ---- `Frame::wild`: no worker below the end was wild.
+pub impl-Frame-wild-returns-clause-calm {𝓁} : needs.impl-Frame-wild-returns-clause-calm-goal {𝓁}
+impl-Frame-wild-returns-clause-calm known = λ _ i w h.
+    known.loop-i.invariant i w (omega (at_bound _ i h, known.loop-i-test.is, known.len.ensures.value)) h
+
+-- All the places, once k is past them.
+take_all : (Pl : List project-Place) (k : ℕ) → length Pl ≤ k → take k Pl ≡ Pl
+take_all [] zero le = refl
+take_all [] (suc k) le = refl
+take_all (q ∷ rest) zero le = absurd (omega (le))
+take_all (q ∷ rest) (suc k) le = ap (λ l. q ∷ l) (take_all rest k (omega (le)))
+
+-- The closure's run: every tile's ids, from its start less `first`.
+pub bins-bin-closure-1-Fn-call-returns {𝓁} : needs.bins-bin-closure-1-Fn-call-returns-goal {𝓁}
+bins-bin-closure-1-Fn-call-returns known =
+    let R = known.args.self.now.ranges.now in
+    let Pl = known.args.self.now.places.now in
+    let k = known.loop-k.k in
+    let ta : take k Pl ≡ Pl = take_all Pl k (omega (known.loop-k-test.is, known.len.ensures.value)) in
+    let eb = known.end-band in
+    record { lower = record {
+      wrote = λ tx ty a j x ltx lo hi ha hj.
+        let hj' : get_elem? (listed R (take k Pl) tx ty) j ≡ some x = ap (λ l. get_elem? (listed R l tx ty) j) ta ∙ hj in
+        let o = known.loop-k.invariant.2 tx ty a j x ltx lo hi ha hj' in
+        ap (λ b. get_elem? b.out.old (a - known.args.parameter-1.1.old.first + j)) eb
+          ∙ ap (λ l. get_elem? l (a - known.args.parameter-1.1.old.first + j)) known.end-out ∙ o;
+      kept = ( ap (λ b. b.out.new) eb, ap (λ b. b.first) eb
+             , ap (λ b. length b.out.old) eb ∙ ap length known.end-out ∙ known.loop-k.out-keeps_length ) } }
+
+-- ---- `bins::bin`'s stage: each tile's run of `list`, from the band whose rows hold it.
+
+pub bins-bin-returns-clause-stage {𝓁} : needs.bins-bin-returns-clause-stage-goal {𝓁}
+bins-bin-returns-clause-stage known = λ T hT.
+    let inv = known.loop-ws.invariant in
+    let cols = known.args.columns_count in
+    let rows = known.args.rows_count in
+    let s = known.requires.size in
+    let starts = known.borrow-deref_mut-2.new in
+    let bands = known.loop-ws.bands in
+    let tT : known.total.result ≡ T = some-injective known.total.result T hT in
+    let st : known.args.starts.new ≡ starts = known.end-starts in
+    let old_is : known.deref_mut-4.result.old ≡ bands = known.deref_mut-4.ensures.before in
+    let new_is : known.deref_mut-4.result.new ≡ known.borrow-deref_mut-4.new = known.deref_mut-4.ensures.after in
+    let sl : known.index-starts.result.now ≡ starts =
+      ap (λ r. r.now) known.index-starts.ensures.value ∙ known.deref-4.ensures.value in
+    let total = known.total.result in
+    let tail = drop total known.deref_mut-3.result.old in
+    let whole : known.args.list.new ≡ outs bands ++ (known.loop-ws.rest.new ++ tail) =
+      sym known.deref_mut-3.ensures.after ∙ known.index-rest.ensures.value.1
+      ∙ ap (λ l. l ++ tail) inv.9 ∙ app_assoc_n (outs bands) known.loop-ws.rest.new tail in
+    let te : cols * rows ≡ known.tiles.result = omega (known.tiles.is) in
+    ( ap (λ l. get_elem? l (cols * rows)) st
+      ∙ ap (get_elem? starts) te
+      ∙ inv.3.1 ∙ ap some tT
+    , λ tx ty ltx lty a b ha hb.
+        let ha' : get_elem? starts (ty * cols + tx) ≡ some a = sym (ap (λ l. get_elem? l (ty * cols + tx)) st) ∙ ha in
+        let hb' : get_elem? starts (ty * cols + tx + 1) ≡ some b = sym (ap (λ l. get_elem? l (ty * cols + tx + 1)) st) ∙ hb in
+        let in_rows : (ty + 1) * cols ≤ cols * rows = band_row rows cols (ty + 1) (omega (lty)) s in
+        let e1 : (ty + 1) * cols ≡ ty * cols + 1 * cols = add-mul ty 1 cols in
+        let inside : ty * cols + tx < known.tiles.result = omega (in_rows, e1, ltx, known.tiles.is) in
+        let cov = inv.13 ty lty (λ w h. absurd (omega (at_bound _ 0 h, known.loop-ws-test.is, known.len-2.ensures.value))) in
+        let p = cov.0 in
+        let A = cov.1 in
+        let hA : get_elem? bands p ≡ some A = cov.2 in
+        let hA4 : get_elem? known.deref_mut-4.result.old p ≡ some A = ap (λ l. get_elem? l p) old_is ∙ hA in
+        let B = has_some known.deref_mut-4.result.new p (omega (at_bound _ p hA4, known.each.ensures.same_length)) in
+        let post = (known.each.ensures.done p A B.0 hA4 B.1).lower in
+        let hB : get_elem? known.borrow-deref_mut-4.new p ≡ some B.0 = sym (ap (λ l. get_elem? l p) new_is) ∙ B.1 in
+        let ended : B.0.out.new ≡ B.0.out.old = (known.drop.ensures.value p B.0 hB).1.lower in
+        let run : A.out.new ≡ B.0.out.old = sym post.kept.0 ∙ ended in
+        let f = inv.6 p A hA in
+        let lo : A.worker.old.at * cols ≤ ty * cols = mul-le-mul_right cols cov.3 in
+        let first_le : A.first ≤ a =
+          inv.1 (A.worker.old.at * cols) (ty * cols + tx) A.first a (omega (lo)) (omega (inside)) f.3 ha' in
+        let M = listed known.args.ranges.now known.args.places.now tx ty in
+        let ha_s : get_elem? known.index-starts.result.now (ty * cols + tx) ≡ some a =
+          ap (λ l. get_elem? l (ty * cols + tx)) sl ∙ ha' in
+        let tr = tile_run known.args.list.new (known.loop-ws.rest.new ++ tail) M bands p a A whole hA
+          (inv.10 p A hA) first_le
+          (λ j x h. subst (λ l. get_elem? l (a - A.first + j) ≡ some x) (sym run)
+            (post.wrote tx ty a j x ltx cov.3 cov.4 ha_s h)) in
+        let stp = inv.8 (ty * cols + tx) a b (omega (inside)) ha' hb' in
+        let c = known.requires.counted.1 tx ty ltx lty in
+        let len : b - a ≡ length M = omega (stp, c) in
+        ap (λ n. take n (drop a known.args.list.new)) len ∙ tr )
