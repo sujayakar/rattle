@@ -1,0 +1,433 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A fair run of the machine gives a fair run of the process.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.bare.specs.Lemmas.Machine use HasFollowed, is_commit_of
+from Rattle.bare.specs.Lemmas.Moves use busy_at
+from Rattle.bare.specs.Lemmas.Numbered use numbered, same_buffer
+from Rattle.bare.specs.Lemmas.Paces use Paces, executes_on, paces
+from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Runs use Next, Running, Stage, Step, next
+from Rattle.bare.specs.Lemmas.Setting use Setup, count_of, pages_in
+from Rattle.bare.specs.Lemmas.Unasked use IsBusy
+from Rattle.x86_processor.specs.Lemmas.User.Landing use all_are_ordered
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from RattleBehavior.Behavior use HangingCalls
+from RattleLanguage.Options use any, is_some
+from RattleLists.Cases use by_test
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Store
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use Process
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleThreads.Runs use FairRun, is_advance_of, is_landing_of, may_stay
+use X86.Base.Table
+from X86.Init use eqNat
+use X86.Machine.Fair
+from X86.Machine.Fair use Fair, Memory-ordered, ProcessorEvent-executes, Status-runnable
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Memory use Agent
+from X86.Machine.Processor use EntryPoint, ProcessorEvent, Status
+from X86.Machine.Prog use Exit, Prog, Stop
+from X86.Machine.Request use Req, Req-Ans
+from X86.State.Regs use Regs
+use X86.Std.Fin
+from X86.Std.Fin use Fin, eqFin
+use X86.Std.List as L
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+is_runnable : (status : Status)
+    → ((stop : Stop) → status ≢ Status.stopped stop)
+    → ((entry : EntryPoint) (how : Exit) → status ≢ Status.running entry (Prog.exit how))
+    → Status-runnable status ≡ true
+unfolding Status-runnable
+is_runnable Status.ready _ _ = refl
+is_runnable (Status.running _ (Prog.exit _)) _ never = absurd (never _ _ refl)
+is_runnable (Status.running _ (Prog.ask _ _)) _ _ = refl
+is_runnable (Status.running _ (Prog.ret _)) _ _ = refl
+is_runnable (Status.stopped stop) never _ = absurd (never stop refl)
+
+same_rest : {first second : EntryPoint} {rest other : Prog Regs}
+    → Status.running first rest ≡ Status.running second other
+    → rest ≡ other
+same_rest {rest} same = ap rest_of same
+  where
+    rest_of : Status → Prog Regs
+    rest_of (Status.running _ it) = it
+    rest_of _ = rest
+
+same_time : (one other : ℕ) → one ≡ other → one ≡ other
+same_time _ _ same = same
+
+last_of_three : (a b : Bool) → a || b || true ≡ true
+last_of_three = grind_qf
+
+one_of : (a b : Bool) (queue : List Store)
+    → (a ≡ true) ⊎ (b ≡ true) ⊎ (queue ≡ [])
+    → a || b || eqb (length queue) 0 ≡ true
+one_of _ _ _ it = grind_qf only it
+
+mod _ {setup : Setup} (run : Running setup) (state : ℕ → X86Machine (count_of setup))
+    (label : ℕ → Label (count_of setup))
+    (step : (time : ℕ) → Step setup (state time) (label time) (state (suc time)))
+    (start : Stage run (state 0)) where
+  abbrev pub at : (time : ℕ) → Stage run (state time)
+  at zero = start
+  at (suc time) = (next run (step time) (at time)).new
+
+  abbrev pub link : (time : ℕ) → Next run (state time) (at time) (label time) (state (suc time))
+  link time = next run (step time) (at time)
+
+  abbrev pub now_at : ℕ → Process (processor_of setup)
+  now_at time = (at time).now
+
+  abbrev Eventually : (from : ℕ) → (ℕ → Type 0) → Type 0
+  Eventually from Holds = (later : ℕ) × from ≤ later × Holds later
+
+  abbrev HasEnded : ℕ → Type 0
+  HasEnded time = is_some (now_at time).ended ≡ true
+
+  unless_ended : (time : ℕ) → HasEnded time ⊎ ((now_at time).ended ≡ none)
+  unless_ended time =
+      by_option (now_at time).ended (λ goes_on. inr goes_on) λ _ ended. inl (ap is_some ended)
+
+  mod _ (fair : Fair state label) where
+    mod _ (core : Fin (count_of setup)) (id : ThreadId) (here : run.seat core.val ≡ some id) where
+      abbrev status_at : ℕ → Status
+      status_at time = (Table.get (state time).processors core).status
+
+      abbrev commits_at : ℕ → Bool
+      commits_at time = is_commit_of run.cores run.seat core (label time)
+
+      busy : (time : ℕ)
+          → (now_at time).ended ≡ none
+          → IsBusy setup core (run.cores.around core) (Table.get (state time).processors core)
+      busy time goes_on =
+          busy_at ((at time).runs goes_on) run.are_valid goes_on
+            (run.is_sound _ _ (at time).reached goes_on) core id here
+
+      pace_at : (time : ℕ)
+          → (now_at time).ended ≡ none
+          → Paces
+              (executes_on core (label time))
+              (commits_at time)
+              (status_at time)
+              (status_at (suc time))
+      pace_at time goes_on = paces ((at time).runs goes_on) core (busy time goes_on) (step time).0
+
+      -- ## Every instruction ends
+
+      abbrev IsDue : ℕ → Type 0
+      IsDue time = HasEnded time ⊎ (executes_on core (label time) ≡ true)
+
+      due : (time : ℕ) → (distance : ℕ) × IsDue (distance + time)
+      due time =
+          let (later, order, how) = fair.executes core time in
+          let same : later ≡ (later - time) + time = omega order in
+          (later - time,
+            subst IsDue same (elim (unless_ended later) [
+              | inl ended ↦ inl ended
+              | inr goes_on ↦ inr (elim how [
+                | inl never ↦ absurd (false≢true (
+                      sym never
+                      ∙ is_runnable (status_at later) (busy later goes_on).never_stops
+                          λ _ _. (busy later goes_on).never_exits))
+                | inr (event, is_it, executes) ↦ rw (is_it, eqFin.beq_self core) executes
+              ])
+            ]))
+
+      abbrev Finishes : ℕ → Type 0
+      Finishes time = Eventually time λ later. HasEnded later ⊎ (commits_at later ≡ true)
+
+      later_finishes : (time : ℕ) → Finishes (suc time) → Finishes time
+      later_finishes time (later, order, how) = (later, omega order, how)
+
+      -- What comes after an answer does finish.
+      abbrev FinishesFrom : Prog Regs → Type 0
+      FinishesFrom rest =
+          (time : ℕ) (entry : EntryPoint)
+          → status_at time ≡ Status.running entry rest
+          → Finishes time
+
+      abbrev Follows : Prog Regs → Type 0
+      Follows (Prog.ask request next) = (answer : Req-Ans request) → FinishesFrom (next answer)
+      Follows _ = Unit
+
+      overdue : {A : Type 0} (time : ℕ)
+          → (now_at time).ended ≡ none
+          → executes_on core (label time) ≡ false
+          → IsDue (0 + time)
+          → A
+      overdue time goes_on quiet is_due =
+          elim (subst IsDue (same_time (0 + time) time omega) is_due) [
+            | inl ended ↦ absurd (false≢true (sym (ap is_some goes_on) ∙ ended))
+            | inr executes ↦ absurd (false≢true (sym quiet ∙ executes))
+          ]
+
+      after_one : {rest : Prog Regs}
+          → Follows rest
+          → (time : ℕ) (entry : EntryPoint) → status_at time ≡ Status.running entry rest
+          → ((now_at time).ended ≡ none
+              → executes_on core (label time) ≡ false
+              → status_at (suc time) ≡ status_at time
+              → Finishes time)
+          → Finishes time
+      after_one follows time entry here waits = elim (unless_ended time) [
+        | inl ended ↦ (time, omega, inl ended)
+        | inr goes_on ↦ elim (pace_at time goes_on) [
+          | Paces.finishes commits ↦ (time, omega, inr commits)
+          | Paces.begins ready _ ↦ absurd (cc only (here, ready))
+          | Paces.goes_on {request} {next} answer asking after ↦
+              later_finishes time
+                (subst Follows (same_rest (sym here ∙ asking)) follows answer (suc time) _ after)
+          | Paces.rests quiet same ↦ waits goes_on quiet same
+        ]
+      ]
+
+      gets_there : {rest : Prog Regs}
+          → Follows rest
+          → (distance time : ℕ) (entry : EntryPoint) → status_at time ≡ Status.running entry rest
+          → IsDue (distance + time)
+          → Finishes time
+      gets_there follows zero time entry here is_due =
+          after_one follows time entry here λ goes_on quiet _. overdue time goes_on quiet is_due
+      gets_there follows (suc distance) time entry here is_due =
+          after_one follows time entry here λ _ _ same.
+            later_finishes time (
+              gets_there follows distance (suc time) entry (same ∙ here) (subst IsDue omega is_due))
+
+      by_being_due : {rest : Prog Regs} → Follows rest → FinishesFrom rest
+      by_being_due follows time entry here =
+          let (distance, is_due) = due time in gets_there follows distance time entry here is_due
+
+      each_finishes : (rest : Prog Regs) → FinishesFrom rest
+      each_finishes (Prog.ask request next) = by_being_due λ answer. each_finishes (next answer)
+      each_finishes (Prog.ret _) = by_being_due tt
+      each_finishes (Prog.exit _) = by_being_due tt
+
+      begins_after : (time : ℕ)
+          → status_at time ≡ Status.ready
+          → ((now_at time).ended ≡ none
+              → executes_on core (label time) ≡ false
+              → status_at (suc time) ≡ status_at time
+              → Finishes time)
+          → Finishes time
+      begins_after time here waits = elim (unless_ended time) [
+        | inl ended ↦ (time, omega, inl ended)
+        | inr goes_on ↦ elim (pace_at time goes_on) [
+          | Paces.finishes commits ↦ (time, omega, inr commits)
+          | Paces.begins {entry} {rest} _ after ↦
+              later_finishes time (each_finishes rest (suc time) entry after)
+          | Paces.goes_on _ asking _ ↦ absurd (cc only (here, asking))
+          | Paces.rests quiet same ↦ waits goes_on quiet same
+        ]
+      ]
+
+      begins : (distance time : ℕ)
+          → status_at time ≡ Status.ready
+          → IsDue (distance + time)
+          → Finishes time
+      begins zero time here is_due =
+          begins_after time here λ goes_on quiet _. overdue time goes_on quiet is_due
+      begins (suc distance) time here is_due = begins_after time here λ _ _ same.
+          later_finishes time (begins distance (suc time) (same ∙ here) (subst IsDue omega is_due))
+
+      finishes : (time : ℕ) → Finishes time
+      finishes time = elim (unless_ended time) [
+        | inl ended ↦ (time, omega, inl ended)
+        | inr goes_on ↦ by_status (status_at time) refl goes_on
+      ]
+        where
+          by_status : (status : Status)
+              → status_at time ≡ status
+              → (now_at time).ended ≡ none
+              → Finishes time
+          by_status Status.ready here _ =
+              let (distance, is_due) = due time in begins distance time here is_due
+          by_status (Status.running entry rest) here _ = each_finishes rest time entry here
+          by_status (Status.stopped stop) here goes_on =
+              absurd ((busy time goes_on).never_stops stop here)
+
+      -- ## Between any two of them, the task advances
+
+      abbrev Turns : ℕ → Type 0
+      Turns time =
+          Eventually time
+            λ later. HasEnded later ⊎ (any (is_advance_of id) (link later).labels ≡ true)
+
+      retired_at : ℕ → Bool
+      retired_at time = (at time).has_retired core
+
+      paces_of : (time : ℕ)
+          → (now_at time).ended ≡ none
+          → (retired_at (suc time) ≡ true
+              → retired_at time || any (is_advance_of id) (link time).labels ≡ true)
+            × (commits_at time ≡ true
+                → (retired_at (suc time) ≡ false)
+                  × (retired_at time || any (is_advance_of id) (link time).labels ≡ true))
+      unfolding retired_at
+      paces_of time goes_on =
+          let (it, same_labels, _, same_retired) = (link time).if_running goes_on in
+          rw (same_labels, same_retired) (it.advances core id here)
+
+      later_turns : (time : ℕ) → Turns (suc time) → Turns time
+      later_turns time (later, order, how) = (later, omega order, how)
+
+      not_both : {one other : Bool} → one || other ≡ true → one ≡ false → other ≡ false → ⊥
+      not_both = grind_qf
+
+      turns_after : (time : ℕ)
+          → retired_at time ≡ false
+          → ((now_at time).ended ≡ none
+              → any (is_advance_of id) (link time).labels ≡ false
+              → retired_at (suc time) ≡ false
+              → Turns time)
+          → Turns time
+      turns_after time fresh waits = elim (unless_ended time) [
+        | inl ended ↦ (time, omega, inl ended)
+        | inr goes_on ↦
+            by_test (any (is_advance_of id) (link time).labels)
+              (λ advances. (time, omega, inr advances))
+              λ still. waits goes_on still (
+                by_test (retired_at (suc time))
+                  (λ early. absurd (not_both ((paces_of time goes_on).0 early) fresh still))
+                  λ late. late)
+      ]
+
+      abbrev HasFinished : ℕ → Type 0
+      HasFinished time = HasEnded time ⊎ (commits_at time ≡ true)
+
+      turns_within :
+          (distance time : ℕ) → retired_at time ≡ false → HasFinished (distance + time) → Turns time
+      turns_within zero time fresh how = turns_after time fresh λ goes_on still _.
+          elim (subst HasFinished (same_time (0 + time) time omega) how) [
+            | inl ended ↦ absurd (false≢true (sym (ap is_some goes_on) ∙ ended))
+            | inr commits ↦ absurd (not_both ((paces_of time goes_on).1 commits).1 fresh still)
+          ]
+      turns_within (suc distance) time fresh how = turns_after time fresh λ _ _ still_fresh.
+          later_turns time
+            (turns_within distance (suc time) still_fresh (subst HasFinished omega how))
+
+      turns : (time : ℕ) → Turns time
+      turns time =
+          let (first, after, how) = finishes time in
+          elim (unless_ended first) [
+            | inl ended ↦ (first, after, inl ended)
+            | inr goes_on ↦ elim how [
+              | inl ended ↦ (first, after, inl ended)
+              | inr commits ↦
+                  let (second, order, how) = finishes (suc first) in
+                  let (last, beyond, turned) =
+                    turns_within (second - suc first) (suc first)
+                      ((paces_of first goes_on).1 commits).0
+                      (subst HasFinished (omega order) how) in
+                  (last, omega (after, beyond), turned)
+            ]
+          ]
+
+      -- ## Its stores land
+
+      loses_head : (time : ℕ)
+          → (now_at time).ended ≡ none
+          → (now_at (suc time)).ended ≡ none
+          → Memory-ordered (state (time + 1)).mem (Agent.processor core)
+            ≡ L.drop 1 (Memory-ordered (state time).mem (Agent.processor core))
+          → (any (is_landing_of id) (link time).labels ≡ true)
+            ⊎ ((now_at time).memory.buffers id ≡ [])
+      unfolding Memory-ordered
+      loses_head time goes_on still lost =
+          let (it, same_labels, _, _) = (link time).if_running goes_on in
+          let ordered = λ (time : ℕ) (goes_on : (now_at time).ended ≡ none).
+            in_order ((at time).runs goes_on).settled.matches in
+          let next : time + 1 ≡ suc time = omega in
+          let lost_now : Memory-ordered (state (suc time)).mem (Agent.processor core)
+              ≡ L.drop 1 (Memory-ordered (state time).mem (Agent.processor core)) =
+            subst
+              (λ it.
+                Memory-ordered (state it).mem (Agent.processor core)
+                ≡ L.drop 1 (Memory-ordered (state time).mem (Agent.processor core)))
+              next lost in
+          subst⁻¹
+            (λ labels.
+              (any (is_landing_of id) labels ≡ true) ⊎ ((now_at time).memory.buffers id ≡ []))
+            same_labels
+            (it.lands core.val id here
+              (sym (ordered (suc time) still) ∙ lost_now ∙ ap (L.drop 1) (ordered time goes_on)))
+        where
+          in_order : {memory middle : _}
+              → MemoryMatches (pages_in setup) run.seat (numbered memory) middle
+              → Memory-ordered memory (Agent.processor core)
+                ≡ Table.get (numbered memory).buffer (Agent.processor core.val)
+          in_order {memory} matches =
+              ap (L.filter _) (sym (same_buffer memory (Agent.processor core)))
+              ∙ all_are_ordered run.are_valid matches core.val id here
+
+      lands : (from : ℕ)
+          → Eventually from λ later.
+            HasEnded later
+            ⊎ (any (is_landing_of id) (link later).labels ≡ true)
+            ⊎ ((now_at later).memory.buffers id ≡ [])
+      lands from =
+          let (time, order, lost) = fair.drains (Agent.processor core) from in
+          elim (unless_ended time) [
+            | inl ended ↦ (time, order, inl ended)
+            | inr goes_on ↦ elim (unless_ended (suc time)) [
+              | inl ended ↦ (suc time, omega order, inl ended)
+              | inr still ↦ (time, order, inr (loses_head time goes_on still lost))
+            ]
+          ]
+
+    -- ## The run
+
+    has_turn : (may_hang : HangingCalls) (id : ThreadId) (now : ℕ)
+        → (later : ℕ) × now ≤ later
+          × (is_some (now_at later).ended
+                || any (is_advance_of id) (link later).labels
+                || may_stay may_hang ((now_at later).tasks id)
+              ≡ true)
+    has_turn may_hang id now = elim (run.find_seat id) [
+      | inl (core, here) ↦
+          let (later, order, how) = turns core id here now in (later, order, grind_qf only how)
+      | inr nowhere ↦ elim (unless_ended now) [
+        | inl ended ↦ (now, omega, grind_qf only ended)
+        | inr goes_on ↦ (now, omega,
+            rw (((at now).runs goes_on).unseated id nowhere) (
+              last_of_three (is_some (now_at now).ended)
+                (any (is_advance_of id) (link now).labels)))
+      ]
+    ]
+
+    has_landed : (id : ThreadId) (now : ℕ)
+        → (later : ℕ) × now ≤ later
+          × (is_some (now_at later).ended
+                || any (is_landing_of id) (link later).labels
+                || eqb (length ((now_at later).memory.buffers id)) 0
+              ≡ true)
+    has_landed id now = elim (run.find_seat id) [
+      | inl (core, here) ↦
+          let (later, order, how) = lands core id here now in (later, order, one_of _ _ _ how)
+      | inr nowhere ↦ elim (unless_ended now) [
+        | inl ended ↦ (now, omega, one_of _ _ _ (inl ended))
+        | inr goes_on ↦ (now, omega,
+            one_of _ (any (is_landing_of id) (link now).labels) ((now_at now).memory.buffers id)
+              (inr (inr (((at now).runs goes_on).settled.matches.unseated id nowhere))))
+      ]
+    ]
+
+    pub fair_run : (may_hang : HangingCalls) → FairRun setup.host may_hang
+    fair_run may_hang = record {
+      state = now_at;
+      labels = λ time. (link time).labels;
+      steps = λ time. (link time).steps;
+      to_threads = has_turn may_hang;
+      to_stores = has_landed;
+    }

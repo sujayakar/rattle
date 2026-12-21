@@ -45,7 +45,7 @@ from X86.Std.Fin use Fin
 from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.List use [], append-nil, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 has_retired_or_not :
@@ -113,6 +113,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
             ProcessSteps.then_steps id tied.is_running
               (ProcessStep.by_user is_task (TaskStep.begins asks)) ProcessSteps.stays;
         same_mapped = refl;
+        when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));
         shows = sym (append-nil now.trace);
         others = λ other differs. (assigned_other now.tasks id task other differs,
             assigned_other now.stable id now.mapped other differs);

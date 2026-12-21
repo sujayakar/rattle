@@ -9,6 +9,7 @@ from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, pro
 from Rattle.bare.specs.Lemmas.Setting use Setup, pages_in
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
 from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_other, assigned_own
+from RattleBehavior.Behavior use Status as Ending
 from RattleDenotation.Platform use Event
 from RattleLanguage.Options use any
 from RattleLemmas.Proofs.Tests use eqb_self
@@ -24,19 +25,20 @@ from X86.State.Regs use Regs
 from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none
+from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (setup : Setup) (IsServing : ServiceRelation setup) (seat : ℕ → Option ThreadId)
     (now : Process (processor_of setup)) (id : ThreadId) where
   -- The process has followed a step that left the processor and its memory like this, and that shows
-  -- these events.
-  pub record Follows (shown : List Event) (had_retired is_commit : Bool) (saved : Regs)
-      (status : Status) (real : Memory ℕ) : Type 0 where
+  -- these events. If it ends the process, `Ends` holds.
+  pub record Follows (shown : List Event) (Ends : Ending → Type 0) (had_retired is_commit : Bool)
+      (saved : Regs) (status : Status) (real : Memory ℕ) : Type 0 where
     pub labels : List Label
     pub later : Process (processor_of setup)
     pub steps : ProcessSteps setup.host now labels later
     pub same_mapped : later.mapped ≡ now.mapped
+    pub when_ended : (how : Ending) → later.ended ≡ some how → Ends how
     pub shows : later.trace ≡ now.trace ++ shown
     pub others : (other : ThreadId)
         → other ≢ id
@@ -56,7 +58,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
     {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
     (tied : IsTied setup real seat now slot id) where
   abbrev pub IsFollowed : (had_retired is_commit : Bool) → Regs → Status → Memory ℕ → Type 0
-  IsFollowed = Follows setup IsServing seat now id []
+  IsFollowed = Follows setup IsServing seat now id [] λ _. ⊥
 
   pub stands_still :
       {had_retired is_commit : Bool} {saved : Regs} {status : Status} {memory : Memory ℕ}
@@ -72,6 +74,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
     later = now;
     steps = ProcessSteps.stays;
     same_mapped = refl;
+    when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));
     shows = sym (append-nil now.trace);
     others = λ _ _. (refl, refl);
     matches = matches;
@@ -105,6 +108,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
             ProcessSteps.then_steps id tied.is_running (ProcessStep.by_user is_task step)
               ProcessSteps.stays;
         same_mapped = refl;
+        when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));
         shows = sym (append-nil now.trace);
         others = λ other differs. (assigned_other now.tasks id task other differs, refl);
         matches = matches;

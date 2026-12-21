@@ -1,0 +1,133 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A run of the machine gives one of the process, which is fair if the machine's is.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.bare.specs.Lemmas.Machine use
+    Cores, HasFollowed, IsRunning, is_commit_of, is_trap, shown_in
+from Rattle.bare.specs.Lemmas.Moves use busy_at, moves
+from Rattle.bare.specs.Lemmas.Numbered use numbered
+from Rattle.bare.specs.Lemmas.Paces use Paces, executes_on, paces
+from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Setting use Setup, count_of, pages_in
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid
+from RattleLanguage.Options use any, is_some
+from RattleMemory.Memory use ThreadId
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use Process
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleThreads.Runs use IsSound, ProcessSteps, is_advance_of, is_landing_of
+use X86.Base.Table
+from X86.Init use eqNat
+from X86.Isa use x86Isa
+use X86.Machine.Label
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Memory use Agent, x86Memory
+from X86.Machine.Step use Machine-Step
+use X86.Std.Fin
+from X86.Std.Fin use Fin, eqFin
+use X86.Std.List as L
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+steps_append :
+    {processor : _} {host : Middle.Host processor} {now next last : Process processor}
+    {one more : List Middle.Label}
+    → ProcessSteps host now one next
+    → ProcessSteps host next more last
+    → ProcessSteps host now (one ++ more) last
+steps_append ProcessSteps.stays rest = rest
+steps_append (ProcessSteps.then_steps id alive step more) rest =
+    ProcessSteps.then_steps id alive step (steps_append more rest)
+
+-- What a run relies on: which processor runs which task, and that the process never goes wrong.
+pub record Running (setup : Setup) : Type 1 where
+  pub cores : Cores setup
+  pub seat : ℕ → Option ThreadId
+  pub are_valid : AreValid (pages_in setup)
+  pub find_seat : (id : ThreadId)
+      → ((core : Fin (count_of setup)) × (seat core.val ≡ some id))
+        ⊎ ((slot : ℕ) → seat slot ≢ some id)
+  pub first : Process (processor_of setup)
+  pub is_sound : (labels : List Middle.Label) (now : Process (processor_of setup))
+      → ProcessSteps setup.host first labels now
+      → now.ended ≡ none
+      → (id : ThreadId) → IsSound setup.host now id
+
+abbrev pub Step : (setup : Setup)
+    → X86Machine (count_of setup)
+    → Label (count_of setup)
+    → X86Machine (count_of setup)
+    → Type 0
+Step setup before label after =
+    Machine-Step x86Isa setup.chip.config.cfg (x86Memory setup.chip.config.cfg.profile) before label
+      after
+    × (X86.Machine.Label.closed (λ _. false) label ≡ true)
+
+mod _ {setup : Setup} (run : Running setup) where
+  -- The process has got here, and unless it has ended, the machine still runs it.
+  pub record Stage (machine : X86Machine (count_of setup)) : Type 0 where
+    pub now : Process (processor_of setup)
+    pub labels : List Middle.Label
+    pub reached : ProcessSteps setup.host run.first labels now
+    pub has_retired : Fin (count_of setup) → Bool
+    pub runs : now.ended ≡ none → IsRunning run.cores run.seat machine now has_retired
+
+  pub record Next (machine : X86Machine (count_of setup)) (old : Stage machine)
+      (label : Label (count_of setup)) (after : X86Machine (count_of setup)) : Type 0 where
+    pub new : Stage after
+    pub labels : List Middle.Label
+    pub steps : ProcessSteps setup.host old.now labels new.now
+    pub if_ended : is_some old.now.ended ≡ true → new.now ≡ old.now
+    pub if_running :
+        old.now.ended ≡ none
+        → (it : HasFollowed run.cores run.seat machine old.now old.has_retired label after)
+          × (labels ≡ it.labels)
+          × (new.now ≡ it.later)
+          × (new.has_retired ≡ it.has_retired)
+
+  pub next :
+      {machine : X86Machine (count_of setup)} {label : Label (count_of setup)}
+      {after : X86Machine (count_of setup)}
+      → Step setup machine label after
+      → (old : Stage machine) → Next machine old label after
+  next {machine} {label} {after} (step, quiet) old = by_option old.now.ended goes ends
+    where
+      goes : old.now.ended ≡ none → Next machine old label after
+      goes goes_on =
+          let it =
+            moves (old.runs goes_on) run.are_valid goes_on
+              (run.is_sound old.labels old.now old.reached goes_on) step quiet in
+          record {
+            new = record {
+              now = it.later;
+              labels = old.labels ++ it.labels;
+              reached = steps_append old.reached it.steps;
+              has_retired = it.has_retired;
+              runs = it.still_runs;
+            };
+            labels = it.labels;
+            steps = it.steps;
+            if_ended = λ ended. absurd (false≢true (sym (ap is_some goes_on) ∙ ended));
+            if_running = λ _. (it, refl, refl, refl);
+          }
+
+      ends : (status : _) → old.now.ended ≡ some status → Next machine old label after
+      ends status ended = record {
+        new = record {
+          now = old.now;
+          labels = old.labels;
+          reached = old.reached;
+          has_retired = old.has_retired;
+          runs = λ goes_on. absurd (none-ne-some status (sym goes_on ∙ ended));
+        };
+        labels = [];
+        steps = ProcessSteps.stays;
+        if_ended = λ _. refl;
+        if_running = λ goes_on. absurd (none-ne-some status (sym goes_on ∙ ended));
+      }

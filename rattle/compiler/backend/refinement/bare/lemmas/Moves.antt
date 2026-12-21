@@ -7,7 +7,7 @@ from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess, changed_by, contents_outside
 from Rattle.bare.specs.Lemmas.Machine use
     CoreIs, Cores, HasFollowed, Idling, IsRunning, asks_platform, is_commit_of, is_trap, raises,
-    settles, shown_in, updated
+    settled_by, settles, shown_in, updated
 from Rattle.bare.specs.Lemmas.Numbered use internal_steps, named, numbered, same_contents, serves
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, processor_of
@@ -226,35 +226,35 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
       record {
         accesses = accesses;
         arrives = arrives;
-        no_shootdowns = running.no_shootdowns;
-        messages = running.messages;
+        no_shootdowns = running.settled.no_shootdowns;
+        messages = running.settled.messages;
       }
   served_so {core} (Machine-Serve.memory access served) _ =
       let (accesses, arrives) = accessing core access served in
       record {
         accesses = accesses;
         arrives = arrives;
-        no_shootdowns = running.no_shootdowns;
-        messages = running.messages;
+        no_shootdowns = running.settled.no_shootdowns;
+        messages = running.settled.messages;
       }
   served_so {core} (Machine-Serve.platform served) ports =
       let same = port_changes_nothing served ports in
       record {
         accesses = refl;
         arrives = tt;
-        no_shootdowns = ap (λ it. it.shootdowns) same ∙ running.no_shootdowns;
+        no_shootdowns = ap (λ it. it.shootdowns) same ∙ running.settled.no_shootdowns;
         messages = λ other signal listed.
-            running.messages other signal
+            running.settled.messages other signal
               (subst ((other, signal) ∈◌) (ap (λ it. it.inFlight) same) listed);
       }
   served_so {core} (Machine-Serve.receive before later {m} sent _) _ = record {
     accesses = refl;
     arrives =
-        running.messages core m
+        running.settled.messages core m
           (subst⁻¹ ((core, m) ∈◌) sent (in_the_middle before later (core, m)));
-    no_shootdowns = running.no_shootdowns;
+    no_shootdowns = running.settled.no_shootdowns;
     messages = λ other signal listed.
-        running.messages other signal
+        running.settled.messages other signal
           (subst⁻¹ ((other, signal) ∈◌) sent (from_part before later (core, m) listed));
   }
 
@@ -298,17 +298,28 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
 
   mod _ (valid : AreValid (pages_in setup)) (goes_on : now.ended ≡ none)
       (sound : (id : ThreadId) → IsSound setup.host now id) where
-    tied : (slot : ℕ) (id : ThreadId)
+    pub tied : (slot : ℕ) (id : ThreadId)
         → seat slot ≡ some id
         → IsTied setup (numbered machine.mem) seat now slot id
     tied slot id seated = record {
       is_running = goes_on;
-      same_mapped = running.same_mapped;
+      same_mapped = running.settled.same_mapped;
       seated = seated;
       are_valid = valid;
-      matches = running.matches;
+      matches = running.settled.matches;
       is_sound = sound id;
     }
+
+    pub busy_at : (core : Fin (count_of setup)) (id : ThreadId)
+        → seat core.val ≡ some id
+        → IsBusy setup core (cores.around core) (Table.get machine.processors core)
+    busy_at core id here =
+        let (kept, calm, doing) =
+          subst
+            (λ it.
+              CoreIs cores seat core it (Table.get machine.processors core) now (has_retired core))
+            here (running.each core) in
+        is_busy (cores.around core) (cores.services core) (tied core.val id here) kept calm doing
 
     keeps_stores : {after : Memory ℕ}
         → NoneShorter (numbered machine.mem) after
@@ -317,7 +328,8 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           ≡ L.drop 1 (Table.get (numbered machine.mem).buffer (Agent.processor slot))
         → now.memory.buffers id ≡ []
     keeps_stores longer slot id seated lost =
-        was_empty valid running.matches slot id seated _ (longer (Agent.processor slot)) lost
+        was_empty valid running.settled.matches slot id seated _ (longer (Agent.processor slot))
+          lost
 
     -- The process stands still.
     stays_put : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
@@ -337,6 +349,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
       never_traps = quiet;
       has_retired = has_retired;
       still_runs = λ _. runs;
+      when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
       advances = λ core id seated. (λ early. rw early refl,
           λ commits. absurd (false≢true (sym (uncommitted core id seated) ∙ commits)));
       lands = λ slot id seated lost.
@@ -368,11 +381,12 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           → MemoryMatches (pages_in setup) seat (numbered after.mem) now.memory
             × ((numbered after.mem).contents ≡ (numbered machine.mem).contents)
       reads_only none same _ =
-          (subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) same running.matches,
+          (subst (λ it. MemoryMatches (pages_in setup) seat it now.memory) same
+              running.settled.matches,
             sym (ap (λ (it : Memory ℕ). it.contents) same))
       reads_only (some it) served harmless = elim (harmless it refl) [
-        | inl reads ↦ read_matches valid running.matches reads served
-        | inr (place, same) ↦ copy_matches valid running.matches {place = place} (
+        | inl reads ↦ read_matches valid running.settled.matches reads served
+        | inr (place, same) ↦ copy_matches valid running.settled.matches {place = place} (
             subst
               (λ event.
                 Serve setup.chip.config.cfg.profile (numbered machine.mem)
@@ -407,11 +421,14 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             never_traps = quiet;
             has_retired = updated cores seat has_retired core (has_retired core);
             still_runs = λ _.
-                settles cores seat {after = after} running core c (has_retired core) refl matches
-                  (subst⁻¹ (cores.around core).HasTables
-                    (sym (same_contents after.mem) ∙ same ∙ same_contents machine.mem)
-                    (running.has_tables core))
-                  served.no_shootdowns served.messages (rw free still_idle) λ _ _ _ _. (refl, refl);
+                settles cores seat {after = after} running core c (has_retired core)
+                  (settled_by cores seat {after = after} running.settled core c refl matches
+                    (subst⁻¹ (cores.around core).HasTables
+                      (sym (same_contents after.mem) ∙ same ∙ same_contents machine.mem)
+                      (running.settled.has_tables core))
+                    served.no_shootdowns served.messages)
+                  (rw free still_idle) (λ _ _ _ _. (refl, refl)) λ _ _. refl;
+            when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
             advances = λ other id seated.
                 by_test (other == core)
                   (λ is_it. absurd (
@@ -442,7 +459,8 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           let (quiet, ports) = is_tame (is_busy around services own kept calm doing) step in
           let served = served_so serves ports in
           let tables : around.HasTables (numbered machine.mem).contents =
-            subst⁻¹ around.HasTables (same_contents machine.mem) (running.has_tables core) in
+            subst⁻¹ around.HasTables (same_contents machine.mem)
+              (running.settled.has_tables core) in
           let longer = access_lengthens (ProcessorEvent-access event) served.accesses in
           let lasts =
             λ (slot : ℕ) (id : ThreadId) (seated : seat slot ≡ some id)
@@ -453,6 +471,11 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             served.arrives) [
               | inl outcome ↦
                   let follows = outcome.follows in
+                  let settled =
+                    settled_by cores seat {after = after} running.settled core c follows.same_mapped
+                      follows.matches
+                      (subst around.HasTables (same_contents after.mem) outcome.has_tables)
+                      served.no_shootdowns served.messages in
                   record {
                     labels = follows.labels;
                     later = follows.later;
@@ -460,16 +483,23 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     shows = rw here follows.shows;
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core follows.has_retired;
+                    when_ended = λ how over. record {
+                      settled = settled;
+                      core = core;
+                      is_over =
+                          subst⁻¹ (services.IsOver how) (get_set_same machine.processors core c)
+                            (follows.when_ended how over);
+                    };
                     still_runs = λ goes_on.
-                        let (kept, calm, tables) = outcome.goes_on goes_on in
+                        let (kept, calm) = outcome.goes_on goes_on in
                         settles cores seat {after = after} running core c follows.has_retired
-                          follows.same_mapped follows.matches
-                          (subst around.HasTables (same_contents after.mem) tables)
-                          served.no_shootdowns served.messages
-                          (rw here (kept, calm, follows.doing goes_on))
-                          λ other found differs seated. follows.others found λ same.
+                          settled (rw here (kept, calm, follows.doing goes_on))
+                          (λ other found differs seated. follows.others found λ same.
                             false≢true (
-                              sym differs ∙ same_core other found seated (ap some same ∙ sym here));
+                              sym differs ∙ same_core other found seated (ap some same ∙ sym here)))
+                          λ found nowhere.
+                            (follows.others found
+                              λ same. nowhere core.val (here ∙ ap some (sym same))).0;
                     advances = λ other found seated.
                         by_test (other == core)
                           (λ is_it.
@@ -495,13 +525,15 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core (has_retired core);
                     still_runs = λ _.
-                        settles cores seat {after = after} running core c (has_retired core) refl
-                          still.matches
-                          (subst around.HasTables (same_contents after.mem) still.has_tables)
-                          served.no_shootdowns served.messages
+                        settles cores seat {after = after} running core c (has_retired core)
+                          (settled_by cores seat {after = after} running.settled core c refl
+                            still.matches
+                            (subst around.HasTables (same_contents after.mem) still.has_tables)
+                            served.no_shootdowns served.messages)
                           (rw here (subst⁻¹ (HasControl setup) still.same_regs kept, still.is_calm,
                             rw (still.same_regs, still.same_status) doing))
-                          λ _ _ _ _. (refl, refl);
+                          (λ _ _ _ _. (refl, refl)) λ _ _. refl;
+                    when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
                     advances = λ other found seated.
                         by_test (other == core)
                           (λ is_it.
@@ -519,7 +551,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
               → (other == core) ≡ true
           same_core other found seated same =
               beq_of_eq other.val core.val
-                (running.matches.one_seat other.val core.val found seated (sym same))
+                (running.settled.matches.one_seat other.val core.val found seated (sym same))
 
     -- ## A store reaches memory
 
@@ -530,14 +562,15 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             (record machine { mem = after })
     by_memory {agent} {after} step =
         let there = internal_steps step in
-        let (slot, id, is_slot, seated) = lander_is_seated valid running.matches there in
+        let (slot, id, is_slot, seated) = lander_is_seated valid running.settled.matches there in
         let landing =
           subst
             (λ it.
               Internal setup.chip.config.cfg.profile (numbered machine.mem) it (numbered after))
             is_slot there in
         let (labels, memory, steps, matches, lands) =
-          internal_matches valid setup.host now goes_on running.matches slot id seated landing in
+          internal_matches valid setup.host now goes_on running.settled.matches slot id seated
+            landing in
         record {
           labels = labels;
           later = record now { memory = memory };
@@ -545,24 +578,28 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           shows = sym (append-nil now.trace);
           never_traps = refl;
           has_retired = has_retired;
+          when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
           still_runs = λ _. record {
-            same_mapped = running.same_mapped;
-            matches = matches;
-            has_tables = λ core.
-                let around = cores.around core in
-                subst around.HasTables (same_contents after) (
-                  around.keeps_tables (numbered machine.mem).contents (numbered after).contents
-                    (λ it is_table. internal_keeps landing it λ entry listed inside.
-                      let (address, placed, writable, _, _, _, _, _) =
-                        buffered_address valid running.matches _ entry listed it inside in
-                      false≢true (
-                        sym (around.is_apart address writable)
-                        ∙ ap around.is_table placed
-                        ∙ is_table))
-                    (subst⁻¹ around.HasTables (same_contents machine.mem)
-                      (running.has_tables core)));
-            no_shootdowns = running.no_shootdowns;
-            messages = running.messages;
+            settled = record {
+              same_mapped = running.settled.same_mapped;
+              matches = matches;
+              has_tables = λ core.
+                  let around = cores.around core in
+                  subst around.HasTables (same_contents after) (
+                    around.keeps_tables (numbered machine.mem).contents (numbered after).contents
+                      (λ it is_table. internal_keeps landing it λ entry listed inside.
+                        let (address, placed, writable, _, _, _, _, _) =
+                          buffered_address valid running.settled.matches _ entry listed it inside in
+                        false≢true (
+                          sym (around.is_apart address writable)
+                          ∙ ap around.is_table placed
+                          ∙ is_table))
+                      (subst⁻¹ around.HasTables (same_contents machine.mem)
+                        (running.settled.has_tables core)));
+              no_shootdowns = running.settled.no_shootdowns;
+              messages = running.settled.messages;
+            };
+            unseated = running.unseated;
             each = λ core. same_core core (seat core.val) (running.each core);
           };
           advances =
@@ -587,7 +624,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     let kept =
                         Internal_keeps_others landing (Agent.processor own)
                           λ same. false≢true (sym differs ∙ beq_of_eq own slot (slot_of same)) in
-                      was_empty valid running.matches own found own_seat _
+                      was_empty valid running.settled.matches own found own_seat _
                         (subst⁻¹
                           (λ it.
                             L.length (Table.get (numbered machine.mem).buffer (Agent.processor own))
@@ -641,13 +678,18 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           still_runs = λ _.
               settles cores seat {after = after} running core
                 (record c { apic = (Apic-pulse c.apic c.regs time which).0 }) (has_retired core)
-                refl running.matches (running.has_tables core) running.no_shootdowns
-                (λ other signal.
-                  from_append
-                    (λ (it : Fin (count_of setup) × ApicSignal). (cores.around it.0).MayArrive it.1)
-                    machine.platform.inFlight _ (λ it. running.messages it.0 it.1)
-                    (posted (Apic-pulse c.apic c.regs time which).1 may) (other, signal))
-                own λ _ _ _ _. (refl, refl);
+                (settled_by cores seat {after = after} running.settled core
+                  (record c { apic = (Apic-pulse c.apic c.regs time which).0 }) refl
+                  running.settled.matches (running.settled.has_tables core)
+                  running.settled.no_shootdowns
+                  λ other signal.
+                    from_append
+                      (λ (it : Fin (count_of setup) × ApicSignal).
+                        (cores.around it.0).MayArrive it.1)
+                      machine.platform.inFlight _ (λ it. running.settled.messages it.0 it.1)
+                      (posted (Apic-pulse c.apic c.regs time which).1 may) (other, signal))
+                own (λ _ _ _ _. (refl, refl)) λ _ _. refl;
+          when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
           advances = λ other found seated.
               by_test (other == core)
                 (λ is_it.
@@ -702,18 +744,21 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     moves Machine-Step.tick _ =
         stays_put refl refl (λ _ _ _. refl)
           (record {
-            same_mapped = running.same_mapped;
-            matches = running.matches;
-            has_tables = running.has_tables;
-            no_shootdowns = running.no_shootdowns;
-            messages = running.messages;
+            settled = record {
+              same_mapped = running.settled.same_mapped;
+              matches = running.settled.matches;
+              has_tables = running.settled.has_tables;
+              no_shootdowns = running.settled.no_shootdowns;
+              messages = running.settled.messages;
+            };
+            unseated = running.unseated;
             each = running.each;
           })
           λ _. omega
     moves (Machine-Step.timer {i} {which}) _ = ticks i which
     moves (Machine-Step.shootdown before after sent _ _ _ _) _ =
-        absurd (split_ne_nil before _ after (sym running.no_shootdowns ∙ sent))
+        absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
     moves (Machine-Step.skipShootdown before after sent _ _ _) _ =
-        absurd (split_ne_nil before _ after (sym running.no_shootdowns ∙ sent))
+        absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
     moves (Machine-Step.splitShootdown before after sent _ _ _) _ =
-        absurd (split_ne_nil before _ after (sym running.no_shootdowns ∙ sent))
+        absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))

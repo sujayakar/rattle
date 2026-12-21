@@ -16,6 +16,7 @@ from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count
 from Rattle.bare.specs.Lemmas.Unasked use Arrives, Executes, IsBusy, StaysPut, stays_or_executes
 from Rattle.x86_processor.specs.Instruction use MayResume, Registers, registers_of, registers_with
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from RattleBehavior.Behavior use Status as Ending
 from RattleDenotation.Platform use Event
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Log
@@ -95,16 +96,19 @@ events_of _ _ _ = []
 
 mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
     {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)} {id : ThreadId} where
-  -- The process has followed a step, and unless it has ended, all is as before the next one.
-  pub record Outcome (IsServing : ServiceRelation setup) (shown : List Event)
-      (had_retired commits : Bool) (after : Processor) (memory : Memory ℕ) : Type 0 where
+  -- The process has followed a step, and unless it has ended, all is as before the next one. If it
+  -- has, `IsOver` holds of the processor.
+  pub record Outcome (IsServing : ServiceRelation setup) (IsOver : Ending → Processor → Type 0)
+      (shown : List Event) (had_retired commits : Bool) (after : Processor) (memory : Memory ℕ)
+      : Type 0 where
     pub follows :
-        Follows setup IsServing seat now id shown had_retired commits after.regs after.status memory
+        Follows setup IsServing seat now id shown
+          (λ how. IsOver how after)
+          had_retired commits after.regs after.status memory
+    pub has_tables : around.HasTables memory.contents
     pub goes_on :
         follows.later.ended ≡ none
-        → HasControl setup after.regs
-          × around.IsCalm after.mmu after.readAhead after.apic
-          × around.HasTables memory.contents
+        → HasControl setup after.regs × around.IsCalm after.mmu after.readAhead after.apic
 
 mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core) where
   -- What the lemmas need of the services that the kernel asks of the machine.
@@ -112,6 +116,8 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
     pub IsServing : ServiceRelation setup
     -- The events that a request to the platform shows, with its answer.
     pub shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event
+    -- How it leaves a processor that has asked for the process to end.
+    pub IsOver : Ending → Processor → Type 0
     pub begins :
         {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
         {slot : ℕ} {id : ThreadId} {saved : Regs} {resumes : Bool}
@@ -143,7 +149,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → IsServing c.regs c.status (now.tasks id) had_retired
         → Executes setup core c event after
         → Accesses setup slot event real memory
-        → Outcome around {seat = seat} {now = now} {id = id} IsServing
+        → Outcome around {seat = seat} {now = now} {id = id} IsServing IsOver
             (events_of shown_by id event)
             had_retired
             (is_commit event)
@@ -156,11 +162,11 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
     Doing = IsDoing setup services.IsServing (now.stable id)
 
     abbrev pub Next : (had_retired commits : Bool) → Processor → Memory ℕ → Type 0
-    Next = Outcome around {seat = seat} {now = now} {id = id} services.IsServing []
+    Next = Outcome around {seat = seat} {now = now} {id = id} services.IsServing services.IsOver []
 
     abbrev pub NextAfter : ProcessorEvent → (had_retired : Bool) → Processor → Memory ℕ → Type 0
     NextAfter event had_retired =
-        Outcome around {seat = seat} {now = now} {id = id} services.IsServing
+        Outcome around {seat = seat} {now = now} {id = id} services.IsServing services.IsOver
           (events_of services.shown_by id event) had_retired (is_commit event)
 
     -- ## The steps of an instruction
@@ -256,21 +262,35 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → around.HasTables memory.contents
         → Next had_retired commits after memory
     outcome follows kept calm tables = record {
-      follows = follows;
-      goes_on = λ _. (kept, calm, tables);
+      follows = record {
+        labels = follows.labels;
+        later = follows.later;
+        steps = follows.steps;
+        same_mapped = follows.same_mapped;
+        when_ended = λ how ended. absurd (follows.when_ended how ended);
+        shows = follows.shows;
+        others = follows.others;
+        matches = follows.matches;
+        has_retired = follows.has_retired;
+        doing = follows.doing;
+        on_retiring = follows.on_retiring;
+        on_commit = follows.on_commit;
+      };
+      has_tables = tables;
+      goes_on = λ _. (kept, calm);
     }
 
     shows_nothing :
         {shown : List Event} {had_retired commits : Bool} {after : Processor} {memory : Memory ℕ}
         → shown ≡ []
         → Next had_retired commits after memory
-        → Outcome around {seat = seat} {now = now} {id = id} services.IsServing shown had_retired
-            commits after memory
+        → Outcome around {seat = seat} {now = now} {id = id} services.IsServing services.IsOver
+            shown had_retired commits after memory
     shows_nothing {had_retired} {commits} {after} {memory} nothing =
         subst⁻¹
           (λ shown.
-            Outcome around {seat = seat} {now = now} {id = id} services.IsServing shown had_retired
-              commits after memory)
+            Outcome around {seat = seat} {now = now} {id = id} services.IsServing services.IsOver
+              shown had_retired commits after memory)
           nothing
 
     starts : {c : Processor} {resumes : Bool} {memory : Memory ℕ}

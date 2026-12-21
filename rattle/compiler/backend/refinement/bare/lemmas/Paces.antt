@@ -1,0 +1,142 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A processor that keeps executing finishes every instruction.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.bare.specs.Lemmas.Control use runs_as_boot
+from Rattle.bare.specs.Lemmas.Machine use Cores, IsRunning, is_commit_of
+from Rattle.bare.specs.Lemmas.Moves use busy_at
+from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Setting use Setup, Surroundings, count_of
+from Rattle.bare.specs.Lemmas.Steps use is_commit
+from Rattle.bare.specs.Lemmas.Unasked use IsBusy
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid
+from RattleLists.Cases use by_test
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Machine use Process
+from RattleThreads.Runs use IsSound
+use X86.Base.Table
+use X86.Config.Config
+from X86.Init use eqNat, ◌==◌
+from X86.Isa use x86Isa
+from X86.Machine.Fair use ProcessorEvent-executes, Status-runnable
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Memory use x86Memory
+use X86.Machine.Processor
+from X86.Machine.Processor use EntryPoint, Processor, ProcessorEvent, Status
+from X86.Machine.Prog use Exit, Prog
+from X86.Machine.Request use Req, Req-Ans
+from X86.Machine.Step use Machine-Step, Processor-Step
+from X86.Machine.Timers use Machine-timerStep
+from X86.Proofs.Bare use leases_plain, useLease_none
+from X86.Proofs.Basics use get_set_other, get_set_same, split_ne_nil
+from X86.State.Regs use Regs
+use X86.Std.Fin
+from X86.Std.Fin use Fin, eqFin
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub executes_on : {count : ℕ} → Fin count → Label count → Bool
+executes_on core (Label.processor own event) = (core == own) && ProcessorEvent-executes event
+executes_on _ _ = false
+
+-- How a step changes what a processor is doing.
+pub data Paces (executes commits : Bool) (before after : Status) : Type 0 where
+  rests : executes ≡ false → after ≡ before → Paces executes commits before after
+  finishes : commits ≡ true → Paces executes commits before after
+  begins : {entry : EntryPoint} {rest : Prog Regs}
+      → before ≡ Status.ready
+      → after ≡ Status.running entry rest
+      → Paces executes commits before after
+  goes_on :
+      {entry : EntryPoint} {request : Req} {next : Req-Ans request → Prog Regs}
+      (answer : Req-Ans request)
+      → before ≡ Status.running entry (Prog.ask request next)
+      → after ≡ Status.running entry (next answer)
+      → Paces executes commits before after
+
+mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
+    {c : Processor} (busy : IsBusy setup core around c) where
+  own_paces : {event : ProcessorEvent} {after : Processor}
+      → Processor-Step x86Isa setup.chip.config.cfg.profile
+          (setup.chip.config.cfg.cpu core)
+          (Config.isRam setup.chip.config.cfg)
+          c event after
+      → Paces (ProcessorEvent-executes event) (is_commit event) c.status after.status
+  unfolding ProcessorEvent-executes Processor.enter
+  own_paces (Processor-Step.start ready) = Paces.begins ready refl
+  own_paces (Processor-Step.answer {a} asking _) = Paces.goes_on a asking refl
+  own_paces (Processor-Step.answerEarly {a} asking _ _) = Paces.goes_on a asking refl
+  own_paces (Processor-Step.commit _) = Paces.finishes refl
+  own_paces (Processor-Step.stop _) = Paces.finishes refl
+  own_paces (Processor-Step.resume _) = Paces.finishes refl
+  own_paces (Processor-Step.wake waiting) = absurd (busy.never_stops _ waiting)
+  own_paces (Processor-Step.raise raised) = absurd (busy.never_exits raised)
+  own_paces (Processor-Step.interrupt admitted accepted) =
+      absurd
+        (around.no_interrupt c _ busy.has_control busy.is_calm admitted busy.never_stops accepted)
+  own_paces Processor-Step.receive = Paces.rests refl refl
+  own_paces (Processor-Step.lose _ _) = Paces.rests refl refl
+  own_paces (Processor-Step.walk _) = Paces.rests refl refl
+  own_paces (Processor-Step.setDirty _ _ _) = Paces.rests refl refl
+  own_paces (Processor-Step.readAhead _ _ _) = Paces.rests refl refl
+  own_paces (Processor-Step.evict _) = Paces.rests refl refl
+  own_paces (Processor-Step.prefetch _ _) = Paces.rests refl refl
+  own_paces (Processor-Step.lease used) =
+      let plain = runs_as_boot c.regs setup.boot busy.has_control ∙ setup.runs_plainly in
+      absurd (cc only (used, useLease_none c (leases_plain c plain) _))
+
+mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
+    {machine : X86Machine (count_of setup)} {now : Process (processor_of setup)}
+    {has_retired : Fin (count_of setup) → Bool}
+    (running : IsRunning cores seat machine now has_retired) (core : Fin (count_of setup))
+    (busy : IsBusy setup core (cores.around core) (Table.get machine.processors core)) where
+  abbrev status_in : X86Machine (count_of setup) → Status
+  status_in it = (Table.get it.processors core).status
+
+  pub paces : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
+      → Machine-Step x86Isa setup.chip.config.cfg
+          (x86Memory setup.chip.config.cfg.profile)
+          machine label after
+      → Paces
+          (executes_on core label)
+          (is_commit_of cores seat core label)
+          (status_in machine)
+          (status_in after)
+  unfolding Machine-timerStep
+  paces (Machine-Step.processor {i} {e} {c} step _) =
+      by_test (core == i)
+        (λ same.
+          let is_own : i ≡ core = sym (eqFin.eq_of_beq core i same) in
+          let own =
+            subst
+              (λ (it : Fin (count_of setup)).
+                Processor-Step x86Isa setup.chip.config.cfg.profile (setup.chip.config.cfg.cpu it)
+                  (Config.isRam setup.chip.config.cfg) (Table.get machine.processors it) e c)
+              is_own step in
+          rw (is_own, eqFin.beq_self core, get_set_same machine.processors core c)
+            (own_paces (cores.around core) busy own))
+        λ differs. rw differs (
+          Paces.rests refl (
+            ap (λ (it : Processor). it.status) (get_set_other machine.processors i core c differs)))
+  paces (Machine-Step.memory _) = Paces.rests refl refl
+  paces (Machine-Step.device _) = Paces.rests refl refl
+  paces Machine-Step.deviceInterrupt = Paces.rests refl refl
+  paces Machine-Step.tick = Paces.rests refl refl
+  paces (Machine-Step.timer {i} {which}) = Paces.rests refl (
+      by_test (core == i)
+        (λ same.
+          rw (eqFin.eq_of_beq core i same)
+            (ap (λ (it : Processor). it.status) (get_set_same machine.processors i _)))
+        λ differs.
+          ap (λ (it : Processor). it.status) (get_set_other machine.processors i core _ differs))
+  paces (Machine-Step.shootdown before after sent _ _ _ _) =
+      absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
+  paces (Machine-Step.skipShootdown before after sent _ _ _) =
+      absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
+  paces (Machine-Step.splitShootdown before after sent _ _ _) =
+      absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))

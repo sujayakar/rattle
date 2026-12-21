@@ -11,6 +11,7 @@ from Rattle.bare.specs.Lemmas.Setting use
 from Rattle.bare.specs.Lemmas.Steps use Services, events_of, is_commit
 from Rattle.bare.specs.Lemmas.Unasked use Arrives
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from RattleBehavior.Behavior use Status as Ending
 from RattleDenotation.Platform use Event
 from RattleLanguage.Options use any
 from RattleLists.Cases use by_test
@@ -36,7 +37,7 @@ from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -99,9 +100,9 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
           (now.tasks id) has_retired
   CoreIs core none c _ _ = (cores.idling core).IsIdle c
 
-  -- Each of the machine's processors runs its task, or none.
-  pub record IsRunning (machine : X86Machine (count_of setup)) (now : Process (processor_of setup))
-      (has_retired : Fin (count_of setup) → Bool) : Type 0 where
+  -- The machine's memory is the process's, and nothing is under way that a processor could not take.
+  pub record IsSettled (machine : X86Machine (count_of setup)) (now : Process (processor_of setup))
+      : Type 0 where
     pub same_mapped : now.mapped ≡ setup.mapped
     pub matches : MemoryMatches (pages_in setup) seat (numbered machine.mem) now.memory
     pub has_tables :
@@ -110,6 +111,13 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
     pub messages : (core : Fin (count_of setup)) (signal : ApicSignal)
         → (core, signal) ∈ machine.platform.inFlight
         → (cores.around core).MayArrive signal
+
+  -- Each of the machine's processors runs its task, or none.
+  pub record IsRunning (machine : X86Machine (count_of setup)) (now : Process (processor_of setup))
+      (has_retired : Fin (count_of setup) → Bool) : Type 0 where
+    pub settled : IsSettled machine now
+    pub unseated :
+        (id : ThreadId) → ((slot : ℕ) → seat slot ≢ some id) → now.tasks id ≡ Middle.absent
     pub each : (core : Fin (count_of setup))
         → CoreIs core (seat core.val) (Table.get machine.processors core) now (has_retired core)
 
@@ -129,6 +137,13 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
   is_commit_of core (Label.processor own event) = (core == own) && is_commit event
   is_commit_of _ _ = false
 
+  -- A processor's task has ended the process.
+  pub record HasEnded (after : X86Machine (count_of setup)) (later : Process (processor_of setup))
+      (how : Ending) : Type 0 where
+    pub settled : IsSettled after later
+    pub core : Fin (count_of setup)
+    pub is_over : (cores.services core).IsOver how (Table.get after.processors core)
+
   -- The process has followed a step of the machine.
   pub record HasFollowed (machine : X86Machine (count_of setup))
       (now : Process (processor_of setup)) (had_retired : Fin (count_of setup) → Bool)
@@ -140,6 +155,7 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
     pub never_traps : is_trap label ≡ false
     pub has_retired : Fin (count_of setup) → Bool
     pub still_runs : later.ended ≡ none → IsRunning after later has_retired
+    pub when_ended : (how : Ending) → later.ended ≡ some how → HasEnded after later how
     -- For fairness: a task advances between any two commits of its processor, and a store lands when
     -- the processor's buffer loses its head.
     pub advances : (core : Fin (count_of setup)) (id : ThreadId)
@@ -160,10 +176,9 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
       (Fin (count_of setup) → Bool) → Fin (count_of setup) → Bool → Fin (count_of setup) → Bool
   updated table core new other = cond (other == core) new (table other)
 
-  pub settles :
+  pub settled_by :
       {machine after : X86Machine (count_of setup)} {now later : Process (processor_of setup)}
-      {has_retired : Fin (count_of setup) → Bool} (running : IsRunning machine now has_retired)
-      (core : Fin (count_of setup)) (c : Processor) (retires : Bool)
+      (settled : IsSettled machine now) (core : Fin (count_of setup)) (c : Processor)
       → later.mapped ≡ now.mapped
       → MemoryMatches (pages_in setup) seat (numbered after.mem) later.memory
       → (cores.around core).HasTables after.mem.contents
@@ -171,23 +186,35 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
       → ((other : Fin (count_of setup)) (signal : ApicSignal)
           → (other, signal) ∈ after.platform.inFlight
           → (cores.around other).MayArrive signal)
+      → IsSettled (record after { processors = Table.set machine.processors core c }) later
+  settled_by settled core c same_mapped matches tables no_shootdowns messages = record {
+    same_mapped = same_mapped ∙ settled.same_mapped;
+    matches = matches;
+    has_tables = λ other. cores.same_tables core other tables;
+    no_shootdowns = no_shootdowns;
+    messages = messages;
+  }
+
+  pub settles :
+      {machine after : X86Machine (count_of setup)} {now later : Process (processor_of setup)}
+      {has_retired : Fin (count_of setup) → Bool} (running : IsRunning machine now has_retired)
+      (core : Fin (count_of setup)) (c : Processor) (retires : Bool)
+      → IsSettled (record after { processors = Table.set machine.processors core c }) later
       → CoreIs core (seat core.val) c later retires
       → ((other : Fin (count_of setup)) (id : ThreadId)
           → (other == core) ≡ false
           → seat other.val ≡ some id
           → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id))
+      → ((id : ThreadId) → ((slot : ℕ) → seat slot ≢ some id) → later.tasks id ≡ now.tasks id)
       → IsRunning
           (record after { processors = Table.set machine.processors core c })
           later
           (updated has_retired core retires)
-  settles {machine} {after} {now} {later} {has_retired} running core c retires same_mapped matches
-        tables no_shootdowns messages own others =
+  settles {machine} {after} {now} {later} {has_retired} running core c retires settled own others
+        absent =
       record {
-        same_mapped = same_mapped ∙ running.same_mapped;
-        matches = matches;
-        has_tables = λ other. cores.same_tables core other tables;
-        no_shootdowns = no_shootdowns;
-        messages = messages;
+        settled = settled;
+        unseated = λ id nowhere. absent id nowhere ∙ running.unseated id nowhere;
         each = λ other.
             by_test (other == core)
               (λ same.

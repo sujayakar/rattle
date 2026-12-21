@@ -167,7 +167,7 @@ mod _ {n : ℕ} where
       go none = refl
 
   mod _ (m : Memory (Fin n)) (own : Agent (Fin n)) where
-    same_buffer : Table.get (numbered m).buffer (named own) ≡ Table.get m.buffer own
+    pub same_buffer : Table.get (numbered m).buffer (named own) ≡ Table.get m.buffer own
     unfolding numbered
     same_buffer = spread_get m.buffer own
 

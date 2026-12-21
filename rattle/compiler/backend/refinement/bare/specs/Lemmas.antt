@@ -13,3 +13,6 @@ pub mod Unasked
 pub mod Steps
 pub mod Machine
 pub mod Moves
+pub mod Paces
+pub mod Runs
+pub mod Fairness
