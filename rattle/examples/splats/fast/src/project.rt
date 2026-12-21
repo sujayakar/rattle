@@ -29,7 +29,7 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
 ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Placed, Stood, Unsaturated, ViewOf, Widens };
-ghost { from Rattle.plain.specs.Refines use Modest };
+ghost { from Rattle.plain.specs.Refines use Modest, Unseen };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
@@ -228,7 +228,12 @@ pub fn view(camera: &Camera, degree: u32, capped: bool) -> View
 
 /// Rᵀ v for the camera's rotation R.
 #[inline(always)]
-fn unseen(view: &View, v: V3) -> V3 {
+fn unseen<level l>(view: &View, v: V3) -> V3
+where
+    l >= 1,
+    logic l
+    ensures { (camera : SpecCamera) → TameCamera camera → ViewOf view.now camera → Unseen camera v.x v.y v.z result.x result.y result.z }
+{
     v3(
         view.right.x * v.x + view.down.x * v.y + view.ahead.x * v.z,
         view.right.y * v.x + view.down.y * v.y + view.ahead.y * v.z,

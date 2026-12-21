@@ -45,6 +45,9 @@ from Rattle.lemmas.specs.Floats use tiny
 from Rattle.lemmas.specs.Prelude use ◌≺◌, rat, refl, ◌//◌
 from RattleFloats.Value use val
 from Rattle.model.specs.Splat use Splat, project
+from Rattle.lemmas.specs.Estimate use rule
+from Rattle.facts.specs.Estimates use product64, own_size
+from Rattle.lemmas.specs.Reals use by_squares
 
 mod _ where
   unfolding follows
@@ -428,3 +431,107 @@ mod _ where
        abs-≤ _ _ (linear (cx.1 & of_≡ (ap abs Ex) & of_≡ Ex & of_≡ (ap real tx)) (reify atom)),
        subst (λ z. IsFinite z) (sym ty) cy.0,
        abs-≤ _ _ (linear (cy.1 & of_≡ (ap abs Ey) & of_≡ Ey & of_≡ (ap real ty)) (reify atom)))
+
+  -- A float of the view that is the camera's, as an estimate of the camera's value.
+  abbrev pub same_est : {a c : Float} → a ≡ c → IsFinite c → (sz : ℝ) → real c ≤± sz → Estimate a (real c)
+  same_est {a} {c} e fin sz hs =
+      rule {size = sz} {error = 𝟘} λ (_ : Unit). subst (λ b. Near sz 𝟘 b (real c)) (sym e) (Near-self sz c fin hs)
+
+  -- Rᵀ v from the view's rows, which are the camera's: as plain's `unseen` (`Unseen`).
+  pub project-unseen-returns {𝓁} : needs.project-unseen-returns-goal {𝓁}
+  project-unseen-returns known camera tc vo fx fy fz small =
+      let r = known.ranges in
+      let v = known.args.v in
+      let ax = ≤±-abs (real v.x) in
+      let ay = ≤±-abs (real v.y) in
+      let az = ≤±-abs (real v.z) in
+      let ex = given {size = abs (real v.x) + 𝟙} {error = 𝟘}
+        (Near-self _ v.x fx (linear ax (reify atom))) in
+      let ey = given {size = abs (real v.y) + 𝟙} {error = 𝟘}
+        (Near-self _ v.y fy (linear ay (reify atom))) in
+      let ez = given {size = abs (real v.z) + 𝟙} {error = 𝟘}
+        (Near-self _ v.z fz (linear az (reify atom))) in
+      let hx =
+        check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 281474976710656}
+          (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value r.view-right-x.0 r.v-x.0 (same_est vo.0 tc.10.0.0 (whole 2) (≤±_of_abs-≤ _ _ tc.10.0.1)) ex)
+              (product64 known.mul-2.ensures.value r.view-down-x.0 r.v-y.0 (same_est vo.3 tc.11.0.0 (whole 2) (≤±_of_abs-≤ _ _ tc.11.0.1)) ey))
+            (product64 known.mul-3.ensures.value r.view-ahead-x.0 r.v-z.0 (same_est vo.6 tc.12.0.0 (whole 2) (≤±_of_abs-≤ _ _ tc.12.0.1)) ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hy =
+        check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 281474976710656}
+          (sum64 known.add-4.ensures.value known.add-3.range.0 known.mul-6.range.0
+            (sum64 known.add-3.ensures.value known.mul-4.range.0 known.mul-5.range.0
+              (product64 known.mul-4.ensures.value r.view-right-y.0 r.v-x.0 (same_est vo.1 tc.10.1.0 (whole 2) (≤±_of_abs-≤ _ _ tc.10.1.1)) ex)
+              (product64 known.mul-5.ensures.value r.view-down-y.0 r.v-y.0 (same_est vo.4 tc.11.1.0 (whole 2) (≤±_of_abs-≤ _ _ tc.11.1.1)) ey))
+            (product64 known.mul-6.ensures.value r.view-ahead-y.0 r.v-z.0 (same_est vo.7 tc.12.1.0 (whole 2) (≤±_of_abs-≤ _ _ tc.12.1.1)) ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let hz =
+        check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 281474976710656}
+          (sum64 known.add-6.ensures.value known.add-5.range.0 known.mul-9.range.0
+            (sum64 known.add-5.ensures.value known.mul-7.range.0 known.mul-8.range.0
+              (product64 known.mul-7.ensures.value r.view-right-z.0 r.v-x.0 (same_est vo.2 tc.10.2.0 (whole 2) (≤±_of_abs-≤ _ _ tc.10.2.1)) ex)
+              (product64 known.mul-8.ensures.value r.view-down-z.0 r.v-y.0 (same_est vo.5 tc.11.2.0 (whole 2) (≤±_of_abs-≤ _ _ tc.11.2.1)) ey))
+            (product64 known.mul-9.ensures.value r.view-ahead-z.0 r.v-z.0 (same_est vo.8 tc.12.2.0 (whole 2) (≤±_of_abs-≤ _ _ tc.12.2.1)) ez))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let c = camera in
+      let e = λ (a b d : Float) (hs : real a * real a + real b * real b + real d * real d ≤ 𝟙 + 𝟙 / 1024).
+        let h : real a ≤± whole 1001 / 1000 =
+          by_squares (linear tt (reify atom), linear (hs & square (real b) & square (real d)) (reify atom)) in
+        h in
+      let nr : real c.right.x * real c.right.x + real c.right.y * real c.right.y + real c.right.z * real c.right.z
+          ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tc.13) (reify atom) in
+      let nd : real c.down.x * real c.down.x + real c.down.y * real c.down.y + real c.down.z * real c.down.z
+          ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tc.14) (reify atom) in
+      let na : real c.ahead.x * real c.ahead.x + real c.ahead.y * real c.ahead.y + real c.ahead.z * real c.ahead.z
+          ≤ 𝟙 + 𝟙 / 1024 = linear (≤±_of_abs-≤ _ _ tc.15) (reify atom) in
+      let nr2 : real c.right.y * real c.right.y + real c.right.x * real c.right.x + real c.right.z * real c.right.z ≤ 𝟙 + 𝟙 / 1024 = linear nr (reify atom) in
+      let nr3 : real c.right.z * real c.right.z + real c.right.x * real c.right.x + real c.right.y * real c.right.y ≤ 𝟙 + 𝟙 / 1024 = linear nr (reify atom) in
+      let nd2 : real c.down.y * real c.down.y + real c.down.x * real c.down.x + real c.down.z * real c.down.z ≤ 𝟙 + 𝟙 / 1024 = linear nd (reify atom) in
+      let nd3 : real c.down.z * real c.down.z + real c.down.x * real c.down.x + real c.down.y * real c.down.y ≤ 𝟙 + 𝟙 / 1024 = linear nd (reify atom) in
+      let na2 : real c.ahead.y * real c.ahead.y + real c.ahead.x * real c.ahead.x + real c.ahead.z * real c.ahead.z ≤ 𝟙 + 𝟙 / 1024 = linear na (reify atom) in
+      let na3 : real c.ahead.z * real c.ahead.z + real c.ahead.x * real c.ahead.x + real c.ahead.y * real c.ahead.y ≤ 𝟙 + 𝟙 / 1024 = linear na (reify atom) in
+      let s1 = whole {R = ℝ} 1001 / 1000 in
+      let ex' = given {size = abs (real v.x) + bit 60} {error = 𝟘} (Near-self _ v.x fx (own_size (real v.x))) in
+      let ey' = given {size = abs (real v.y) + bit 60} {error = 𝟘} (Near-self _ v.y fy (own_size (real v.y))) in
+      let ez' = given {size = abs (real v.z) + bit 60} {error = 𝟘} (Near-self _ v.z fz (own_size (real v.z))) in
+      let gx =
+        check {size = whole 2 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 2251799813685248}
+          (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value r.view-right-x.0 r.v-x.0 (same_est vo.0 tc.10.0.0 s1 (e _ _ _ nr)) ex')
+              (product64 known.mul-2.ensures.value r.view-down-x.0 r.v-y.0 (same_est vo.3 tc.11.0.0 s1 (e _ _ _ nd)) ey'))
+            (product64 known.mul-3.ensures.value r.view-ahead-x.0 r.v-z.0 (same_est vo.6 tc.12.0.0 s1 (e _ _ _ na)) ez'))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let gy =
+        check {size = whole 2 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 2251799813685248}
+          (sum64 known.add-4.ensures.value known.add-3.range.0 known.mul-6.range.0
+            (sum64 known.add-3.ensures.value known.mul-4.range.0 known.mul-5.range.0
+              (product64 known.mul-4.ensures.value r.view-right-y.0 r.v-x.0 (same_est vo.1 tc.10.1.0 s1 (e _ _ _ nr2)) ex')
+              (product64 known.mul-5.ensures.value r.view-down-y.0 r.v-y.0 (same_est vo.4 tc.11.1.0 s1 (e _ _ _ nd2)) ey'))
+            (product64 known.mul-6.ensures.value r.view-ahead-y.0 r.v-z.0 (same_est vo.7 tc.12.1.0 s1 (e _ _ _ na2)) ez'))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let gz =
+        check {size = whole 2 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 2251799813685248}
+          (sum64 known.add-6.ensures.value known.add-5.range.0 known.mul-9.range.0
+            (sum64 known.add-5.ensures.value known.mul-7.range.0 known.mul-8.range.0
+              (product64 known.mul-7.ensures.value r.view-right-z.0 r.v-x.0 (same_est vo.2 tc.10.2.0 s1 (e _ _ _ nr3)) ex')
+              (product64 known.mul-8.ensures.value r.view-down-z.0 r.v-y.0 (same_est vo.5 tc.11.2.0 s1 (e _ _ _ nd3)) ey'))
+            (product64 known.mul-9.ensures.value r.view-ahead-z.0 r.v-z.0 (same_est vo.8 tc.12.2.0 s1 (e _ _ _ na3)) ez'))
+          (linear (small & ax & ay & az) (reify atom)) in
+      let w = known.v3.ensures.value in
+      let mx = ap real w.0 in
+      let my = ap real w.1 in
+      let mz = ap real w.2 in
+      ((subst (λ t. IsFinite t) (sym w.0) hx.0, abs-≤ _ _ (linear (hx.1.1 & of_≡ mx) (reify atom))),
+       (subst (λ t. IsFinite t) (sym w.1) hy.0, abs-≤ _ _ (linear (hy.1.1 & of_≡ my) (reify atom))),
+       (subst (λ t. IsFinite t) (sym w.2) hz.0, abs-≤ _ _ (linear (hz.1.1 & of_≡ mz) (reify atom))),
+       (abs-≤ _ _ (linear (gx.1.1 & of_≡ mx) (reify atom)), abs-≤ _ _ (linear (gy.1.1 & of_≡ my) (reify atom)),
+        abs-≤ _ _ (linear (gz.1.1 & of_≡ mz) (reify atom))))
