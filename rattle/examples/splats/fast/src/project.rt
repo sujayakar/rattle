@@ -28,7 +28,7 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
-ghost { from Rattle.fast.specs.Projection use Limits, Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
+ghost { from Rattle.fast.specs.Projection use Dots, Limits, Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
 ghost { from Rattle.plain.specs.Refines use Unseen };
 ghost { from Rattle.model.specs.Tame use Modest };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
@@ -122,7 +122,9 @@ fn v3(x: f64, y: f64, z: f64) -> V3
 }
 
 #[inline(always)]
-fn dot(u: V3, v: V3) -> f64 {
+fn dot(u: V3, v: V3) -> f64
+    ensures { Dots u.x u.y u.z v.x v.y v.z result }
+{
     u.x * v.x + u.y * v.y + u.z * v.z
 }
 

@@ -1030,3 +1030,32 @@ mod _ where
       let k2 : 𝟘 ≤ whole 2 * Yi - k = linear (kY2 ✕ Yi0 & multiple k (of_≡ hY)) (reify atom) in
       let aX : 𝟘 ≤ (α + β) * X = linear (α0 ✕ X0 & β0 ✕ X0) (reify atom) in
       linear (E3 & aX ✕ k2) (reify atom)
+
+  -- `dot`: two products, a sum, a product and a sum, as estimates of the exact sum.
+  pub project-dot-returns {𝓁} : needs.project-dot-returns-goal {𝓁}
+  project-dot-returns known fux fuy fuz fvx fvy fvz bux buy buz bvx bvy bvz =
+      let r = known.ranges in
+      let u = known.args.u in
+      let v = known.args.v in
+      let aux = ≤±-abs (real u.x) in let auy = ≤±-abs (real u.y) in let auz = ≤±-abs (real u.z) in
+      let avx = ≤±-abs (real v.x) in let avy = ≤±-abs (real v.y) in let avz = ≤±-abs (real v.z) in
+      let A : (x : ℝ) → 𝟘 ≤ abs x = λ x. linear (≤±-abs x) (reify atom) in
+      let Eux = given {size = abs (real u.x) + bit 60} {error = 𝟘} (Near-self _ u.x fux (own_size (real u.x))) in
+      let Euy = given {size = abs (real u.y) + bit 60} {error = 𝟘} (Near-self _ u.y fuy (own_size (real u.y))) in
+      let Euz = given {size = abs (real u.z) + bit 60} {error = 𝟘} (Near-self _ u.z fuz (own_size (real u.z))) in
+      let Evx = given {size = abs (real v.x) + bit 60} {error = 𝟘} (Near-self _ v.x fvx (own_size (real v.x))) in
+      let Evy = given {size = abs (real v.y) + bit 60} {error = 𝟘} (Near-self _ v.y fvy (own_size (real v.y))) in
+      let Evz = given {size = abs (real v.z) + bit 60} {error = 𝟘} (Near-self _ v.z fvz (own_size (real v.z))) in
+      let P = abs (real u.x) * abs (real v.x) + abs (real u.y) * abs (real v.y) + abs (real u.z) * abs (real v.z) in
+      let facts = bux & buy & buz & bvx & bvy & bvz & bux ✕ A (real v.x) & buy ✕ A (real v.y) & buz ✕ A (real v.z)
+            & A (real u.x) ✕ A (real v.x) & A (real u.y) ✕ A (real v.y) & A (real u.z) ✕ A (real v.z)
+            & A (real u.x) & A (real u.y) & A (real u.z) & A (real v.x) & A (real v.y) & A (real v.z) in
+      let h =
+        check {size = P + 𝟙} {error = whole 4 * P / 9007199254740992 + 𝟙 / 1152921504606846976}
+          (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
+            (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
+              (product64 known.mul.ensures.value r.u-x.0 r.v-x.0 Eux Evx)
+              (product64 known.mul-2.ensures.value r.u-y.0 r.v-y.0 Euy Evy))
+            (product64 known.mul-3.ensures.value r.u-z.0 r.v-z.0 Euz Evz))
+          (linear facts (reify atom), λ hs. linear (hs & facts) (reify atom), linear facts (reify atom)) in
+      (h.0, abs-≤ _ _ h.1.1)

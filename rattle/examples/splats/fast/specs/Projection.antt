@@ -139,3 +139,16 @@ Limits v c =
     × IsFinite v.limit_y
     × (abs (real v.limit_y * (whole 20 * real c.fy) - whole 13 * whole c.height) ≤ whole 20 * real c.fy / 35184372088832)
     × (abs (real v.limit_y * (whole 20 * real c.fy) - whole 13 * whole c.height) ≤ whole 13 * whole c.height / 562949953421312)
+
+-- x x' + y y' + z z' as `dot` finds it, for finite coordinates up to 2⁴⁰: within 4 ulps of the sum
+-- of the products' sizes, and 2⁻⁶⁰.
+abbrev pub Dots : (ux uy uz vx vy vz r : Float) → Type 0
+Dots ux uy uz vx vy vz r =
+    let P = abs (real ux) * abs (real vx) + abs (real uy) * abs (real vy) + abs (real uz) * abs (real vz) in
+    IsFinite ux → IsFinite uy → IsFinite uz → IsFinite vx → IsFinite vy → IsFinite vz
+    → abs (real ux) ≤ whole 1099511627776 → abs (real uy) ≤ whole 1099511627776
+    → abs (real uz) ≤ whole 1099511627776 → abs (real vx) ≤ whole 1099511627776
+    → abs (real vy) ≤ whole 1099511627776 → abs (real vz) ≤ whole 1099511627776
+    → IsFinite r
+      × near (whole 4 * P / 9007199254740992 + 𝟙 / 1152921504606846976)
+          (real ux * real vx + real uy * real vy + real uz * real vz) (real r)
