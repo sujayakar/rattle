@@ -1,0 +1,28 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "klink",
+    const_eval = True,
+    proved = False,
+    visibility = ["//examples/microkernel:__pkg__"],
+    deps = [
+        "//compiler/backend/abi/ffi/adapters",
+        "//compiler/backend/abi/tables",
+        "//compiler/backend/codegen/baseline:x64_backend",
+        "//compiler/backend/link",
+        "//compiler/backend/link/prune:link_prune",
+        "//compiler/backend/object",
+        "//compiler/backend/runtime",
+        "//compiler/backend/x86/assembler",
+        "//compiler/base",
+        "//compiler/cli",
+        "//compiler/encoding",
+        "//compiler/limits",
+        "//compiler/mir",
+        "//compiler/pool",
+        "//library/std",
+    ],
+)

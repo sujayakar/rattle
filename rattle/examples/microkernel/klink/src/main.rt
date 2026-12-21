@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Links a kernel: Rattle crates, stubs in machine code, and a boot stub.
+//!
+//! The compiler's own linker does the work, and its theorem says that the file has every item in
+//! place. It takes the runtime as one more object, so this passes [`bare`] where a program would
+//! get the runtime for Linux.
+//!
+//! The kernel can't make a system call. No object here defines one, so a kernel whose code may
+//! reach one doesn't link.
+
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod bare;
+mod stubs;
+
+use base::ItemId;
+use cli::{disk, messages, steps};
+use limits::CompilationConfig;
+use object::{Object, Symbol};
+use pool::Pool;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: klink BOOT CRATE OUTPUT OBJECT...";
+
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    cli::finish(run(&words))
+}
+
+fn run(words: &[String]) -> Result<(), String> {
+    let [boot, crate_name, output, paths @ ..] = words else {
+        return Err(String::from(USAGE));
+    };
+    let pool = Pool::new(1);
+
+    let kernel = link_kernel(crate_name, paths, &pool)?;
+    let mut image = disk::read(boot)?;
+    image.extend_from_slice(&kernel);
+    disk::write(output, &image)
+}
+
+fn link_kernel(crate_name: &str, paths: &[String], pool: &Pool) -> Result<Vec<u8>, String> {
+    let limits = CompilationConfig::default();
+    let (mut versions, mut objects) = (Vec::new(), Vec::new());
+    for path in paths {
+        let (version, object) = disk::read_object(path, limits, pool)?;
+        versions.push(version);
+        objects.push(object);
+    }
+    steps::check_versions(&versions)?;
+
+    let objects = adapters::add(objects, limits).map_err(
+        |error| format!("error: {}", messages::adapter_error(&error)),
+    )?;
+    let roots = vec![ItemId::root(crate_name).child("main")];
+    let mut needed = link_prune::without_pointees(&link_prune::prune(&objects, roots, pool), pool);
+    check_statics(&needed)?;
+
+    needed.push(stubs::object());
+    needed.push(bare::object(crate_name));
+    needed.push(tables::object(limits));
+    needed.push(bare::byte_routines());
+    match link::link(&needed, pool) {
+        Ok(file) => Ok(file.to_vec()),
+        Err(error) => {
+            let main = format!("{crate_name}::main");
+            Err(format!("error: {}", messages::link_error(&error, &main)))
+        }
+    }
+}
+
+/// A static that holds a table needs start code to make it, which [`bare`] doesn't have yet.
+fn check_statics(objects: &[Object]) -> Result<(), String> {
+    for object in objects {
+        for batch in object.batches() {
+            for definition in batch.definitions() {
+                let pointers = definition.contents().pointers();
+                if pointers
+                    .iter()
+                    .any(|it| matches!(it.target(), Symbol::Shortcut(_)))
+                {
+                    let name = definition.declaration().name().as_str();
+                    return Err(format!(
+                        "error: the static `{name}` holds a table, which klink can't make yet"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

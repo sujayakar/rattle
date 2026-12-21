@@ -1,0 +1,46 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The first serial port, a 16550 that is polled.
+//!
+//! It is reached by IO ports, since the x86 model has those but no device memory.
+
+use crate::machine::{inb, outb};
+
+const DATA: u16 = 0x3f8;
+
+const INTERRUPT_ENABLE: u16 = 0x3f9;
+
+const FIFO_CONTROL: u16 = 0x3fa;
+
+const LINE_CONTROL: u16 = 0x3fb;
+
+const MODEM_CONTROL: u16 = 0x3fc;
+
+const LINE_STATUS: u16 = 0x3fd;
+
+/// In `LINE_STATUS`, whether the port can take another byte.
+const CAN_SEND: u8 = 0x20;
+
+/// Sets 115200 baud, 8 bits, no parity and one stop bit, with no interrupts.
+pub fn start() {
+    outb(INTERRUPT_ENABLE, 0);
+    outb(LINE_CONTROL, 0x80); // The next two set the divisor.
+    outb(DATA, 1);
+    outb(INTERRUPT_ENABLE, 0);
+    outb(LINE_CONTROL, 0x03);
+    outb(FIFO_CONTROL, 0x07);
+    outb(MODEM_CONTROL, 0x03);
+}
+
+pub fn write(bytes: &[u8]) {
+    for &byte in bytes {
+        send(byte);
+    }
+}
+
+/// Waits until the port has room, which may be forever if there is no port.
+fn send(byte: u8) {
+    while inb(LINE_STATUS) & CAN_SEND == 0 {}
+    outb(DATA, byte);
+}

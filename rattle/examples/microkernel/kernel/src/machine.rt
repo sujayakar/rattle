@@ -1,0 +1,14 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The instructions that Rattle can't express. `../klink/src/stubs.rt` has their code.
+
+unsafe extern "C" {
+    /// Writes a byte to an IO port.
+    #[never_panics]
+    pub safe fn outb(port: u16, value: u8);
+
+    /// Reads a byte from an IO port.
+    #[never_panics]
+    pub safe fn inb(port: u16) -> u8;
+}

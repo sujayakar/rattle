@@ -1,0 +1,61 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The kernel's `extern "C"` functions. An import that isn't here fails the link.
+//!
+//! They follow C's calling convention, and have to keep `rbx`, `rbp`, `rsp` and `r12` to `r15`.
+
+use object::{Code, Contents, Declaration, Definition, Object, foreign_id};
+use object::Symbol;
+
+/// Ends QEMU by its `isa-debug-exit` device. Only the start code calls it.
+const EXIT: &str = "machine_exit";
+
+const STUBS: [(&str, &[u8]); 3] = [
+    (
+        "outb",
+        &[
+            0x89, 0xfa, // mov edx, edi
+            0x89, 0xf0, // mov eax, esi
+            0xee, // out dx, al
+            0xc3, // ret
+        ],
+    ),
+    (
+        "inb",
+        &[
+            0x89, 0xfa, // mov edx, edi
+            0x31, 0xc0, // xor eax, eax
+            0xec, // in al, dx
+            0xc3, // ret
+        ],
+    ),
+    (
+        EXIT,
+        &[
+            0x89, 0xf8, // mov eax, edi
+            0x66, 0xba, 0xf4, 0x00, // mov dx, 0xf4
+            0xee, // out dx, al
+            0xfa, // cli
+            0xf4, // hlt
+            0xeb, 0xfd, // jmp to the hlt
+        ],
+    ),
+];
+
+pub fn object() -> Object {
+    let mut definitions = Vec::new();
+    for (name, bytes) in STUBS {
+        let code = Code::new(bytes.to_vec(), Vec::new());
+        definitions.push(Definition::new(Declaration::foreign(name), Contents::Code(code)));
+    }
+    Object::new(definitions, Vec::new())
+}
+
+pub fn exit() -> Declaration {
+    Declaration::foreign(EXIT)
+}
+
+pub fn exit_symbol() -> Symbol {
+    Symbol::Function(foreign_id(EXIT))
+}

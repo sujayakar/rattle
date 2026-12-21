@@ -1,0 +1,28 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+genrule(
+    name = "boot",
+    srcs = ["boot/boot.S"],
+    outs = ["boot.bin"],
+    cmd = """
+        as --64 -o $@.o $< &&
+        ld -m elf_x86_64 -Ttext=0x100000 -e start --oformat binary -o $@ $@.o
+    """,
+)
+
+# Each crate's dev object is its .rts.
+genrule(
+    name = "image",
+    srcs = [
+        ":boot",
+        "//examples/microkernel/kernel:code",
+        # Under `tools`, Bazel would build the compiler's crates a second time.
+        "//examples/microkernel/klink",
+    ],
+    outs = ["kernel.img"],
+    cmd = """
+        objects=$$(printf '%s\\n' $(locations //examples/microkernel/kernel:code) | grep '\\.rts$$') &&
+        $(location //examples/microkernel/klink) $(location :boot) kernel $@ $$objects
+    """,
+)

@@ -1,0 +1,17 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The kernel. It runs in ring 0 with interrupts off, on the one stack that `../boot` sets up.
+
+#![never_panics]
+#![targets("x86_64-linux")]
+
+mod machine;
+mod serial;
+
+/// `../klink` calls this, and reports the result to QEMU.
+pub fn main() -> u8 {
+    serial::start();
+    serial::write("Hello from Rattle, in ring 0!\n".as_bytes());
+    0
+}
