@@ -1,0 +1,264 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Bounds on a polynomial over an interval, checked by computing on the rationals: the interval is
+-- cut into pieces, and on each the polynomial is moved to the piece's centre and bounded by its
+-- first coefficient and the sizes of the others. `exp16`'s fit to e^t (FACT exp) is proved so.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Lemmas.Numbers.Elementary.Horner use horner, horner_ℚ, horner_size, rat-horner, sizes
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use neg, operations, whole, ◌^◌, rat, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use add_comm as add_commℝ, add-zero as add-zeroℝ, mul-zero, rat-add, rat-mul, rat_mono, ≤_refl, ≤_trans
+from reals.Field.Size use ≤±-mul, ≤±_more
+use reals.Field.Solve as RS
+from reals.Analysis.Exp use exp, exp_remainder
+from reals.Analysis.Series use Past, divided, factorial, partial
+from reals.Field.Sum use sum
+from reals.Field.RatField use rat-^, rat-le, rat-neg, ℚ_field
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌//◌
+from reals.Rational.Dec use T, and_left, and_right
+from reals.Rational.RatLaws use add-neg, add-zero, add_assoc, add_comm, leb→≤, reduce_lem, total, ≤_dec
+from reals.Rational.RatLaws use ≤_trans as ≤_transℚ
+from RattleFloats.Solve.Real use atom as ratom, of_≡, ring, ◌&◌, ◌✕◌
+from Rattle.lemmas.specs.Linear use atom, linear
+unfoldable from RattleFloats.Solve.Real use alike, follows
+
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Moving a polynomial to a centre c: horner (shift cs c) s is horner cs (c + s).
+
+abbrev pub moved : ℚ → ℚ → List ℚ → List ℚ
+moved a c [] = a ∷ []
+moved a c (q ∷ qs) = Q.reduce (Q.◌+◌ a (Q.◌*◌ c q)) ∷ moved q c qs
+
+abbrev pub shift : List ℚ → ℚ → List ℚ
+shift [] c = []
+shift (a ∷ cs) c = moved a c (shift cs c)
+
+moved_is : (a c : ℚ) (qs : List ℚ) (s : ℝ) → horner (moved a c qs) s ≡ rat a + (rat c + s) * horner qs s
+unfolding alike
+moved_is a c [] s = rw (mul-zero s, mul-zero (rat c + s)) refl
+moved_is a c (q ∷ qs) s =
+    let inner = moved_is q c qs s in
+    let split : rat {R = ℝ} (Q.reduce (Q.◌+◌ a (Q.◌*◌ c q))) ≡ rat a + rat c * rat q =
+      ap rat (reduce_lem _) ∙ rat-add _ _ ∙ ap (λ w. rat a + w) (rat-mul _ _) in
+    rw (split, inner) (ring (reify ratom) unfold alike in tt)
+
+pub shift_is : (cs : List ℚ) (c : ℚ) (s : ℝ) → horner (shift cs c) s ≡ horner cs (rat c + s)
+shift_is [] c s = refl
+shift_is (a ∷ cs) c s = rw (moved_is a c (shift cs c) s, shift_is cs c s) refl
+
+-- ---- A bound on each piece
+
+-- What a polynomial moved to a centre is at most, at a distance up to h from it.
+abbrev pub lead : List ℚ → ℚ → ℚ
+lead [] h = Q.𝟘
+lead (d ∷ rest) h = Q.◌+◌ d (Q.◌*◌ h (horner_ℚ (sizes rest) h))
+
+lead_bounds : (es : List ℚ) (h : ℚ) (s : ℝ) → s ≤± rat h → horner es s ≤ rat (lead es h)
+unfolding follows
+lead_bounds [] h s near = ≤_refl _
+lead_bounds (d ∷ rest) h s near =
+    let size : horner rest s ≤± rat (horner_ℚ (sizes rest) h) =
+      subst (λ w. horner rest s ≤± w) (sym (rat-horner (sizes rest) h)) (horner_size rest s (rat h) near) in
+    let product = ≤±-mul _ _ _ _ near size in
+    let split : rat {R = ℝ} (lead (d ∷ rest) h) ≡ rat d + rat h * rat (horner_ℚ (sizes rest) h) =
+      rat-add _ _ ∙ ap (λ w. rat d + w) (rat-mul _ _) in
+    linear (product & of_≡ split) (reify atom)
+
+-- One piece, the points within h of c.
+abbrev pub fits : List ℚ → (B c h : ℚ) → Bool
+fits ds B c h = Q.leb (lead (shift ds c) h) B
+
+abbrev pub below : ℚ → ℚ → ℚ
+below c h = Q.◌+◌ c (Q.neg h)
+
+piece : (ds : List ℚ) (B c h : ℚ) → T (fits ds B c h) → (t : ℚ) → below c h Q.≤ t → t Q.≤ Q.◌+◌ c h
+    → horner {R = ℝ} ds (rat t) ≤ rat B
+unfolding follows alike
+piece ds B c h ok t low high =
+    let low' : rat (below c h) ≤ rat t = rat_mono ℝ (below c h) t low in
+    let back_c : Q.◌+◌ (below c h) h ≡ c =
+      add_assoc c (Q.neg h) h ∙ ap (Q.◌+◌ c) (add_comm (Q.neg h) h ∙ add-neg h) ∙ add-zero c in
+    let c_is : rat {R = ℝ} c ≡ rat (below c h) + rat h = ap rat (sym back_c) ∙ rat-add _ _ in
+    let high' : rat t ≤ rat c + rat h = rw (rat-add c h) at (rat_mono ℝ t (Q.◌+◌ c h) high) in
+    let facts = low' & high' & of_≡ c_is in
+    let near : rat t - rat c ≤± rat h =
+      (linear facts (reify atom), linear facts (reify atom)) in
+    let back : rat {R = ℝ} t ≡ rat c + (rat t - rat c) = ring (reify ratom) unfold alike in tt in
+    let moved : horner ds (rat t) ≡ horner (shift ds c) (rat t - rat c) =
+      ap (horner ds) back ∙ sym (shift_is ds c (rat t - rat c)) in
+    rw moved (≤_trans _ _ _ (lead_bounds (shift ds c) h (rat t - rat c) near)
+      (rat_mono ℝ _ _ (leb→≤ (lead (shift ds c) h) B ok)))
+
+-- ---- Pieces side by side
+
+-- n + 1 pieces of radius h, the first at c, and where they end.
+abbrev pub pieces : List ℚ → (B c h : ℚ) → ℕ → Bool
+pieces ds B c h zero = fits ds B c h
+pieces ds B c h (suc n) = fits ds B c h && pieces ds B (Q.◌+◌ c (Q.◌+◌ h h)) h n
+
+abbrev pub ends : (c h : ℚ) → ℕ → ℚ
+ends c h zero = Q.◌+◌ c h
+ends c h (suc n) = ends (Q.◌+◌ c (Q.◌+◌ h h)) h n
+
+pub cover : (ds : List ℚ) (B c h : ℚ) (n : ℕ) → T (pieces ds B c h n)
+    → (t : ℚ) → below c h Q.≤ t → t Q.≤ ends c h n → horner {R = ℝ} ds (rat t) ≤ rat B
+cover ds B c h zero ok t low high = piece ds B c h ok t low high
+cover ds B c h (suc n) ok t low high =
+    elim (≤_dec t (Q.◌+◌ c h)) [
+      inl first ↦ piece ds B c h (and_left _ _ ok) t low first
+    | inr past ↦
+        let moved : below (Q.◌+◌ c (Q.◌+◌ h h)) h ≡ Q.◌+◌ c h =
+          add_assoc c (Q.◌+◌ h h) (Q.neg h)
+          ∙ ap (Q.◌+◌ c) (add_assoc h h (Q.neg h) ∙ ap (Q.◌+◌ h) (add-neg h) ∙ add-zero h) in
+        let next : below (Q.◌+◌ c (Q.◌+◌ h h)) h Q.≤ t = subst (λ v. v Q.≤ t) (sym moved) (total _ _ past) in
+        cover ds B (Q.◌+◌ c (Q.◌+◌ h h)) h n (and_right _ _ ok) t next high ]
+
+-- ---- Sums of two polynomials, the second times m
+
+zero_add : (w : ℝ) → 𝟘 + w ≡ w
+zero_add w = add_commℝ 𝟘 w ∙ add-zeroℝ w
+
+abbrev pub comb : List ℚ → ℚ → List ℚ → List ℚ
+comb [] m [] = []
+comb [] m (t ∷ ts) = Q.reduce (Q.◌*◌ m t) ∷ comb [] m ts
+comb (p ∷ ps) m [] = p ∷ comb ps m []
+comb (p ∷ ps) m (t ∷ ts) = Q.reduce (Q.◌+◌ p (Q.◌*◌ m t)) ∷ comb ps m ts
+
+pub comb_is : (ps : List ℚ) (m : ℚ) (ts : List ℚ) (x : ℝ)
+    → horner (comb ps m ts) x ≡ horner ps x + rat m * horner ts x
+unfolding alike
+comb_is [] m [] x = sym (ap (λ w. 𝟘 + w) (mul-zero (rat m)) ∙ add-zeroℝ 𝟘)
+comb_is [] m (t ∷ ts) x =
+    let e : rat {R = ℝ} (Q.reduce (Q.◌*◌ m t)) ≡ rat m * rat t = ap rat (reduce_lem _) ∙ rat-mul _ _ in
+    rw (e, comb_is [] m ts x, zero_add (rat m * horner ts x), zero_add (rat m * (rat t + x * horner {R = ℝ} ts x)))
+      (ring (reify ratom) unfold alike in tt)
+comb_is (p ∷ ps) m [] x =
+    rw (comb_is ps m [] x, mul-zero (rat m), add-zeroℝ (horner {R = ℝ} ps x), add-zeroℝ (rat p + x * horner {R = ℝ} ps x)) refl
+comb_is (p ∷ ps) m (t ∷ ts) x =
+    let e : rat {R = ℝ} (Q.reduce (Q.◌+◌ p (Q.◌*◌ m t))) ≡ rat p + rat m * rat t =
+      ap rat (reduce_lem _) ∙ rat-add _ _ ∙ ap (λ w. rat p + w) (rat-mul _ _) in
+    rw (e, comb_is ps m ts x) (ring (reify ratom) unfold alike in tt)
+
+-- ---- The fit (FACT exp)
+
+-- exp16's coefficients, the f32s as written, the lowest first.
+abbrev pub fitted : List ℚ
+fitted = [ 16777199 // 16777216, 262123 // 262144, 4185339 // 8388608, 10839927 // 67108864, 8371989 // 268435456 ]
+
+-- 1 / 0! to 1 / 10!
+abbrev pub terms : List ℚ
+terms = [ 1 // 1, 1 // 1, 1 // 2, 1 // 6, 1 // 24, 1 // 120, 1 // 720, 1 // 5040, 1 // 40320, 1 // 362880, 1 // 3628800 ]
+
+-- e^t near 0 by Taylor's polynomial of degree 10 (as `ExpTaylor` in core's proofs does at 6).
+partial_is : (r : ℝ) → partial (λ (k : ℕ). Q.𝟙) 11 r ≡ horner terms r
+unfolding partial sum factorial
+partial_is = RS.over (RS.algebra ℝ) 1 _ λ ρ. simp (RS.reify, RS.fold-rat ρ) (RS.ring _ _ _ _ unfold RS.alike in tt)
+
+-- The radius of exp16's range, and the error of the Taylor polynomial over it.
+abbrev pub radius : ℚ
+radius = 5725 // 10000
+
+abbrev pub taylor_error : ℚ
+taylor_error = 11 // 100000000000
+
+taylor_numbers : (m : ℝ)
+    → (m ≤ rat radius → Past m 11)
+      × (m ≤ rat (2166 // 1000000) → whole 2 * (rat (Q.inv (Q.nat 39916800)) * m) ≤ rat taylor_error)
+taylor_numbers = RS.over (RS.algebra ℝ) 1 _ λ ρ.
+    simp (RS.reify, RS.fold-rat ρ) (λ k. RS.lin k unfold RS.follows in tt, λ k. RS.lin k unfold RS.follows in tt)
+
+taylor_power : rat {R = ℝ} radius ^ 11 ≤ rat (2166 // 1000000)
+taylor_power = rw (← rat-^ ℝ radius 11) ((rat-le ℝ _ _).0 unfold operations ℚ_field Q.computes in tt)
+
+pub taylor : (r : ℝ) → r ≤± rat radius → exp r - horner terms r ≤± rat taylor_error
+taylor r h =
+    let rest = exp_remainder 11 r _ h ((taylor_numbers _).0 (≤_refl _)) in
+    ≤±_more _ _ _
+      (subst (λ w. exp r - w ≤± whole 2 * divided 11 (rat radius)) (partial_is r) rest)
+      unfold divided factorial in (taylor_numbers _).1 taylor_power
+
+-- ---- The fit, piece by piece: 40 pieces of radius 229/32000 cover [−0.5725, 0].
+
+abbrev pub first_centre : ℚ
+first_centre = Q.neg (18091 // 32000)
+
+abbrev pub piece_radius : ℚ
+piece_radius = 229 // 32000
+
+-- 1 + ζ and 1 − ζ, with ζ = 1.08·10⁻⁶ (the fit's own error is at most 1.0133·10⁻⁶).
+abbrev pub over_one : ℚ
+over_one = 100000108 // 100000000
+
+abbrev pub under_one : ℚ
+under_one = 99999892 // 100000000
+
+-- A lower bound of the fit on the range.
+abbrev pub floor : ℚ
+floor = 564 // 1000
+
+pub rat_negℚ : (q : ℚ) → rat {R = ℝ} (Q.neg q) ≡ neg (rat q)
+rat_negℚ q = unfold operations ℚ_field in rat-neg ℝ q
+
+-- t within the range is within the pieces.
+in_pieces : (t : ℚ) → Q.neg radius Q.≤ t → t Q.≤ Q.𝟘
+    → (below first_centre piece_radius Q.≤ t) × (t Q.≤ ends first_centre piece_radius 39)
+in_pieces t low high =
+    let a : below first_centre piece_radius Q.≤ Q.neg radius = leb→≤ _ _ (unfold Q.computes in tt) in
+    let b : Q.𝟘 Q.≤ ends first_centre piece_radius 39 = leb→≤ _ _ (unfold Q.computes in tt) in
+    (≤_transℚ _ _ _ a low, ≤_transℚ _ _ _ high b)
+
+-- t as a real, within the radius.
+near_zero : (t : ℚ) → Q.neg radius Q.≤ t → t Q.≤ Q.𝟘 → rat t ≤± rat {R = ℝ} radius
+near_zero t low high =
+    let positive : Q.𝟘 Q.≤ radius = leb→≤ _ _ (unfold Q.computes in tt) in
+    (rw (rat_negℚ radius) at (rat_mono ℝ _ _ low), rat_mono ℝ _ _ (≤_transℚ _ _ _ high positive))
+
+ones : (q : ℚ) → T (Q.leb Q.𝟘 q) → 𝟘 ≤ rat {R = ℝ} q
+ones q ok = rat_mono ℝ _ _ (leb→≤ _ _ ok)
+
+-- The fit is within a relative 1.08·10⁻⁶ of e^t from t = −0.5725 to 0, and at least 0.564 there.
+pub fit_upper : (t : ℚ) → Q.neg radius Q.≤ t → t Q.≤ Q.𝟘 → horner {R = ℝ} fitted (rat t) ≤ rat over_one * exp (rat t)
+unfolding follows
+fit_upper t low high =
+    let (a, b) = in_pieces t low high in
+    let bound =
+      cover (comb fitted (Q.neg over_one) terms) (Q.neg (Q.◌*◌ over_one taylor_error)) first_centre piece_radius 39
+        (unfold Q.computes in tt) t a b in
+    let bound' = rw (comb_is fitted (Q.neg over_one) terms (rat t), rat_negℚ over_one, rat_negℚ (Q.◌*◌ over_one taylor_error),
+        rat-mul over_one taylor_error) at bound in
+    let close = taylor (rat t) (near_zero t low high) in
+    let k = ones over_one (unfold Q.computes in tt) in
+    linear (bound' & k ✕ close.0) (reify atom)
+
+pub fit_lower : (t : ℚ) → Q.neg radius Q.≤ t → t Q.≤ Q.𝟘 → rat under_one * exp (rat t) ≤ horner {R = ℝ} fitted (rat t)
+unfolding follows
+fit_lower t low high =
+    let (a, b) = in_pieces t low high in
+    let bound =
+      cover (comb (comb [] under_one terms) (Q.neg (1 // 1)) fitted) (Q.neg (Q.◌*◌ under_one taylor_error)) first_centre
+        piece_radius 39 (unfold Q.computes in tt) t a b in
+    let bound' = rw (comb_is (comb [] under_one terms) (Q.neg (1 // 1)) fitted (rat t), comb_is [] under_one terms (rat t),
+        zero_add (rat under_one * horner terms (rat t)), rat_negℚ (1 // 1), rat_negℚ (Q.◌*◌ under_one taylor_error),
+        rat-mul under_one taylor_error) at bound in
+    let close = taylor (rat t) (near_zero t low high) in
+    let k = ones under_one (unfold Q.computes in tt) in
+    linear (bound' & k ✕ close.1) (reify atom)
+
+pub fit_floor : (t : ℚ) → Q.neg radius Q.≤ t → t Q.≤ Q.𝟘 → rat floor ≤ horner {R = ℝ} fitted (rat t)
+unfolding follows
+fit_floor t low high =
+    let (a, b) = in_pieces t low high in
+    let bound =
+      cover (comb (floor ∷ []) (Q.neg (1 // 1)) fitted) (0 // 1) first_centre piece_radius 39 (unfold Q.computes in tt) t a b in
+    let bound' = rw (comb_is (floor ∷ []) (Q.neg (1 // 1)) fitted (rat t), rat_negℚ (1 // 1), mul-zero (rat t),
+        add-zeroℝ (rat floor)) at bound in
+    linear bound' (reify atom)

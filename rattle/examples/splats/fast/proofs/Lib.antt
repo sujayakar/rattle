@@ -47,3 +47,9 @@ pub mod Raster
 -- `draw_all`'s rows of `reached` start at `first`.
 pub mod Reached
 
+
+-- Bounds on polynomials over an interval, and `exp16`'s fit to e^t.
+pub mod Fit
+
+-- `exp16`'s lanes against e^(8 y).
+pub mod Exp

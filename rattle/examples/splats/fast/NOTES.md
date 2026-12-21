@@ -2305,3 +2305,46 @@ instead of a plain f64 sum; nothing downstream changed.
   this one in a three-way alternation (both within ±5 % of each other in every cell), so it was
   not kept: m.z's rounding is relative 10⁻¹², which the end-on needle's gain turns into about
   10⁻⁶ in α, and the full version leaves nothing to argue about.
+
+## Rasterizer proof
+
+### `exp16` proved (FACT exp)
+
+`exp16`'s `close` (`ExpClose`) is proved, with no hole and no axiom: `proofs/Fit.antt` and
+`proofs/Exp.antt`. The bound proved is a relative 9.82·10⁻⁶ of e^(8y) for y from −0.5725 to 0
+(10⁻⁵ is asked). The comment on `ExpClose` in `specs/Tiles.antt` still says it has no proof;
+the file is shared, so it was left as it is.
+
+- The fit. With ζ = 1.08·10⁻⁶ (the fit's own error is at most 1.0133·10⁻⁶, at y = 0):
+  (1 − ζ) e^t ≤ P(t) ≤ (1 + ζ) e^t, and P(t) ≥ 0.564, for t from −0.5725 to 0 (`fit_upper`,
+  `fit_lower`, `fit_floor`). e^t is replaced by Taylor's polynomial of degree 10 (error
+  1.1·10⁻¹⁰ by `exp_remainder`), and P minus (1 ± ζ) times it is bounded on 40 pieces of
+  radius 229/32000: on each, the polynomial is moved to the centre (`shift`, exact on the
+  rationals) and bounded by its first coefficient plus the sizes of the others (`cover`). The
+  whole check is one computation on the rationals, `unfold Q.computes in tt`, and it takes about
+  a second. 32 pieces are not enough at this ζ; 40 leave 2.5·10⁻⁸ to spare.
+- The FMAs (`chain`). Each FMA result is rounded within half a step of a binade that a bound
+  on its exact value fixes (`fl_error_in_binade`): below 1/4, 1/2, 1 and 1, so 2⁻²⁷, 2⁻²⁶,
+  2⁻²⁵, 2⁻²⁵. Carried through the Horner steps (times |y| ≤ 0.5725 each), p is within
+  5.317·10⁻⁸ of P(y), a relative 9.43·10⁻⁸ since P ≥ 0.564. Using u·|x| for each FMA instead
+  (`fl_error`) would double this and break the budget.
+- The squarings (`lane`). Each is normal, so within a relative 2⁻²⁴ (`fl_error_normal`). With
+  E = e^y, p lies in [1 − 1.1743·10⁻⁶, 1 + 1.1743·10⁻⁶]·E, and each squaring maps lo, hi to
+  (1 − u) lo², (1 + u) hi²; after three, r lies within 9.82·10⁻⁶ of E⁸ = e^(8y)
+  (`exp-whole-mul`).
+
+Prover lessons from this part:
+
+- `linear` (`Rattle.lemmas.specs.Linear`) reads `𝟘`, `𝟙`, `whole n` and `rat (n // d)` as
+  numbers; `lin` of `RattleFloats.Solve.Real` reads none of them, and fails with
+  `NotByTheseFacts` on goals that hold. Use `linear` at the reals. Its `atom` is a constructor
+  of its own `Term`: import `atom` from `Linear`, and `ring`'s atom under another name.
+- A polynomial bound over an interval is cheap as a rational computation: `abbrev` functions on
+  `List ℚ`, `Q.reduce` in each step (fractions are not kept in lowest terms), and
+  `T (check …)` proved by `unfold Q.computes in tt`. A check of 40 × 3 shifted polynomials of
+  degree 10 takes about a second.
+- `real (of_bits binary32 N) ≡ rat (a // b)` is `refl` under `unfolding val`, and so is
+  `rat (unit_error binary32) ≡ rat (1 // 16777216)`.
+- `rat-neg` of `reals.Field.RatField` names the field's `neg` on ℚ, which `rw` does not match
+  with `Q.neg`; `unfold operations ℚ_field in rat-neg ℝ q` gives it with `Q.neg`.
+- `leb→≤ _ _ ok` often can't infer the two numbers; write them.

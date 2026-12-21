@@ -1,0 +1,316 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `exp16`'s `close` (FACT exp): each lane of the degree-4 FMA chain and three squarings is within
+-- a relative 10⁻⁵ of e^(8y) for y from −0.5725 to 0. The fit is within 1.08·10⁻⁶ of e^y (`Fit`);
+-- the four FMAs round within half a step of their binade (2⁻²⁷, 2⁻²⁶, 2⁻²⁵, 2⁻²⁵), which leaves
+-- p within 5.32·10⁻⁸ of the fit; each squaring adds a relative 2⁻²⁴. In all at most 9.82·10⁻⁶.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Exp ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ
+use Prim.Native.Nat as Nat
+from RattleIeee.Float use Float, binary32, canonicalize, fin, inf, nan
+use RattleIeee.Arithmetic as Ieee
+from RattleIeee.Bits use of_bits
+from RattleFloats.Value use HasVal, IsFinite, fl, largest, least_normal, step, unit_error, val
+from RattleFloats.Rounds use real
+from RattleFloats.Ordered use Within
+from RattleFloats.Proofs.FloatOps use mul_add_val, mul_val
+from RattleFloats.Proofs.Rounding use fl_error_in_binade, fl_error_normal, reach
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌, ◌^◌
+from reals.Analysis.Exp use exp, exp-whole-mul, exp-≤-one, exp_nonneg
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete
+from reals.Field.FieldLaws use rat-add, rat-mul, rat_mono, rat_reflects
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌//◌
+from reals.Rational.RatLaws use leb→≤, ℚ_algebra, ≤→leb
+from reals.Rational.RatLaws use ≤_trans as ≤_transℚ
+from reals.Rational.Dec use T, T-not
+from reals.Solver.Order use abs-≤, abs_of_nonneg
+from Rattle.lemmas.specs.Linear use atom, linear, multiple, of_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.lemmas.specs.Linear use follows
+from std.Bool use not
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.fast.crate.proofs.Fit use fit_floor, fit_lower, fit_upper, fitted, rat_negℚ
+from Rattle.core.specs.Lemmas.Numbers.Elementary.Horner use horner
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Option use some
+from Rattle.core.specs.Numbers.Simd use zip_with3
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip
+from native.List use get_elem?
+from Prim.Native.Nat use ◌<◌
+from reals.Field.Size use ≤±-mul
+
+-- A step that gives a finite float gives it as it is.
+pub uncanon : (a b : Float) → canonicalize a ≡ b → IsFinite b → a ≡ b
+uncanon (fin _ _ _) b h f = h
+uncanon (inf _) b h f = absurd (subst IsFinite (sym h) f)
+uncanon (nan _ _ _) b h f = absurd (subst IsFinite (sym h) f)
+
+-- ---- One FMA, rounded within half a step of its binade
+
+pub fma_step : (a b c r : Float) → IsFinite a → IsFinite b → IsFinite c
+    → canonicalize r ≡ Ieee.mul_add binary32 a b c
+    → (B : ℚ) (j : ℕ) → T (not (Q.leb (reach binary32 j) B)) → T (Q.leb B (largest binary32))
+    → neg (rat B) ≤ real a * real b + real c → real a * real b + real c ≤ rat B
+    → IsFinite r × (real r - (real a * real b + real c) ≤± rat (Q.◌*◌ (1 // 2) (step binary32 j)))
+unfolding follows
+fma_step a b c r fa fb fc canon B j small fits low high =
+    let X = Q.◌+◌ (Q.◌*◌ (val a) (val b)) (val c) in
+    let x_is : rat {R = ℝ} X ≡ real a * real b + real c = rat-add _ _ ∙ ap (λ w. w + real c) (rat-mul _ _) in
+    let hi : X Q.≤ B = rat_reflects ℝ X B (linear (high & of_≡ x_is) (reify atom)) in
+    let lo : Q.neg B Q.≤ X = rat_reflects ℝ (Q.neg B) X (linear (low & of_≡ x_is & of_≡ (rat_negℚ B)) (reify atom)) in
+    let lo' : Q.neg X Q.≤ B = rat_reflects ℝ (Q.neg X) B (linear (low & of_≡ x_is & of_≡ (rat_negℚ X)) (reify atom)) in
+    let size : Q.abs X Q.≤ B = abs-≤ ℚ_algebra X B hi lo' in
+    let below : Q.◌<◌ (Q.abs X) (reach binary32 j) = λ h. T-not (Q.leb (reach binary32 j) B) small (≤→leb (reach binary32 j) B (≤_transℚ (reach binary32 j) (Q.abs X) B h size)) in
+    let top : Q.neg (largest binary32) Q.≤ Q.neg B =
+      rat_reflects ℝ (Q.neg (largest binary32)) (Q.neg B) (linear (rat_mono ℝ B (largest binary32) (leb→≤ B (largest binary32) fits) & of_≡ (rat_negℚ B) & of_≡ (rat_negℚ (largest binary32))) (reify atom)) in
+    let (finite, value) =
+      mul_add_val binary32 a b c fa fb fc (≤_transℚ (Q.neg (largest binary32)) (Q.neg B) X top lo, ≤_transℚ X B (largest binary32) hi (leb→≤ B (largest binary32) fits)) in
+    let same : r ≡ Ieee.mul_add binary32 a b c = uncanon r _ canon finite in
+    let r_is : real r ≡ rat (fl binary32 X) = ap real same ∙ ap rat value in
+    let (up, down) = fl_error_in_binade binary32 j X below in
+    let e = Q.◌*◌ (1 // 2) (step binary32 j) in
+    let up' = rw (rat-add X e) at (rat_mono ℝ (fl binary32 X) (Q.◌+◌ X e) up) in
+    let down' = rw (rat-add (fl binary32 X) e) at (rat_mono ℝ X (Q.◌+◌ (fl binary32 X) e) down) in
+    (subst IsFinite (sym same) finite,
+     (linear (up' & down' & of_≡ r_is & of_≡ x_is) (reify atom), linear (up' & down' & of_≡ r_is & of_≡ x_is) (reify atom)))
+
+-- ---- One product of normal size, rounded within a relative 2⁻²⁴
+
+pub mul_step : (a b r : Float) → IsFinite a → IsFinite b → canonicalize r ≡ Ieee.mul binary32 a b
+    → (L U : ℚ) → T (Q.leb (least_normal binary32) L) → T (Q.leb U (largest binary32))
+    → rat L ≤ real a * real b → real a * real b ≤ rat U
+    → IsFinite r × (real r - real a * real b ≤± rat (unit_error binary32) * (real a * real b))
+unfolding follows
+mul_step a b r fa fb canon L U normal fits low high =
+    let X = Q.◌*◌ (val a) (val b) in
+    let x_is : rat {R = ℝ} X ≡ real a * real b = rat-mul _ _ in
+    let lo : L Q.≤ X = rat_reflects ℝ L X (linear (low & of_≡ x_is) (reify atom)) in
+    let hi : X Q.≤ U = rat_reflects ℝ X U (linear (high & of_≡ x_is) (reify atom)) in
+    let ln : least_normal binary32 Q.≤ X = ≤_transℚ (least_normal binary32) L X (leb→≤ (least_normal binary32) L normal) lo in
+    let zero_ln : Q.𝟘 Q.≤ least_normal binary32 = leb→≤ Q.𝟘 (least_normal binary32) (unfold Q.computes in tt) in
+    let nonneg : Q.𝟘 Q.≤ X = ≤_transℚ Q.𝟘 (least_normal binary32) X zero_ln ln in
+    let neg_top : Q.neg (largest binary32) Q.≤ Q.𝟘 = leb→≤ (Q.neg (largest binary32)) Q.𝟘 (unfold Q.computes in tt) in
+    let (finite, value) =
+      mul_val binary32 a b fa fb
+        (≤_transℚ (Q.neg (largest binary32)) Q.𝟘 X neg_top nonneg,
+         ≤_transℚ X U (largest binary32) hi (leb→≤ U (largest binary32) fits)) in
+    let same : r ≡ Ieee.mul binary32 a b = uncanon r _ canon finite in
+    let r_is : real r ≡ rat (fl binary32 X) = ap real same ∙ ap rat value in
+    let size : Q.abs X ≡ X = abs_of_nonneg ℚ_algebra X nonneg in
+    let normal' : least_normal binary32 Q.≤ Q.abs X = subst (λ v. least_normal binary32 Q.≤ v) (sym size) ln in
+    let (up, down) = fl_error_normal binary32 X normal' in
+    let e = Q.◌*◌ (unit_error binary32) (Q.abs X) in
+    let e_is : rat {R = ℝ} e ≡ rat (unit_error binary32) * rat X = rat-mul _ _ ∙ ap (λ v. rat (unit_error binary32) * rat v) size in
+    let up' = rw (rat-add X e) at (rat_mono ℝ (fl binary32 X) (Q.◌+◌ X e) up) in
+    let down' = rw (rat-add (fl binary32 X) e) at (rat_mono ℝ X (Q.◌+◌ (fl binary32 X) e) down) in
+    let facts = up' & down' & of_≡ r_is & of_≡ x_is & of_≡ e_is in
+    (subst IsFinite (sym same) finite, (linear facts (reify atom), linear facts (reify atom)))
+
+-- ---- The four FMAs, against the fit
+
+-- exp16's constants, as reals.
+k4 : real (of_bits binary32 1023376938) ≡ rat (8371989 // 268435456)
+unfolding val
+k4 = refl
+
+k3 : real (of_bits binary32 1042638711) ≡ rat (10839927 // 67108864)
+unfolding val
+k3 = refl
+
+k2 : real (of_bits binary32 1056928748) ≡ rat (4185339 // 8388608)
+unfolding val
+k2 = refl
+
+k1 : real (of_bits binary32 1065351872) ≡ rat (262123 // 262144)
+unfolding val
+k1 = refl
+
+k0 : real (of_bits binary32 1065353199) ≡ rat (16777199 // 16777216)
+unfolding val
+k0 = refl
+
+-- Half a step of the binades the FMAs land in: below 1/4, 1/2 and 1.
+half_step : (j : ℕ) (e : ℚ) → T (Q.leb (Q.◌*◌ (1 // 2) (step binary32 j)) e)
+    → rat {R = ℝ} (Q.◌*◌ (1 // 2) (step binary32 j)) ≤ rat e
+half_step j e ok = rat_mono ℝ _ _ (leb→≤ _ _ ok)
+
+abbrev Y_range : ℝ → Type 0
+Y_range x = (neg (rat (5725 // 10000)) ≤ x) × (x ≤ 𝟘)
+
+-- p, after the four FMAs, is within 5.317·10⁻⁸ of the fit at y.
+pub chain : (y p1 p2 p3 p : Float) → IsFinite y → Y_range (real y)
+    → canonicalize p1 ≡ Ieee.mul_add binary32 (of_bits binary32 1023376938) y (of_bits binary32 1042638711)
+    → canonicalize p2 ≡ Ieee.mul_add binary32 p1 y (of_bits binary32 1056928748)
+    → canonicalize p3 ≡ Ieee.mul_add binary32 p2 y (of_bits binary32 1065351872)
+    → canonicalize p ≡ Ieee.mul_add binary32 p3 y (of_bits binary32 1065353199)
+    → IsFinite p × (real p - horner fitted (real y) ≤± rat (5317 // 100000000000))
+unfolding follows
+chain y p1 p2 p3 p fy (lo, hi) h1 h2 h3 h4 =
+    let Y = real y in
+    let Ym : Y ≤± rat (5725 // 10000) = (lo, linear hi (reify atom)) in
+    let s1 = fma_step (of_bits binary32 1023376938) y (of_bits binary32 1042638711) p1 tt fy tt h1 (10839927 // 67108864) 123 (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (lo & hi & multiple Y (of_≡ k4) & of_≡ k3) (reify atom))
+      (linear (lo & hi & multiple Y (of_≡ k4) & of_≡ k3) (reify atom)) in
+    let e1 = half_step 123 (1 // 134217728) (unfold Q.computes in tt) in
+    let near1 : real p1 - horner (10839927 // 67108864 ∷ 8371989 // 268435456 ∷ []) Y ≤± rat (1 // 134217728) =
+      (linear (s1.1 & e1 & multiple Y (of_≡ k4) & of_≡ k3) (reify atom),
+       linear (s1.1 & e1 & multiple Y (of_≡ k4) & of_≡ k3) (reify atom)) in
+    let p1_pos : 𝟘 ≤ real p1 = linear (near1 & lo & hi) (reify atom) in
+    let p1_top : real p1 ≤ rat (1616 // 10000) = linear (near1 & lo & hi) (reify atom) in
+    let prod1 : Y * (real p1 - horner (10839927 // 67108864 ∷ 8371989 // 268435456 ∷ []) Y) ≤± rat (5725 // 10000) * rat (1 // 134217728) =
+      ≤±-mul _ _ _ _ Ym near1 in
+    let s2 = fma_step p1 y (of_bits binary32 1056928748) p2 s1.0 fy tt h2 (4185339 // 8388608) 124
+      (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (lo ✕ p1_pos & p1_top & of_≡ k2) (reify atom))
+      (linear (p1_pos ✕ hi & of_≡ k2) (reify atom)) in
+    let e2 = half_step 124 (1 // 67108864) (unfold Q.computes in tt) in
+    let P2 = horner (4185339 // 8388608 ∷ 10839927 // 67108864 ∷ 8371989 // 268435456 ∷ []) Y in
+    let near2 : real p2 - P2 ≤± rat (192 // 10000000000) =
+      (linear (s2.1 & e2 & prod1 & of_≡ k2) (reify atom), linear (s2.1 & e2 & prod1 & of_≡ k2) (reify atom)) in
+    let p2_pos : 𝟘 ≤ real p2 = linear (s2.1 & e2 & lo ✕ p1_pos & p1_top & of_≡ k2) (reify atom) in
+    let p2_top : real p2 ≤ rat (4990 // 10000) = linear (s2.1 & e2 & p1_pos ✕ hi & of_≡ k2) (reify atom) in
+    let prod2 : Y * (real p2 - P2) ≤± rat (5725 // 10000) * rat (192 // 10000000000) = ≤±-mul _ _ _ _ Ym near2 in
+    let s3 = fma_step p2 y (of_bits binary32 1065351872) p3 s2.0 fy tt h3 (262123 // 262144) 125
+      (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (lo ✕ p2_pos & p2_top & of_≡ k1) (reify atom))
+      (linear (p2_pos ✕ hi & of_≡ k1) (reify atom)) in
+    let e3 = half_step 125 (1 // 33554432) (unfold Q.computes in tt) in
+    let P3 = horner (262123 // 262144 ∷ 4185339 // 8388608 ∷ 10839927 // 67108864 ∷ 8371989 // 268435456 ∷ []) Y in
+    let near3 : real p3 - P3 ≤± rat (408 // 10000000000) =
+      (linear (s3.1 & e3 & prod2 & of_≡ k1) (reify atom), linear (s3.1 & e3 & prod2 & of_≡ k1) (reify atom)) in
+    let p3_pos : 𝟘 ≤ real p3 = linear (s3.1 & e3 & lo ✕ p2_pos & p2_top & of_≡ k1) (reify atom) in
+    let p3_top : real p3 ≤ rat (99992 // 100000) = linear (s3.1 & e3 & p2_pos ✕ hi & of_≡ k1) (reify atom) in
+    let prod3 : Y * (real p3 - P3) ≤± rat (5725 // 10000) * rat (408 // 10000000000) = ≤±-mul _ _ _ _ Ym near3 in
+    let s4 = fma_step p3 y (of_bits binary32 1065353199) p s3.0 fy tt h4 (16777199 // 16777216) 125
+      (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (lo ✕ p3_pos & p3_top & of_≡ k0) (reify atom))
+      (linear (p3_pos ✕ hi & of_≡ k0) (reify atom)) in
+    let e4 = half_step 125 (1 // 33554432) (unfold Q.computes in tt) in
+    (s4.0, (linear (s4.1 & e4 & prod3 & of_≡ k0) (reify atom), linear (s4.1 & e4 & prod3 & of_≡ k0) (reify atom)))
+
+-- ---- The three squarings, relative to e^y
+
+uu : rat {R = ℝ} (unit_error binary32) ≡ rat (1 // 16777216)
+uu = refl
+
+-- A lane of exp16: from y in [−0.5725, 0], the result is within a relative 9.82·10⁻⁶ of e^(8y).
+pub lane : (y p1 p2 p3 p q s r : Float) → IsFinite y → Y_range (real y)
+    → canonicalize p1 ≡ Ieee.mul_add binary32 (of_bits binary32 1023376938) y (of_bits binary32 1042638711)
+    → canonicalize p2 ≡ Ieee.mul_add binary32 p1 y (of_bits binary32 1056928748)
+    → canonicalize p3 ≡ Ieee.mul_add binary32 p2 y (of_bits binary32 1065351872)
+    → canonicalize p ≡ Ieee.mul_add binary32 p3 y (of_bits binary32 1065353199)
+    → canonicalize q ≡ Ieee.mul binary32 p p
+    → canonicalize s ≡ Ieee.mul binary32 q q
+    → canonicalize r ≡ Ieee.mul binary32 s s
+    → whole 100000 * (real r - exp (whole 8 * real y)) ≤± exp (whole 8 * real y)
+unfolding follows
+lane y p1 p2 p3 p q s r fy (lo, hi) h1 h2 h3 h4 hq hs hr =
+    let Y = real y in
+    let t = val y in
+    let (fp, near) = chain y p1 p2 p3 p fy (lo, hi) h1 h2 h3 h4 in
+    let tl : Q.neg (5725 // 10000) Q.≤ t = rat_reflects ℝ (Q.neg (5725 // 10000)) t (linear (lo & of_≡ (rat_negℚ (5725 // 10000))) (reify atom)) in
+    let th : t Q.≤ Q.𝟘 = rat_reflects ℝ t Q.𝟘 hi in
+    let up = fit_upper t tl th in
+    let dn = fit_lower t tl th in
+    let fl0 = fit_floor t tl th in
+    let E = exp Y in
+    let E0 : 𝟘 ≤ E = exp_nonneg Y in
+    let E1 : E ≤ 𝟙 = exp-≤-one Y hi in
+    let P = horner {R = ℝ} fitted Y in
+    -- p within a relative 1.1743·10⁻⁶ of E
+    let p_lo : rat (19999976514541 // 20000000000000) * E ≤ real p = linear (near & dn & fl0 & E0) (reify atom) in
+    let p_hi : real p ≤ rat (25000029356829 // 25000000000000) * E = linear (near & up & fl0 & E0) (reify atom) in
+    let p_half : rat (1 // 2) ≤ real p = linear (near & fl0) (reify atom) in
+    let p_top : real p ≤ rat (11 // 10) = linear (p_hi & E1) (reify atom) in
+    let p0 : 𝟘 ≤ real p = linear p_half (reify atom) in
+    -- q = p², rounded
+    let mq = mul_step p p q fp fp hq (1 // 4) (2 // 1) (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (p_half ✕ p_half & p_half) (reify atom)) (linear (p_top ✕ p0 & p_top) (reify atom)) in
+    let q_lo : rat (99999759185097 // 100000000000000) * (E * E) ≤ real q =
+      linear (mq.1 & of_≡ uu & p_lo ✕ p_lo & E0 ✕ p_lo & E0 ✕ E0) (reify atom) in
+    let q_hi : real q ≤ rat (100000240815249 // 100000000000000) * (E * E) =
+      linear (mq.1 & of_≡ uu & p_hi ✕ p_hi & p0 ✕ p_hi & E0 ✕ E0) (reify atom) in
+    let E2 = E * E in
+    let E2_0 : 𝟘 ≤ E2 = linear (E0 ✕ E0) (reify atom) in
+    let E2_1 : E2 ≤ 𝟙 = linear (E0 ✕ E1 & E1) (reify atom) in
+    let p_56 : rat (56 // 100) ≤ real p = linear (near & fl0) (reify atom) in
+    let q_quarter : rat (3 // 10) ≤ real q = linear (mq.1 & of_≡ uu & p_56 ✕ p_56 & p_56) (reify atom) in
+    let q_top : real q ≤ rat (11 // 10) = linear (q_hi & E2_1) (reify atom) in
+    let q0 : 𝟘 ≤ real q = linear q_quarter (reify atom) in
+    -- s = q², rounded
+    let ms = mul_step q q s mq.0 mq.0 hs (1 // 16) (2 // 1) (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (q_quarter ✕ q_quarter & q_quarter) (reify atom)) (linear (q_top ✕ q0 & q_top) (reify atom)) in
+    let s_lo : rat (49999756205169 // 50000000000000) * (E2 * E2) ≤ real s =
+      linear (ms.1 & of_≡ uu & q_lo ✕ q_lo & E2_0 ✕ q_lo & E2_0 ✕ E2_0) (reify atom) in
+    let s_hi : real s ≤ rat (25000121897893 // 25000000000000) * (E2 * E2) =
+      linear (ms.1 & of_≡ uu & q_hi ✕ q_hi & q0 ✕ q_hi & E2_0 ✕ E2_0) (reify atom) in
+    let E4 = E2 * E2 in
+    let E4_0 : 𝟘 ≤ E4 = linear (E2_0 ✕ E2_0) (reify atom) in
+    let E4_1 : E4 ≤ 𝟙 = linear (E2_0 ✕ E2_1 & E2_1) (reify atom) in
+    let s_sixteenth : rat (1 // 16) ≤ real s = linear (ms.1 & of_≡ uu & q_quarter ✕ q_quarter & q_quarter) (reify atom) in
+    let s_top : real s ≤ rat (11 // 10) = linear (s_hi & E4_1) (reify atom) in
+    let s0 : 𝟘 ≤ real s = linear s_sixteenth (reify atom) in
+    -- r = s², rounded
+    let mr = mul_step s s r ms.0 ms.0 hr (1 // 256) (2 // 1) (unfold Q.computes in tt) (unfold Q.computes in tt)
+      (linear (s_sixteenth ✕ s_sixteenth & s_sixteenth) (reify atom)) (linear (s_top ✕ s0 & s_top) (reify atom)) in
+    let r_lo : rat (99999018862647 // 100000000000000) * (E4 * E4) ≤ real r =
+      linear (mr.1 & of_≡ uu & s_lo ✕ s_lo & E4_0 ✕ s_lo & E4_0 ✕ E4_0) (reify atom) in
+    let r_hi : real r ≤ rat (20000196229209 // 20000000000000) * (E4 * E4) =
+      linear (mr.1 & of_≡ uu & s_hi ✕ s_hi & s0 ✕ s_hi & E4_0 ✕ E4_0) (reify atom) in
+    let E8_0 : 𝟘 ≤ E4 * E4 = linear (E4_0 ✕ E4_0) (reify atom) in
+    let eight = exp-whole-mul 8 Y in
+    let facts = r_lo & r_hi & E8_0 & of_≡ eight in
+    (linear facts (reify atom), linear facts (reify atom))
+
+-- ---- Lane by lane
+
+fma_lane : (res a b c : List Float) (i : ℕ) {x y z w : Float}
+    → map canonicalize res ≡ zip_with3 (Ieee.mul_add binary32) a b c
+    → get_elem? a i ≡ some x → get_elem? b i ≡ some y → get_elem? c i ≡ some z → get_elem? res i ≡ some w
+    → canonicalize w ≡ Ieee.mul_add binary32 x y z
+fma_lane res a b c i {x} {y} {z} {w} is ha hb hc hw =
+    let own = at_map canonicalize res i hw in
+    let lanes = subst (λ l. get_elem? l i ≡ some (Ieee.mul_add binary32 x y z)) (sym is)
+      (at_zip (λ (g : Float → Float) v. g v) _ _ i (at_zip (Ieee.mul_add binary32) _ _ i ha hb) hc) in
+    grind only (own, lanes)
+
+mul_lane : (res a b : List Float) (i : ℕ) {x y w : Float}
+    → map canonicalize res ≡ zip_with (Ieee.mul binary32) a b
+    → get_elem? a i ≡ some x → get_elem? b i ≡ some y → get_elem? res i ≡ some w
+    → canonicalize w ≡ Ieee.mul binary32 x y
+mul_lane res a b i {x} {y} {w} is ha hb hw =
+    let own = at_map canonicalize res i hw in
+    let lanes = subst (λ l. get_elem? l i ≡ some (Ieee.mul binary32 x y)) (sym is) (at_zip (Ieee.mul binary32) _ _ i ha hb) in
+    grind only (own, lanes)
+
+pub raster-exp16-returns-clause-close {𝓁} : needs.raster-exp16-returns-clause-close-goal {𝓁}
+unfolding follows
+raster-exp16-returns-clause-close known i y r hy hr fy low high =
+    let lt : i < 8 = omega only (at_bound _ i hy, known.ranges.y-length) in
+    let c4 = subst (λ l. get_elem? l i ≡ some (of_bits binary32 1023376938)) (sym known.splat-p.ensures.value) (at_rep 8 i _ lt) in
+    let c3 = subst (λ l. get_elem? l i ≡ some (of_bits binary32 1042638711)) (sym known.splat.ensures.value) (at_rep 8 i _ lt) in
+    let c2 = subst (λ l. get_elem? l i ≡ some (of_bits binary32 1056928748)) (sym known.splat-2.ensures.value) (at_rep 8 i _ lt) in
+    let c1 = subst (λ l. get_elem? l i ≡ some (of_bits binary32 1065351872)) (sym known.splat-3.ensures.value) (at_rep 8 i _ lt) in
+    let c0 = subst (λ l. get_elem? l i ≡ some (of_bits binary32 1065353199)) (sym known.splat-4.ensures.value) (at_rep 8 i _ lt) in
+    let p1 = has_some known.mul_add-p.result i (omega only (lt, known.mul_add-p.range-length)) in
+    let p2 = has_some known.mul_add-p-2.result i (omega only (lt, known.mul_add-p-2.range-length)) in
+    let p3 = has_some known.mul_add-p-3.result i (omega only (lt, known.mul_add-p-3.range-length)) in
+    let p = has_some known.mul_add-p-4.result i (omega only (lt, known.mul_add-p-4.range-length)) in
+    let q = has_some known.mul-p2.result i (omega only (lt, known.mul-p2.range-length)) in
+    let s = has_some known.mul-p4.result i (omega only (lt, known.mul-p4.range-length)) in
+    let h1 = fma_lane _ _ _ _ i known.mul_add-p.ensures.value c4 hy c3 p1.1 in
+    let h2 = fma_lane _ _ _ _ i known.mul_add-p-2.ensures.value p1.1 hy c2 p2.1 in
+    let h3 = fma_lane _ _ _ _ i known.mul_add-p-3.ensures.value p2.1 hy c1 p3.1 in
+    let h4 = fma_lane _ _ _ _ i known.mul_add-p-4.ensures.value p3.1 hy c0 p.1 in
+    let hq = mul_lane _ _ _ i known.mul-p2.ensures.value p.1 p.1 q.1 in
+    let hs = mul_lane _ _ _ i known.mul-p4.ensures.value q.1 q.1 s.1 in
+    let hr' = mul_lane _ _ _ i known.mul.ensures.value s.1 s.1 hr in
+    let range : Y_range (real y) = (linear low (reify atom), high) in
+    lane y p1.0 p2.0 p3.0 p.0 q.0 s.0 r fy range h1 h2 h3 h4 hq hs hr'
