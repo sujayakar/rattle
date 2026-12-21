@@ -35,7 +35,7 @@ from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
-steps_append :
+pub steps_append :
     {processor : _} {host : Middle.Host processor} {now next last : Process processor}
     {one more : List Middle.Label}
     → ProcessSteps host now one next

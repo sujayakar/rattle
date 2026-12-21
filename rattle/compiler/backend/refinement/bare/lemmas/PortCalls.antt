@@ -19,7 +19,7 @@ from RattleLanguage.Value use fits
 from RattleLemmas.Proofs.Tests use eqb_self
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use seen_by
-from RattleThreads.Kernel use Service, Transfer, ends_process, request_for, transfers
+from RattleThreads.Kernel use Service, Transfer, ends_process, found_in, request_for, transfers
 from RattleThreads.Machine use
     KernelStep, Label, Phase, Process, ProcessStep, Task, UserStep as TaskStep, with_task
 from RattleThreads.Runs use ProcessSteps, is_advance_of
@@ -32,7 +32,7 @@ from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The calls
 
@@ -74,28 +74,39 @@ got_byte registers byte = record registers {
 }
 
 -- The instruction at these registers, by the service that it is to the process. A byte sent to
--- `exit_port` ends the machine, and so the process.
-pub data PortCall (image : Image) (exit_port : ℕ) (registers : Registers) : Service → Type 0 where
+-- `exit_port` ends the machine, and so the process, and tells how.
+pub data PortCall (image : Image) (exit_port : ℕ) (Reports : Ending → (code : ℕ) → Type 0)
+    (registers : Registers) : Service → Type 0 where
   writes :
       has_byte image (toNat registers.rip) 0xEE ≡ true
       → eqb (port_of registers) exit_port ≡ false
-      → PortCall image exit_port registers
+      → PortCall image exit_port Reports registers
           (transfers (out_call (port_of registers) (byte_of registers)))
   reads :
       has_byte image (toNat registers.rip) 0xEC ≡ true
-      → PortCall image exit_port registers (transfers (in_call (port_of registers)))
-  exits :
-      has_byte image (toNat registers.rip) 0xEE ≡ true
+      → PortCall image exit_port Reports registers (transfers (in_call (port_of registers)))
+  exits : {how : Ending}
+      → has_byte image (toNat registers.rip) 0xEE ≡ true
       → eqb (port_of registers) exit_port ≡ true
-      → PortCall image exit_port registers (ends_process (Ending.exited (byte_of registers)))
+      → Reports how (byte_of registers)
+      → PortCall image exit_port Reports registers (ends_process how)
+
+-- What the instruction at these registers asks for. It is the same whatever memory holds, as the
+-- arguments are in registers.
+abbrev pub AsksFor : (setup : Setup) → Registers → Service → Type 0
+AsksFor setup registers wanted =
+    (service : Service) × (setup.host.kernel.service_at registers ≡ some service)
+    × ((bytes : ℕ → ℕ) → found_in bytes service ≡ wanted)
 
 -- All that the kernel asks of the machine is port I/O.
 pub record UsesPorts (setup : Setup) : Type 1 where
   pub exit_port : ℕ
+  pub Reports : Ending → (code : ℕ) → Type 0
   pub is_call : (registers : Registers) (service : Service)
       → setup.host.kernel.service_at registers ≡ some service
       → setup.Serves service
-      → PortCall setup.host.image exit_port registers service
+      → (wanted : Service) × PortCall setup.host.image exit_port Reports registers wanted
+        × ((bytes : ℕ → ℕ) → found_in bytes service ≡ wanted)
   pub out_row : SystemCall
   pub in_row : SystemCall
   pub has_out : setup.host.system_calls "outb" ≡ some out_row
@@ -133,8 +144,21 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
 
   mod _ (running : now.ended ≡ none) {registers : Registers}
       (is_task : now.tasks id ≡ Task.ready registers) where
+    enters_to : {wanted : Service}
+        → AsksFor setup registers wanted
+        → TaskStep setup.host now id
+            (Task.ready registers)
+            (Label.advancing id)
+            (with_task now id (Task.in_kernel registers wanted Phase.entered))
+    enters_to (service, asks, finds) =
+        subst
+          (λ wanted.
+            TaskStep setup.host now id (Task.ready registers) (Label.advancing id)
+              (with_task now id (Task.in_kernel registers wanted Phase.entered)))
+          (finds (seen_by now.memory id)) (TaskStep.enters asks)
+
     pub makes_call : (name : String) (arguments : List ℕ) (row : SystemCall) (result : ℤ)
-        → setup.host.kernel.service_at registers ≡ some (transfers (calls name arguments))
+        → AsksFor setup registers (transfers (calls name arguments))
         → setup.host.system_calls name ≡ some row
         → ((trace : List Event)
             → row.allows trace (answers_with (calls name arguments) result) ≡ true)
@@ -162,9 +186,8 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
           labels = _;
           later = five;
           steps =
-              ProcessSteps.then_steps id running
-                (ProcessStep.by_user is_task (TaskStep.enters asks))
-                (ProcessSteps.then_steps id running
+              ProcessSteps.then_steps id running (ProcessStep.by_user is_task (enters_to asks)) (
+                ProcessSteps.then_steps id running
                   (ProcessStep.by_kernel (assigned_own now.tasks id _) KernelStep.gathers)
                   (ProcessSteps.then_steps id running
                     (ProcessStep.by_kernel (assigned_own one.tasks id _) KernelStep.sends)
@@ -189,7 +212,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
         }
 
     pub makes_exit : (status : Ending)
-        → setup.host.kernel.service_at registers ≡ some (ends_process status)
+        → AsksFor setup registers (ends_process status)
         → HasMoved
             (Task.in_kernel registers (ends_process status) Phase.entered)
             (some status)
@@ -202,9 +225,8 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
           labels = _;
           later = with_task (record one { ended = some status }) id (in_phase Phase.entered);
           steps =
-              ProcessSteps.then_steps id running
-                (ProcessStep.by_user is_task (TaskStep.enters asks))
-                (ProcessSteps.then_steps id running
+              ProcessSteps.then_steps id running (ProcessStep.by_user is_task (enters_to asks)) (
+                ProcessSteps.then_steps id running
                   (ProcessStep.by_kernel (assigned_own now.tasks id _) KernelStep.ends)
                   ProcessSteps.stays);
           same = (refl, refl, refl);

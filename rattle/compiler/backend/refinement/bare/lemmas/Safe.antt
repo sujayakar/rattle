@@ -143,7 +143,7 @@ mod _ {setup : Setup} (run : Running setup) where
             never_shuts = λ same. cc only (up, same);
           }
 
-  shown_append : (early late : List (Label (count_of setup)))
+  pub shown_append : (early late : List (Label (count_of setup)))
       → shown_along (early ++ late) ≡ shown_along early ++ shown_along late
   shown_append [] _ = refl
   shown_append (label ∷ early) late =

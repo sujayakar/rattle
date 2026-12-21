@@ -1,0 +1,359 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The compiler's theorem for a machine without Linux: once the kernel's start code has run, the
+-- machine does only what the kernel's source does, and in a fair run it does all of that.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.bare.specs.Lemmas.Fairness use fair_run, fair_run_is, link, now_at
+from Rattle.bare.specs.Lemmas.Machine use Cores, HasEnded, IsRunning, IsUp, shown_in
+from Rattle.bare.specs.Lemmas.PortCalls use makes_exit
+from Rattle.bare.specs.Lemmas.Prepared use follows_once_prepared, prepared_process
+from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Runs use Running, Stage, Step, steps_append
+from Rattle.bare.specs.Lemmas.Safe use Goes, goes, never_traps, shown_along, shown_append
+from Rattle.bare.specs.Lemmas.Setting use Setup, count_of, pages_in
+from Rattle.x86_processor.specs.Instruction use Registers
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid
+from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_own
+from RattleBehavior.Behavior use Behavior, HangingCalls, Ledger, Snapshot, Status as Ending
+from RattleDenotation.Platform use Event
+from RattleInstances.Behavior use Allows, IsSafe, Source, as_loaded
+from RattleInstances.Program use initial_memory
+from RattleLanguage.Options use is_some
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory, ThreadId
+from RattleMemory.Result use done
+from RattleThreads.Buffers use seen_by
+from RattleThreads.Build use Build, Region, source_in
+from RattleThreads.Kernel use Service, ends_process, found_in
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use Process, with_task
+from RattleThreads.Needs use IsNeeded
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleThreads.Runs use AsksOnly, FollowsSource, HasStatus, IsShown, LooksLike, ProcessSteps
+from RattleThreads.Start use IsPrepared
+from RattleThreads.Theorem use IsLinked
+use X86.Base.Lts
+use X86.Base.Table
+from X86.Machine.Fair use Fair
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Processor use Processor
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+from std.Bool use false
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- How a process may end by itself.
+abbrev pub IsFinal : Ending → Type 0
+IsFinal how = (how ≢ Ending.running) × (how ≢ Ending.deadlocked)
+
+-- The source has no use for such a service. An image has code for every routine, such as those that
+-- ask for pages or threads, whether or not its kernel uses them.
+pub data IsRuledOut (source : Source) (service : Service) : Type 0 where
+  only_panics : service ≡ ends_process Ending.panicked → IsRuledOut source service
+  is_unneeded :
+      ((bytes : ℕ → ℕ) → ¬ IsNeeded source (found_in bytes service)) → IsRuledOut source service
+
+-- A compiled kernel, and what its own proof says of it and of the processors that run it.
+pub record Kernel (setup : Setup) : Type 1 where
+  pub build : Build (processor_of setup)
+  pub same_host : build.host ≡ setup.host
+  pub is_linked : IsLinked build
+  pub is_safe : IsSafe (source_in build)
+  pub never_panics :
+      (seen : Snapshot) → IsShown (source_in build) seen → seen.status ≢ Ending.panicked
+  -- MIR may run out of stack at any call, so a kernel has to serve that ending.
+  pub serves : (registers : Registers) (service : Service)
+      → setup.host.kernel.service_at registers ≡ some service
+      → setup.Serves service ⊎ IsRuledOut (source_in build) service
+  -- The processors, and which task each of them runs.
+  pub cores : Cores setup
+  pub seat : ℕ → Option ThreadId
+  pub are_valid : AreValid (pages_in setup)
+  pub find_seat : (id : ThreadId)
+      → ((core : Fin (count_of setup)) × (seat core.val ≡ some id))
+        ⊎ ((slot : ℕ) → seat slot ≢ some id)
+  pub ends_well : (core : Fin (count_of setup)) (how : Ending) (c : Processor)
+      → (cores.services core).IsOver how c
+      → IsFinal how
+  -- What the start code leaves to `main`.
+  pub registers : Registers
+  pub ram : ℕ → ℕ
+  pub main_region : Region
+  pub statics : Memory
+  pub placement : Placement (source_in build).program.declarations.target
+  pub is_initial :
+      initial_memory (as_loaded (source_in build).config (source_in build).program) placement
+      ≡ done statics
+  pub is_prepared :
+      IsPrepared build main_region statics (record { registers = registers; bytes = ram })
+
+mod _ {setup : Setup} (kernel : Kernel setup) where
+  abbrev pub source_of : Source
+  source_of = source_in kernel.build
+
+  abbrev pub first_process : Process (processor_of setup)
+  first_process = prepared_process kernel.registers kernel.ram
+
+  pub follows : FollowsSource setup.host source_of first_process
+  follows =
+      subst (λ host. FollowsSource host source_of first_process) kernel.same_host
+        (follows_once_prepared kernel.build kernel.main_region kernel.statics kernel.registers
+          kernel.ram kernel.is_linked kernel.placement kernel.is_initial kernel.is_safe
+          kernel.is_prepared)
+
+  -- ## What a state of the process shows
+
+  has_status : (now : Process (processor_of setup)) (how : Ending)
+      → IsFinal how
+      → now.ended ≡ some how
+      → HasStatus now how
+  has_status _ Ending.running final _ = absurd (final.0 refl)
+  has_status _ Ending.deadlocked final _ = absurd (final.1 refl)
+  has_status _ Ending.panicked _ ended = ended
+  has_status _ Ending.overflowed _ ended = ended
+  has_status _ (Ending.exited _) _ ended = ended
+  has_status _ Ending.crashed _ ended = ended
+
+  looks_like : (now : Process (processor_of setup)) (status : Ending) (trace : List Event)
+      → HasStatus now status
+      → now.trace ≡ trace
+      → LooksLike now (record { status = status; trace = trace; ledger = now.ledger })
+  looks_like _ _ _ has_status same = record {
+    status = has_status;
+    trace = same;
+    asked = λ _. omega;
+    refused_maps = λ _. omega;
+    refused_threads = omega;
+  }
+
+  -- ## It never goes wrong
+
+  pub is_served : (labels : List Middle.Label) (now : Process (processor_of setup))
+      → ProcessSteps setup.host first_process labels now
+      → now.ended ≡ none
+      → (id : ThreadId) (registers : Registers) (service : Service)
+      → now.tasks id ≡ Middle.ready registers
+      → setup.host.kernel.service_at registers ≡ some service
+      → setup.Serves service
+  is_served labels now reached running id registers service is_task asks =
+      elim (kernel.serves registers service asks) [
+        | inl serves ↦ serves
+        | inr (IsRuledOut.only_panics same) ↦
+            let panics =
+              makes_exit setup now id running is_task Ending.panicked
+                (service, asks, λ bytes. ap (found_in bytes) same) in
+            absurd (
+              kernel.never_panics _
+                (follows.is_explained _ panics.later (steps_append reached panics.steps) _
+                  (looks_like panics.later Ending.panicked _ panics.has_ended refl))
+                refl)
+        | inr (IsRuledOut.is_unneeded unneeded) ↦
+            let bytes = seen_by now.memory id in
+            let entered : Middle.Task (processor_of setup) =
+              Middle.in_kernel registers (found_in bytes service) Middle.entered in
+            let one : ProcessSteps setup.host now _ (with_task now id entered) =
+              ProcessSteps.then_steps id running
+                (Middle.ProcessStep.by_user is_task (Middle.UserStep.enters asks))
+                ProcessSteps.stays in
+            absurd (
+              unneeded bytes (
+                subst (AsksOnly (IsNeeded source_of)) (assigned_own now.tasks id entered) (
+                  follows.is_needed _ (with_task now id entered) (steps_append reached one) running
+                    id)))
+      ]
+
+  abbrev pub kernel_runs : Running setup
+  kernel_runs = record {
+    cores = kernel.cores;
+    seat = kernel.seat;
+    are_valid = kernel.are_valid;
+    find_seat = kernel.find_seat;
+    first = first_process;
+    behaves = λ labels now reached running id. record {
+      is_sound = follows.is_sound labels now reached running id;
+      is_served = is_served labels now reached running id;
+    };
+  }
+
+  -- What the machine's steps show of its ports.
+  abbrev pub shown : List (Label (count_of setup)) → List Event
+  shown = shown_along kernel_runs
+
+  -- ## Finitely many steps
+
+  abbrev pub HasStarted : X86Machine (count_of setup) → Type 0
+  HasStarted machine = IsRunning kernel.cores kernel.seat machine first_process λ _. false
+
+  -- The machine does what the source does. When the source has come to its end, so have the
+  -- processors, and this says no more of what they do next.
+  pub data DoesAsSource : List (Label (count_of setup)) → X86Machine (count_of setup) → Type 0 where
+    runs_on :
+        {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
+        (ledger : Ledger)
+        → IsShown source_of
+            (record { status = Ending.running; trace = shown labels; ledger = ledger })
+        → never_traps kernel_runs labels
+        → ((core : Fin (count_of setup)) → IsUp (Table.get after.processors core))
+        → DoesAsSource labels after
+    has_ended :
+        {early late : List (Label (count_of setup))} {there after : X86Machine (count_of setup)}
+        (how : Ending) (now : Process (processor_of setup))
+        → IsShown source_of (record { status = how; trace = shown early; ledger = now.ledger })
+        → never_traps kernel_runs early
+        → HasEnded kernel.cores kernel.seat there now how
+        → Lts.Steps (Step setup) there late after
+        → DoesAsSource (early ++ late) after
+
+  mod _ {machine : X86Machine (count_of setup)} (started : HasStarted machine) where
+    abbrev pub first_stage : Stage kernel_runs machine
+    first_stage = record {
+      now = first_process;
+      labels = [];
+      reached = ProcessSteps.stays;
+      has_retired = λ _. false;
+      runs = λ _. started;
+    }
+
+    pub does_as_source :
+        {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
+        → Lts.Steps (Step setup) machine labels after
+        → DoesAsSource labels after
+    does_as_source steps = from_goes (goes kernel_runs first_stage refl steps)
+      where
+        from_goes : {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
+            → Goes kernel_runs first_stage labels after
+            → DoesAsSource labels after
+        from_goes (Goes.runs_on reaches running up) =
+            DoesAsSource.runs_on reaches.new.now.ledger
+              (follows.is_explained _ reaches.new.now reaches.new.reached _
+                (looks_like reaches.new.now Ending.running _ running reaches.shows))
+              reaches.is_quiet up
+        from_goes (Goes.ended {how} reaches ended left rest) =
+            DoesAsSource.has_ended how reaches.new.now
+              (follows.is_explained _ reaches.new.now reaches.new.reached _ (
+                looks_like reaches.new.now how _
+                  (has_status reaches.new.now how (kernel.ends_well left.core how _ left.is_over)
+                    ended)
+                  reaches.shows))
+              reaches.is_quiet left rest
+
+  -- ## Fair runs
+
+  abbrev pub labels_until : (ℕ → Label (count_of setup)) → ℕ → List (Label (count_of setup))
+  labels_until _ zero = []
+  labels_until label (suc n) = label 0 ∷ labels_until (λ time. label (suc time)) n
+
+  until_next : (label : ℕ → Label (count_of setup)) (n : ℕ)
+      → labels_until label (suc n) ≡ labels_until label n ++ [ label n ]
+  until_next _ zero = refl
+  until_next label (suc n) = ap (label 0 ∷◌) (until_next (λ time. label (suc time)) n)
+
+  shown_next : (label : ℕ → Label (count_of setup)) (n : ℕ)
+      → shown (labels_until label n) ++ shown_in kernel.cores kernel.seat (label n)
+        ≡ shown (labels_until label (suc n))
+  shown_next label n =
+      ap (shown (labels_until label n) ++◌)
+        (sym (append-nil (shown_in kernel.cores kernel.seat (label n))))
+      ∙ sym (shown_append kernel_runs (labels_until label n) [ label n ])
+      ∙ ap shown (sym (until_next label n))
+
+  mod _ (state : ℕ → X86Machine (count_of setup)) (label : ℕ → Label (count_of setup)) where
+    -- What can be seen of the machine at some time.
+    pub data SeenAt (time : ℕ) : Snapshot → Type 0 where
+      still_runs : {ledger : Ledger}
+          → SeenAt time (record {
+            status = Ending.running;
+            trace = shown (labels_until label time);
+            ledger = ledger;
+          })
+      had_ended : (there : ℕ) (how : Ending) (now : Process (processor_of setup))
+          → there ≤ time
+          → HasEnded kernel.cores kernel.seat (state there) now how
+          → SeenAt time (record {
+            status = how;
+            trace = shown (labels_until label there);
+            ledger = now.ledger;
+          })
+
+    pub record DoesAllOfSource (may_hang : HangingCalls) : Type 0 where
+      pub behavior : Behavior
+      pub is_allowed : Allows source_of may_hang behavior
+      pub is_seen : (time : ℕ) → SeenAt time (behavior time)
+
+  mod _ (state : ℕ → X86Machine (count_of setup)) (label : ℕ → Label (count_of setup))
+      (step : (time : ℕ) → Step setup (state time) (label time) (state (suc time)))
+      (started : HasStarted (state 0)) where
+    abbrev process_at : ℕ → Process (processor_of setup)
+    process_at = now_at kernel_runs state label step (first_stage started)
+
+    data IsAt (time : ℕ) (now : Process (processor_of setup)) : Type 0 where
+      runs_there : now.ended ≡ none → now.trace ≡ shown (labels_until label time) → IsAt time now
+      ended_there : (there : ℕ) (how : Ending)
+          → there ≤ time
+          → IsFinal how
+          → now.ended ≡ some how
+          → now.trace ≡ shown (labels_until label there)
+          → HasEnded kernel.cores kernel.seat (state there) now how
+          → IsAt time now
+
+    is_at : (time : ℕ) → IsAt time (process_at time)
+    is_at zero = runs_there refl refl
+    is_at (suc time) = from (is_at time)
+      where
+        now : Process (processor_of setup)
+        now = process_at time
+
+        from : IsAt time (process_at time) → IsAt (suc time) (process_at (suc time))
+        from (ended_there there how order final ended shows left) =
+            let same =
+              (link kernel_runs state label step (first_stage started) time).if_ended
+                (ap is_some ended) in
+            subst (IsAt (suc time)) (sym same)
+              (ended_there there how (omega order) final ended shows left)
+        from (runs_there running shows) =
+            let (it, _, same, _) =
+              (link kernel_runs state label step (first_stage started) time).if_running running in
+            let shows_next =
+              it.shows
+              ∙ ap (◌++ shown_in kernel.cores kernel.seat (label time)) shows
+              ∙ shown_next label time in
+            subst (IsAt (suc time)) (sym same) (
+              by_option it.later.ended (λ still. runs_there still shows_next)
+                λ how ended.
+                  let left = it.when_ended how ended in
+                  ended_there (suc time) how omega (kernel.ends_well left.core how _ left.is_over)
+                    ended shows_next left)
+
+    seen_there : {time : ℕ} {now : Process (processor_of setup)}
+        → IsAt time now
+        → (seen : Snapshot) × LooksLike now seen × SeenAt state label time seen
+    seen_there {now} (runs_there running shows) =
+        (_, looks_like now Ending.running _ running shows, still_runs)
+    seen_there {now} (ended_there there how order final ended shows left) = (_,
+        looks_like now how _ (has_status now how final ended) shows,
+        had_ended there how now order left)
+
+    pub does_all_of_source :
+        Fair state label → (may_hang : HangingCalls) → DoesAllOfSource state label may_hang
+    does_all_of_source fair may_hang = record {
+      behavior = λ time. (seen_there (is_at time)).0;
+      is_allowed =
+          follows.is_allowed may_hang
+            (fair_run kernel_runs state label step (first_stage started) fair may_hang) _
+            (same_run zero)
+            λ time.
+              subst (λ now. LooksLike now (seen_there (is_at time)).0) (sym (same_run time))
+                (seen_there (is_at time)).1;
+      is_seen = λ time. (seen_there (is_at time)).2;
+    }
+      where
+        same_run : (time : ℕ)
+            → (fair_run kernel_runs state label step (first_stage started) fair may_hang).state time
+              ≡ process_at time
+        same_run = fair_run_is kernel_runs state label step (first_stage started) fair may_hang

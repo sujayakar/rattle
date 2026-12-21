@@ -1,0 +1,126 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A process that starts out prepared follows its source.
+--
+-- On Linux a process claims its stack and sets itself up by asking the kernel, and
+-- `RattleThreads.Theorem` follows it from its first instruction. Without Linux nobody answers those
+-- requests, so this follows the process from the state that they would have left it in.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Vectors use build
+from RattleFunction.Processor use Processor
+from RattleFunction.Simulation use State
+from RattleInstances.Behavior use IsSafe, as_loaded
+from RattleInstances.Program use initial_memory
+from RattleLanguage.Bytes use range
+from RattleMachine.Machine use start
+from RattleMachine.Statics use Placement
+from RattleMachine.Thread use new_thread
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use done
+from RattleThreads.Build use Build, Region, source_in
+from RattleThreads.Machine use Process, absent, ready
+use RattleThreads.Proofs.Endless.Explain
+from RattleThreads.Proofs.Sharing.Invariant use Shared
+from RattleThreads.Proofs.Sharing.Laws use sharing_laws
+from RattleThreads.Proofs.Sharing.Space use pages_hold_region
+from RattleThreads.Proofs.Sharing.Start use main_owns_nothing, shared_at_start
+from RattleThreads.Proofs.Solo.Obeys use has_protocol
+from RattleThreads.Proofs.Steps.Forward use IsFirst, forward_from
+from RattleThreads.Proofs.Steps.Invariant use Premises
+from RattleThreads.Runs use FollowsSource
+from RattleThreads.Start use IsPrepared
+from RattleThreads.Theorem use IsLinked
+from std.Bool use false, true
+from std.List use []
+from std.Option use none
+from std.Path use ap, refl, ◌≡◌
+
+-- Its one task is about to run `main`. It has mapped nothing, since the kernel's stack is part of
+-- what was loaded.
+abbrev pub prepared_process :
+    {processor : Processor} (registers : processor.Registers) (ram : ℕ → ℕ) → Process processor
+prepared_process registers ram = record {
+  tasks = λ id. elim id [ zero ↦ ready registers | suc _ ↦ absent ];
+  task_count = 1;
+  memory = record { ram = ram; buffers = λ _. [] };
+  mapped = λ _. false;
+  leaving = λ _. false;
+  stable = λ _ _. false;
+  trace = [];
+  ledger = record { asked = λ _. 0; refused_maps = λ _. 0; refused_threads = 0 };
+  is_set_up = true;
+  has_stack = true;
+  main_stack = range 0 0;
+  ended = none;
+}
+
+pub follows_once_prepared :
+    {processor : Processor} (build : Build processor) (main_region : Region) (statics : Memory)
+    (registers : processor.Registers) (ram : ℕ → ℕ)
+    → IsLinked build
+    → (placement : Placement (source_in build).program.declarations.target)
+    → initial_memory (as_loaded (source_in build).config (source_in build).program) placement
+      ≡ done statics
+    → IsSafe (source_in build)
+    → IsPrepared build main_region statics (record { registers = registers; bytes = ram })
+    → FollowsSource build.host (source_in build) (prepared_process registers ram)
+follows_once_prepared {processor} build main_region statics registers ram linked placement
+      is_initial safe (tables, were_built, loaded, begins) =
+    let now : Process processor = prepared_process registers ram in
+    let (protocol, main_obeys) = has_protocol (record {
+      implements = linked.implements;
+      stubs = linked.stubs;
+      may_reserve = linked.region_fits;
+      holds_region = λ part it. ((pages_hold_region build part linked.is_laid_out it).0 0).0;
+    }) in
+    let given : Premises processor = record {
+      build = build;
+      protocol = protocol;
+      Shared = Shared build;
+      laws = sharing_laws build;
+      is_x86 = linked.is_x86;
+      same_calls = linked.same_calls;
+      ignores_refusals = linked.ignores_refusals;
+    } in
+    let main : State processor = record {
+      thread = new_thread build.source.main;
+      memory = statics;
+      frames = [];
+      touched = [];
+      steps = 0;
+      cpu = record { registers = registers; bytes = ram };
+      tables = tables;
+      instructions = 0;
+    } in
+    let is_first : IsFirst given now main_region statics tables main = record {
+      were_built = were_built;
+      starts = (placement, ap (start build.source.main) is_initial);
+      shared =
+          shared_at_start build main_region statics tables now.memory placement is_initial loaded
+            linked.is_laid_out now.mapped (λ _. refl) λ _. refl;
+      has_thread = refl;
+      has_frames = refl;
+      has_local = refl;
+      obeys =
+          main_obeys main_region main loaded.is_region
+            (record {
+              thread = refl;
+              frames = refl;
+              in_sync = loaded.statics_agree;
+              owns_nothing =
+                  main_owns_nothing build main_region statics tables now.memory placement is_initial
+                    loaded;
+            })
+            begins;
+      is_ready = refl;
+      is_alone = λ _. refl;
+      has_count = refl;
+      has_trace = refl;
+      asks_nothing = λ _. refl;
+      is_set_up = (refl, refl, refl);
+      goes_on = refl;
+    } in
+    Explain.follows_source
+      (forward_from given now main_region statics tables safe main is_first λ _. refl)

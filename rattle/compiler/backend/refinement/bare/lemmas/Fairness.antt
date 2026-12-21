@@ -431,3 +431,8 @@ mod _ {setup : Setup} (run : Running setup) (state : ℕ → X86Machine (count_o
       to_threads = has_turn may_hang;
       to_stores = has_landed;
     }
+
+    pub fair_run_is :
+        (may_hang : HangingCalls) (time : ℕ) → (fair_run may_hang).state time ≡ now_at time
+    unfolding fair_run
+    fair_run_is _ _ = refl
