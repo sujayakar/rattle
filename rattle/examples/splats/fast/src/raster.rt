@@ -26,7 +26,7 @@ ghost { from Rattle.model.specs.Tame use Within };
 ghost { from RattleSep.Proofs.Ieee.Class use NotNan };
 ghost { from Rattle.fast.types use project-Splat as SplatOf };
 ghost { from native.List use get_elem? };
-ghost { from Rattle.fast.specs.Tiles use Bounded, Developed, ExpClose, Fresh, Levels, LightB, TileInput, Unsigned };
+ghost { from Rattle.fast.specs.Tiles use Bounded, Developed, Drawn, ExpClose, Fresh, Levels, LightB, TileInput, Unsigned };
 ghost { from Rattle.model.types use Camera as CameraOf, Scene as SceneOf };
 ghost { from std.List use List };
 ghost { from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned };
@@ -155,6 +155,7 @@ impl Tile {
     #[inline(always)]
     fn draw(&mut self, k: usize, dx: f32x8, span: f32, scale: f32x8, base: f32x8, red: f32x8, green: f32x8, blue: f32x8)
         requires { k < 128 }
+        ensures drawn { Drawn k dx span scale base red green blue self.old.left self.old.red self.old.green self.old.blue self.new.left self.new.red self.new.green self.new.blue }
     {
         let dx2 = dx * dx;
         let inside = dx2.simd_lt(f32x8::splat(span));
