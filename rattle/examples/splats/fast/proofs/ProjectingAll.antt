@@ -12,12 +12,18 @@ use Prim.Native.Nat as Nat
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, bit_and, bit_or, min
 from std.Path use refl, subst, sym, ◌≡◌, ◌∙◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Bool use false
 from Rattle.fast.crate.proofs.Projecting use narrow_finite, narrow15
 from Rattle.fast.crate.proofs.ProjectBook use book_bits_preserved
 from Rattle.fast.crate.needs use project-project_all-loop-bits-preserved-goal
 from native.Bits use bit_and-le_left
+from std.List use List, Mem, Memᴰ, [], ◌∷◌
+use std.List.Memᴰ
+from native.List use get_elem?
+from RattleOwnership.References use RefValue
+from std.Path use ap
+from Rattle.fast.crate.needs use project-project_all-shade_with-color-requires-goal
 from native.Bits use
     eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-mod-two-pow,
     test_bit-mul-two-pow, test_bit_def, zero-test_bit, two-pow-le-two-pow
@@ -177,3 +183,58 @@ project-project_all-loop-bits-preserved known =
         | inr other ↦ proj.3 k (omega (lt, cnt, other.0)) key other.1 ]),
      ((t + 1, omega (t4), omega (cj, jt, cnt), low), omega (le, bound)),
      λ k k4 bit. inv.3 k k4 (and_bit b (b - 1) k (subst (λ q. q / 2 ^ k % 2 ≡ 1) nbis bit)))
+
+memᴰ_at : {A : Type 0} (list : List A) (i : ℕ) {a : A} → get_elem? list i ≡ some a → Memᴰ a list
+memᴰ_at [] i is = absurd cc
+memᴰ_at (x ∷ rest) zero is = Memᴰ.head (sym cc)
+memᴰ_at (x ∷ rest) (suc i) is = Memᴰ.tail (memᴰ_at rest i is)
+
+mem_at : {A : Type 0} (list : List A) (k : ℕ) {a : A} → get_elem? list k ≡ some a → Mem a list
+mem_at list k is = ∣ memᴰ_at list k is ∣₁
+
+abbrev now_or : {G : Type 0} → Option (RefValue G) → G → G
+now_or (some x) _ = x.now
+now_or none d = d
+
+-- A block's four Gaussians, each found in the list, are in it.
+pub four_mem : {G : Type 0} (gs : List G) (a b c d : G) (ia ib ic id : ℕ)
+    → get_elem? gs ia ≡ some a → get_elem? gs ib ≡ some b → get_elem? gs ic ≡ some c
+    → get_elem? gs id ≡ some d
+    → (k : ℕ) (r : RefValue G)
+    → get_elem? (record { now = a } ∷ (record { now = b } ∷ (record { now = c } ∷ (record { now = d } ∷ [])))) k ≡ some r
+    → Mem r.now gs
+four_mem gs a b c d ia ib ic id ha hb hc hd zero r found =
+    let e : _ ≡ r.now = ap (λ o. now_or o r.now) found in
+    subst (λ q. Mem q gs) e (mem_at gs ia ha)
+four_mem gs a b c d ia ib ic id ha hb hc hd (suc zero) r found =
+    let e : _ ≡ r.now = ap (λ o. now_or o r.now) found in
+    subst (λ q. Mem q gs) e (mem_at gs ib hb)
+four_mem gs a b c d ia ib ic id ha hb hc hd (suc (suc zero)) r found =
+    let e : _ ≡ r.now = ap (λ o. now_or o r.now) found in
+    subst (λ q. Mem q gs) e (mem_at gs ic hc)
+four_mem gs a b c d ia ib ic id ha hb hc hd (suc (suc (suc zero))) r found =
+    let e : _ ≡ r.now = ap (λ o. now_or o r.now) found in
+    subst (λ q. Mem q gs) e (mem_at gs id hd)
+four_mem gs a b c d ia ib ic id ha hb hc hd (suc (suc (suc (suc _)))) r found = absurd (grind only found)
+
+-- The stored lane's harmonics are its lane's, and its Gaussian's colours are tame.
+pub project-project_all-shade_with-color-requires {𝓁} : project-project_all-shade_with-color-requires-goal {𝓁}
+project-project_all-shade_with-color-requires known =
+    let inv = known.loop-bits.invariant in
+    let b = known.loop-bits.bits in
+    let t = known.trailing_zeros.result in
+    let tz = known.trailing_zeros.ensures.value in
+    let nz : 0 < b = omega (known.loop-bits-test.is) in
+    let one : b / 2 ^ t % 2 ≡ 1 = (tz.below_one nz).1 in
+    let ((j, j4, cj, bj), bound) = inv.2 in
+    let m = min 4 (known.len-n.result - known.loop-i.i) in
+    let m4 : m ≤ 4 = omega in
+    let b16 : b < 16 = omega (bound, two-pow-le-two-pow m 4 m4) in
+    let t4 : t < 4 = below_pow b t 4 (omega (b16)) one in
+    let l = known.l.result in
+    let bitl : b / 2 ^ l % 2 ≡ 1 = subst (λ q. b / 2 ^ q % 2 ≡ 1) (sym known.l.is) one in
+    let lane = inv.3 l (omega (t4, known.l.is)) bitl in
+    let gs = known.args.gaussians.now in
+    let mem = four_mem gs _ _ _ _ _ _ _ _ known.element-gaussians.is known.element-gaussians-2.is
+      known.element-gaussians-3.is known.element-gaussians-4.is l _ known.element-g-5.is in
+    (lane.9, (known.requires.unnamed-1.1 _ mem).12)
