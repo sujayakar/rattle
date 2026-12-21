@@ -19,7 +19,8 @@
 .set IDT, 0x600
 .set TRAPS, 0x800
 .set TABLES, 0x1000
-.set PAYLOAD, 0x4000                    # klink knows this too.
+.set PAYLOAD, 0x4000                    # klink knows this too,
+.set ENTRY_SLOT, 0xbf                   # and this.
 .set STACK_BOTTOM, 0x4000000
 .set STACK_TOP, 0x4100000
 .set COM1, 0x3f8
@@ -34,8 +35,7 @@ header:
     .long header, BASE, 0, 0, start     # The zeros mean the whole file, and no .bss.
 
 .globl start
-start:
-    cli
+start:                                  # The loader has turned interrupts off.
     cld
     movl $pml4, %eax
     movl %eax, %cr3
@@ -43,7 +43,7 @@ start:
     movl $0x40620, %eax                 # PAE, OSFXSR, OSXMMEXCPT, OSXSAVE
     movl %eax, %cr4
     movl $0xc0000080, %ecx              # EFER
-    xorl %edx, %edx
+    movl $0, %edx
     movl $0x100, %eax                   # LME
     wrmsr
     movl $0x277, %ecx                   # PAT: the values after a reset
@@ -52,30 +52,32 @@ start:
     wrmsr
     movl $0x80010033, %eax              # PG, WP, NE, ET, MP, PE
     movl %eax, %cr0
+    movl $0, %esp                       # Or the jump may have its upper half to clear.
     lgdt gdt_pointer
     ljmp $8, $long_mode
 
 .org LONG_MODE
 .code64
 long_mode:
-    movl $0, %ebp                       # klink puts the kernel's entry here.
     movl $16, %eax
     movl %eax, %ds
     movl %eax, %es
     movl %eax, %ss
-    xorl %eax, %eax
+    movl $0, %eax
     movl %eax, %fs
     movl %eax, %gs
     lidt idt_pointer(%rip)
 
-    xorl %ecx, %ecx                     # XCR0: x87, SSE and AVX
-    xorl %edx, %edx
+    movl $0, %ecx                       # XCR0: x87, SSE and AVX
+    movl $0, %edx
     movl $7, %eax
     xsetbv
     ldmxcsr default_mxcsr(%rip)
 
     movl $STACK_BOTTOM, %ebx
     movl $STACK_TOP, %esp
+.org ENTRY_SLOT - 1, 0x90
+    movl $0, %ebp                       # klink puts the kernel's entry here.
     jmp *%rbp
 
 .balign 8, 0
@@ -85,10 +87,13 @@ gdt:                                    # Both are marked as accessed, so loadin
     .quad 0
     .quad 0x00af9b000000ffff            # Ring 0 code, 64-bit
     .quad 0x00cf93000000ffff            # Ring 0 data
+# Each table's address is aligned, so that the processor reads it in one piece. That leaves few
+# orders to consider in the proof.
+    .fill 6, 1, 0
 gdt_pointer:
-    .word . - gdt - 1
+    .word 3 * 8 - 1
     .long gdt
-.balign 8, 0
+    .fill 2, 1, 0
 idt_pointer:
     .word 32 * 16 - 1
     .quad idt

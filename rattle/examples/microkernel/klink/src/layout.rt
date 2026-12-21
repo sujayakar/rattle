@@ -11,7 +11,7 @@
 const BASE: usize = 0x10_0000;
 const STUB_LENGTH: usize = 0x4000;
 /// Where the stub's `movl $0, %ebp` has the address that it jumps to.
-const ENTRY_SLOT: usize = 0x81;
+const ENTRY_SLOT: usize = 0xbf;
 
 const PROGRAM_HEADERS: usize = 64;
 const PROGRAM_HEADER_LENGTH: usize = 56;
