@@ -36,7 +36,10 @@ from reals.Field.FieldLaws use ≤_prop
 from RattleSep.Proofs.Ieee.Class use NotNan
 from reals.Field.Size use ≤±_of_abs-≤
 from reals.Rational.Rat use ◌//◌
-from Rattle.plain.specs.Refines use Bounded, IsDot, Nearly, tiny
+from Rattle.plain.specs.Refines use Bounded, Covers, IsDot, Nearly, PixelsWithin, ProductWithin, tiny
+from Rattle.model.specs.Tame use Modest
+from Rattle.model.types use Camera
+from Rattle.lemmas.specs.Reals use bit
 from RattleIeee.Bits use of_bits
 from RattleIeee.Float use Float, binary32, fin, inf, nan
 from Prim.Native.Nat use ℕ
@@ -82,6 +85,18 @@ finite_prop (inf _) = hlevel
 
 pub dim_prop : (c : Rgb) → IsProp (Dim c)
 dim_prop c = hlevel (≤_prop, finite_prop)
+
+pub modest_prop : (c : Camera) (g : Gaussian) → IsProp (Modest c g)
+modest_prop c g = hlevel ≤_prop
+
+-- 2¹⁵ and 2²³, less 2⁻³⁰ of each: `modest`'s bounds.
+pub scale_bound : real (of_bits binary64 4674736413202186240) ≡ rat (1073741823 // 32768)
+unfolding val
+scale_bound = refl
+
+pub place_bound : real (of_bits binary64 4710765210221150208) ≡ rat (1073741823 // 128)
+unfolding val
+place_bound = refl
 
 pub tame_gaussian_prop : (g : Gaussian) → IsProp (TameGaussian g)
 tame_gaussian_prop g = hlevel (≤_prop, finite_prop, dim_prop)
@@ -409,8 +424,10 @@ mod _ where
   pub tame-check-loop-g-preserved {𝓁} : needs.tame-check-loop-g-preserved-goal {𝓁}
   tame-check-loop-g-preserved known =
       let step = (rw known.in-Some.is at known.next.ensures.value).lower in
-      pending_step TameGaussian _ step
-        (known.tame_gaussian.ensures.value known.if-not-tame_gaussian.is) known.loop-g.invariant
+      (pending_step TameGaussian _ step
+         (known.tame_gaussian.ensures.value known.if-not-tame_gaussian.is) known.loop-g.invariant.0,
+       pending_step (Modest known.args.camera.now) _ step
+         (known.modest.ensures.value known.if-not-modest.is) known.loop-g.invariant.1)
 
   pub tame-check-returns {𝓁} : needs.tame-check-returns-goal {𝓁}
   tame-check-returns known _ =
@@ -418,5 +435,45 @@ mod _ where
       (rw (← known.len.ensures.value) known.if-len-ge4294967296.is,
        known.if-sh_degree-gt3.is,
        pending_end TameGaussian _ tame_gaussian_prop
-         (subst (Pending TameGaussian _) ended known.loop-g.invariant),
-       known.tame_camera.ensures.value known.if-not-tame_camera.is)
+         (subst (Pending TameGaussian _) ended known.loop-g.invariant.0),
+       known.tame_camera.ensures.value known.if-not-tame_camera.is,
+       pending_end (Modest known.args.camera.now) _ (modest_prop known.args.camera.now)
+         (subst (Pending (Modest known.args.camera.now) _) ended known.loop-g.invariant.1))
+
+  pub tame-product_within-returns {𝓁} : needs.tame-product_within-returns-goal {𝓁}
+  tame-product_within-returns known is_true = elim known.after-if-bound-p.branch [
+    | inl way ↦
+        let bound = known.args.bound in
+        let (bf, hf, hx) = known.requires in
+        let it = mul binary64 (own known.args.x hx) (own known.args.f hf) in
+        let h0 : Near (whole 268435456) (bit 24) _ _ = check it (linear tt (reify atom)) in
+        let h = subst (λ v. Near (whole 268435456) (bit 24) v (real known.args.x * real known.args.f)) (sym known.p.is) h0 in
+        let (low_finite, low_value) = neg_val bound bf in
+        let below = le_true _ _ low_finite h.0 way.if-bound-p.is in
+        let above = le_true _ _ h.0 bf way.if-p-bound.is in
+        let low = ap rat low_value ∙ rat-neg (val bound) in
+        abs-≤ _ _ (linear (below & above & of_≡ low & h.1.1) (reify atom))
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]
+
+  pub tame-in_pixels-returns {𝓁} : needs.tame-in_pixels-returns-goal {𝓁}
+  tame-in_pixels-returns known n cover is_true = elim known.after-if-product_within.branch [
+    | inl way ↦
+        let a = known.product_within.ensures.value way.if-product_within.is in
+        let b = way.product_within-then-product_within.ensures.value way.if-product_within-then-product_within.is in
+        let c = way.product_within-then-product_within-2.ensures.value
+          way.if-product_within-then-product_within-2.is in
+        (linear (a & cover) (reify atom), linear (b & cover) (reify atom), linear (c & cover) (reify atom))
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]
+
+  pub tame-modest-returns {𝓁} : needs.tame-modest-returns-goal {𝓁}
+  tame-modest-returns known is_true = elim known.after-if-in_pixels.branch [
+    | inl way ↦
+        let cs : Covers (of_bits binary64 4674736413202186240) 32768 = linear (of_≡ scale_bound) (reify atom) in
+        let cp : Covers (of_bits binary64 4710765210221150208) 8388608 = linear (of_≡ place_bound) (reify atom) in
+        (known.in_pixels.ensures.value 32768 cs way.if-in_pixels.is,
+         way.in_pixels-then-in_pixels.ensures.value 32768 cs way.if-in_pixels-then-in_pixels.is,
+         way.in_pixels-then-in_pixels-2.ensures.value 8388608 cp way.if-in_pixels-then-in_pixels-2.is,
+         way.in_pixels-then-in_pixels-3.ensures.value 8388608 cp way.if-in_pixels-then-in_pixels-3.is,
+         way.in_pixels-then-in_pixels-4.ensures.value 8388608 cp way.if-in_pixels-then-in_pixels-4.is,
+         way.in_pixels-then-in_pixels-5.ensures.value 8388608 cp way.if-in_pixels-then-in_pixels-5.is)
+    | inr way ↦ absurd (false≢true (sym way.value-is ∙ is_true)) ]

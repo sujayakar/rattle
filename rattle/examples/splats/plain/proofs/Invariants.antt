@@ -5,7 +5,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.model.specs.Tame use Dim, TameGaussian
+from Rattle.model.specs.Tame use Dim, Modest, TameGaussian
 from Rattle.model.types use Gaussian, Rgb
 use Rattle.plain.crate.given
 from Rattle.plain.crate.proofs.Loops use Everyᴰ, Pending
@@ -43,7 +43,8 @@ project-shade = record {
 
 abbrev pub tame-check {𝓁} : given.tame-check-given {𝓁, _}
 tame-check = record {
-  loop-g = λ now. Pending TameGaussian now.scene.now.gaussians now.g-iterator;
+  loop-g = λ now. Pending TameGaussian now.scene.now.gaussians now.g-iterator
+    × Pending (Modest now.camera.now) now.scene.now.gaussians now.g-iterator;
 }
 
 -- `found` holds the splats of the Gaussians before `i` that are not culled, in order, and

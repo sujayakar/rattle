@@ -7,8 +7,8 @@
 
 use model::{Camera, Gaussian, Rgb, Scene, Vector};
 
-ghost { from Rattle.model.specs.Tame use Dim, Small, Tame, TameCamera, TameGaussian, Within };
-ghost { from Rattle.plain.specs.Refines use Bounded, IsDot, IsUnit, Means, Nearly };
+ghost { from Rattle.model.specs.Tame use Dim, InPixels, Modest, Small, Tame, TameCamera, TameGaussian, Within };
+ghost { from Rattle.plain.specs.Refines use Bounded, Covers, IsDot, IsUnit, Means, Nearly, PixelsWithin, ProductWithin };
 ghost { from RattleFloats.Value use IsFinite };
 
 
@@ -25,6 +25,9 @@ where
     }
     for g in &scene.gaussians {
         if !tame_gaussian(g) {
+            return false;
+        }
+        if !modest(camera, g) {
             return false;
         }
     }
@@ -121,6 +124,43 @@ where
         }
     }
     true
+}
+
+/// The product is within 2⁻²⁴ of x f, and the bounds below are 2⁻³⁰ of themselves short of
+/// 2¹⁵ and 2²³: a true is never wrong.
+fn product_within<level l>(bound: f64, f: f32, x: f32) -> bool
+where
+    l >= 1,
+    logic l
+    requires { IsFinite bound × Within 65536 f × Within 4096 x }
+    ensures { result ≡ true → ProductWithin bound f x }
+{
+    let p = x as f64 * f as f64;
+    -bound <= p && p <= bound
+}
+
+fn in_pixels<level l>(bound: f64, f: f32, v: Vector) -> bool
+where
+    l >= 1,
+    logic l
+    requires { IsFinite bound × Within 65536 f × Small 4096 v }
+    ensures { (n : _) → Covers bound n → result ≡ true → PixelsWithin n f v }
+{
+    product_within(bound, f, v.x) && product_within(bound, f, v.y) && product_within(bound, f, v.z)
+}
+
+fn modest<level l>(camera: &Camera, g: &Gaussian) -> bool
+where
+    l >= 1,
+    logic l
+    requires { TameCamera camera.now × TameGaussian g.now }
+    ensures { result ≡ true → Modest camera.now g.now }
+{
+    // 2¹⁵ and 2²³, less 2⁻³⁰ of each.
+    in_pixels(32767.999969482421875, camera.fx, g.scale) && in_pixels(32767.999969482421875, camera.fy, g.scale)
+        && in_pixels(8388607.9921875, camera.fx, g.pos) && in_pixels(8388607.9921875, camera.fy, g.pos)
+        && in_pixels(8388607.9921875, camera.fx, camera.shift)
+        && in_pixels(8388607.9921875, camera.fy, camera.shift)
 }
 
 fn tame_camera<level l>(camera: &Camera) -> bool

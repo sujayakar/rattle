@@ -47,7 +47,7 @@ splat_discrete = hlevel (ℕ_discrete, Float-discrete)
 pub arrange-project-requires {𝓁} : needs.arrange-project-requires-goal {𝓁}
 arrange-project-requires known =
     let is = rw known.deref.ensures.value at known.element-value.is in
-    (known.requires.3, known.requires.2 _ ∣ memᴰ_at _ _ is ∣₁, known.requires.1)
+    (known.requires.3, known.requires.2 _ ∣ memᴰ_at _ _ is ∣₁, known.requires.1, known.requires.4 _ ∣ memᴰ_at _ _ is ∣₁)
 
 pub arrange-loop-i-init {𝓁} : needs.arrange-loop-i-init-goal {𝓁}
 arrange-loop-i-init known =

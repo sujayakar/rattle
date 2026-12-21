@@ -60,9 +60,21 @@ TameCamera camera =
     × Small 4096 camera.shift
     × Dim camera.background
 
+-- Sizes in pixels at a unit distance: scales up to 2¹⁵, positions and shifts up to 2²³. Each is
+-- a product of two f32s, which `check` tests in an f64 with a margin of 2⁻³⁰.
+abbrev pub InPixels : ℕ → ℝ → Vector → Type 0
+InPixels bound f v = (abs (real v.x * f) ≤ whole bound) × (abs (real v.y * f) ≤ whole bound) × (abs (real v.z * f) ≤ whole bound)
+
+abbrev pub Modest : Camera → Gaussian → Type 0
+Modest camera g =
+    InPixels 32768 (real camera.fx) g.scale × InPixels 32768 (real camera.fy) g.scale
+    × InPixels 8388608 (real camera.fx) g.pos × InPixels 8388608 (real camera.fy) g.pos
+    × InPixels 8388608 (real camera.fx) camera.shift × InPixels 8388608 (real camera.fy) camera.shift
+
 abbrev pub Tame : Scene → Camera → Type 0
 Tame scene camera =
     (length scene.gaussians Nat.< 4294967296)
     × (scene.sh_degree Nat.≤ 3)
     × ((g : Gaussian) → Mem g scene.gaussians → TameGaussian g)
     × TameCamera camera
+    × ((g : Gaussian) → Mem g scene.gaussians → Modest camera g)

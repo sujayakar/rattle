@@ -29,7 +29,8 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
 ghost { from Rattle.fast.specs.Projection use Limits, Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
-ghost { from Rattle.plain.specs.Refines use Modest, Unseen };
+ghost { from Rattle.plain.specs.Refines use Unseen };
+ghost { from Rattle.model.specs.Tame use Modest };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
