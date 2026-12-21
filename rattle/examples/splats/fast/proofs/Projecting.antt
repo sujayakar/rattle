@@ -35,6 +35,9 @@ from RattleIeee.Bits use of_bits
 from Rattle.lemmas.specs.Reals use by_margin
 from Rattle.facts.specs.Estimates use fifth_value
 from Rattle.facts.specs.Exists use projects
+from Rattle.lemmas.specs.Prelude use multiple, square, to_≡, ◌✕◌
+from Rattle.lemmas.specs.Reals use bit
+from reals.Field.Size use ≤±_self
 
 mod _ where
   unfolding follows
@@ -204,3 +207,74 @@ mod _ where
         known.if-not-mz-gt.is in
       projects camera degree known.args.g.now tc tg
         (by_margin 3 (linear (≤±_of_abs-≤ _ _ at.2 & at.1 & above & of_≡ fifth_value) (reify atom)))
+
+  -- c |y| ≤ |c y| for c ≥ 0 with an inverse.
+  pub abs_scaled : (c ci y : ℝ) → 𝟘 ≤ c → 𝟘 ≤ ci → c * ci ≡ 𝟙 → c * abs y ≤ abs (c * y)
+  abs_scaled c ci y c0 ci0 inv =
+      let back : c * y * ci ≤± abs (c * y) * ci = ≤±-mul _ _ _ _ (≤±-abs (c * y)) (≤±_self ci ci0) in
+      let near_y : y ≤± abs (c * y) * ci = linear (back & multiple y (of_≡ inv)) (reify atom) in
+      let ay : abs y ≤ abs (c * y) * ci = abs-≤ _ _ near_y in
+      linear (c0 ✕ ay & multiple (abs (c * y)) (of_≡ inv)) (reify atom)
+
+  -- The centre's x = fx u + cx − 1/2 as `project` finds it, u = mx k and k = 1 / mz rounded, from
+  -- rows within half an ulp: within 10 ulps of |x| + 2¹⁷, in reals (FACT centre).
+  pub centre_real : (F Fi C Mx Mz K U mx mz k' kc uc p s x h : ℝ)
+      → bit 3 ≤ F → F ≤ whole 65536 → F * Fi ≡ 𝟙 → C ≤± whole 65536
+      → bit 3 ≤ Mz → bit 3 ≤ mz
+      → K * Mz ≡ 𝟙 → U * Mz ≡ Mx → mz * k' ≡ 𝟙 → h ≡ bit 1
+      → abs Mx ≤ whole 28672
+      → mx - Mx ≤± abs Mx * bit 53 + bit 78
+      → mz - Mz ≤± Mz * bit 53 + bit 78
+      → kc - k' ≤± bit 53 * (abs k' + bit 70)
+      → uc - mx * kc ≤± bit 53 * (abs (mx * kc) + bit 70)
+      → p - F * uc ≤± bit 53 * (abs (F * uc) + bit 70)
+      → s - (p + C) ≤± bit 53 * (abs (p + C) + bit 70)
+      → x - (s - h) ≤± bit 53 * (abs (s - h) + bit 70)
+      → x - (F * U + C - h) ≤± whole 10 * bit 53 * (abs (F * U + C - h) + whole 131072)
+  centre_real F Fi C Mx Mz K U mx mz k' kc uc p s x h f0 f1 fi c0 z0 z1 kz uz kz' hh ax ex ez ek eu ep es ex2 =
+      let a = abs Mx in
+      let K0 : 𝟘 ≤ K = linear (multiple K (of_≡ kz) & square K & square K ✕ z0) (reify atom) in
+      let K1 : K ≤ whole 8 = linear (of_≡ kz & K0 ✕ z0) (reify atom) in
+      let k0 : 𝟘 ≤ k' = linear (multiple k' (of_≡ kz') & square k' & square k' ✕ z1) (reify atom) in
+      let k1 : k' ≤ whole 8 = linear (of_≡ kz' & k0 ✕ z1) (reify atom) in
+      let kk0 : 𝟘 ≤ k' * K = linear (k0 ✕ K0) (reify atom) in
+      let kk1 : k' * K ≤ whole 64 = linear (k1 ✕ K0 & K1) (reify atom) in
+      let dz : k' * K * (mz - Mz) ≤± k' * K * (Mz * bit 53 + bit 78) = ≤±-mul _ _ _ _ (≤±_self _ kk0) ez in
+      let dk : k' - K ≤± k' * bit 53 + k' * K * bit 78 =
+        linear (dz & multiple k' (of_≡ kz) & multiple K (of_≡ kz')) (reify atom) in
+      let ak : abs k' ≤ k' = abs-≤ _ _ (≤±_self _ k0) in
+      let Ek : kc - K ≤± whole 3 * bit 53 * K + bit 70 = linear (dk & ek & ak & kk1 & kk0 & K0 & k0) (reify atom) in
+      let Mxa : Mx ≤± a = ≤±-abs Mx in
+      let a0 : 𝟘 ≤ a = linear (Mxa) (reify atom) in
+      let mxb : mx ≤± a * (𝟙 + bit 53) + bit 78 = linear (Mxa & ex) (reify atom) in
+      let kcb : kc ≤± K * (𝟙 + whole 3 * bit 53) + bit 70 = linear (Ek & K0) (reify atom) in
+      let P1 = ≤±-mul _ _ _ _ mxb kcb in
+      let amk : abs (mx * kc) ≤ (a * (𝟙 + bit 53) + bit 78) * (K * (𝟙 + whole 3 * bit 53) + bit 70) = abs-≤ _ _ P1 in
+      let P2 = ≤±-mul _ _ _ _ ex kcb in
+      let P3 = ≤±-mul _ _ _ _ Mxa Ek in
+      let Ueq : U ≡ Mx * K = to_≡ (linear (multiple U (of_≡ kz) & multiple K (of_≡ uz)) (reify atom)) in
+      let aK0 : 𝟘 ≤ a * K = linear (a0 ✕ K0) (reify atom) in
+      let Eu : uc - U ≤± whole 6 * bit 53 * (a * K) + bit 54 =
+        linear (eu & amk & P2 & P3 & of_≡ Ueq & ax & K1 & K0 & a0 & aK0 & a0 ✕ K0) (reify atom) in
+      let F0 : 𝟘 ≤ F = linear f0 (reify atom) in
+      let FK0 : 𝟘 ≤ F * K = linear (F0 ✕ K0) (reify atom) in
+      let Q = F * a * K in
+      let FU : F * U ≤± Q = linear (≤±-mul _ _ _ _ (≤±_self _ FK0) Mxa & multiple F (of_≡ Ueq)) (reify atom) in
+      let Fi0 : 𝟘 ≤ Fi = linear (multiple Fi (of_≡ fi) & square Fi & square Fi ✕ f0) (reify atom) in
+      let KMz : (F * K) * (Fi * Mz) ≡ 𝟙 =
+        to_≡ (linear (multiple (K * Mz) (of_≡ fi) & of_≡ kz) (reify atom)) in
+      let zM : 𝟘 ≤ Fi * Mz = linear (Fi0 ✕ z0 & Fi0) (reify atom) in
+      let up : F * K * a ≤ abs (F * K * Mx) = abs_scaled (F * K) (Fi * Mz) Mx FK0 zM KMz in
+      let same : F * K * Mx ≡ F * U = to_≡ (linear (multiple F (of_≡ Ueq)) (reify atom)) in
+      let Xb : abs (F * U) ≤ abs (F * U + C - h) + whole 65536 + bit 1 =
+        abs-≤ _ _ (linear (≤±-abs (F * U + C - h) & c0 & of_≡ hh) (reify atom)) in
+      let Qb : F * a * K ≤ abs (F * U + C - h) + whole 65536 + bit 1 =
+        linear (up & of_≡ (ap abs same) & Xb) (reify atom) in
+      let FUc : F * (uc - U) ≤± F * (whole 6 * bit 53 * (a * K) + bit 54) = ≤±-mul _ _ _ _ (≤±_self _ F0) Eu in
+      let Fuc : abs (F * uc) ≤ F * a * K * (𝟙 + whole 6 * bit 53) + F * bit 54 =
+        abs-≤ _ _ (linear (FU & FUc) (reify atom)) in
+      let pC : abs (p + C) ≤ F * a * K * (𝟙 + whole 8 * bit 53) + F * bit 53 + whole 65536 + bit 60 =
+        abs-≤ _ _ (linear (FU & FUc & ep & Fuc & c0 & f1 & F0 & aK0 & F0 ✕ aK0) (reify atom)) in
+      let sh : abs (s - h) ≤ F * a * K * (𝟙 + whole 9 * bit 53) + F * bit 53 + whole 65537 + bit 59 =
+        abs-≤ _ _ (linear (FU & FUc & ep & Fuc & es & pC & c0 & of_≡ hh & f1 & F0 & aK0 & F0 ✕ aK0) (reify atom)) in
+      linear (FUc & ep & Fuc & es & pC & ex2 & sh & Qb & f1 & F0 & aK0 & F0 ✕ aK0 & of_≡ hh) (reify atom)
