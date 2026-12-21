@@ -51,7 +51,7 @@ from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
-is_mapped : {A : Type 0} (f : A → A) (it : A) (all : List A) → IsIn it all → IsIn (f it) (map f all)
+pub is_mapped : {A : Type 0} (f : A → A) (it : A) (all : List A) → IsIn it all → IsIn (f it) (map f all)
 is_mapped _ _ [] never = absurd never
 is_mapped f _ (_ ∷ _) (inl same) = inl (ap f same)
 is_mapped f it (_ ∷ rest) (inr later) = inr (is_mapped f it rest later)
@@ -67,7 +67,7 @@ same_locals : (all : List Definition) → local_ids (map stubbed all) ≡ local_
 same_locals [] = refl
 same_locals (first ∷ rest) = ap (λ ids. local_id (symbol_of first) ++ ids) (same_locals rest)
 
-still_meets :
+pub still_meets :
     (code : Code) (fragment : Fragment) → Meets code fragment → Meets (with_stubs code) fragment
 still_meets code _ meets image base loaded = meets image base (without_stubs code loaded)
 
@@ -81,7 +81,7 @@ was_loaded code it = record {
   are_defined = it.are_defined;
 }
 
-static_stays : (is_writable : Bool) (bytes : ℕ → ℕ) (contents : Contents)
+pub static_stays : (is_writable : Bool) (bytes : ℕ → ℕ) (contents : Contents)
     → HasBytes is_writable bytes contents
     → stubbed_contents contents ≡ contents
 static_stays _ _ (Contents-variants.Code _) never = absurd never
@@ -90,7 +90,7 @@ static_stays _ _ _ _ = refl
 -- ## Definitions
 
 mod _ (old : List Definition) {new : List Definition} (is_new : new ≡ map stubbed old) where
-  still_listed : (it : Definition) → IsIn it old → IsIn (stubbed it) new
+  pub still_listed : (it : Definition) → IsIn it old → IsIn (stubbed it) new
   still_listed it listed = subst⁻¹ (IsIn (stubbed it)) is_new (is_mapped stubbed it old listed)
 
   abbrev still_defines : {symbol : Symbol} {contents : Contents}
@@ -179,7 +179,7 @@ mod _ (old : List Definition) {new : List Definition} (is_new : new ≡ map stub
         };
   }
 
-  still_holds_foreign : {uses_avx512 : Bool} {foreign : Foreign}
+  pub still_holds_foreign : {uses_avx512 : Bool} {foreign : Foreign}
       → HoldsForeign uses_avx512 foreign old
       → HoldsForeign uses_avx512 foreign new
   still_holds_foreign was = record {
@@ -195,7 +195,7 @@ mod _ (old : List Definition) {new : List Definition} (is_new : new ≡ map stub
     makes_no_system_call = was.makes_no_system_call;
   }
 
-  abbrev still_holds_statics :
+  abbrev pub still_holds_statics :
       {program : Program} → HoldsStatics program old → HoldsStatics program new
   still_holds_statics was = record {
     compiled = was.compiled;
@@ -277,7 +277,7 @@ mod _ (old : List Definition) {new : List Definition} (is_new : new ≡ map stub
         };
   }
 
-  still_holds_code : {program : Program} {choices : Choices}
+  pub still_holds_code : {program : Program} {choices : Choices}
       → HoldsCode program choices old
       → HoldsCode program choices new
   still_holds_code was = record {
@@ -358,7 +358,7 @@ mod _ (object : Object) where
 
 -- ## The program
 
-same_holes : (all : List Definition) → holes_of (map stubbed all) ≡ holes_of all
+pub same_holes : (all : List Definition) → holes_of (map stubbed all) ≡ holes_of all
 same_holes [] = refl
 same_holes (first ∷ rest) =
     λ i. holes_at (symbol_of first) (same_pointers first.contents i) ++ same_holes rest i

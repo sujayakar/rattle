@@ -68,7 +68,7 @@ is_served runtime = record {
 mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids : List ℕ}
     {holes : List Hole} (compiled : IsCompiled source host mapped ids holes)
     (main : FunctionId) where
-  has_entry : (by_thunk : Bool)
+  pub has_entry : (by_thunk : Bool)
       → (by_thunk ≡ true → compiled.linkings.has_thunk main ≡ true)
       → (interface_of (linking_at mapped compiled.linkings no_space no_growth)).way_in
           (record { id = main; generic_args = [] })
@@ -77,7 +77,7 @@ mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids 
   has_entry true has_thunk = rw (has_thunk refl) refl
   has_entry false _ = refl
 
-  is_backed : (by_thunk : Bool)
+  abbrev pub is_backed : (by_thunk : Bool)
       → (by_thunk ≡ true → compiled.linkings.has_thunk main ≡ true)
       → IsBacked source host mapped main (entry_of by_thunk main) ids holes
   is_backed by_thunk has_thunk = record {
