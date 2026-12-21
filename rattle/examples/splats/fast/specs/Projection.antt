@@ -4,6 +4,9 @@
 -- What `project`'s helpers find, as the proof of `Stands` uses it (NOTES.md, Projection proof).
 
 from Prim.Native.Nat use ℕ
+use Prim.Native.Nat as Nat
+from native.List use get_elem?, length
+from std.Option use some
 from Rattle.model.specs.Space use abs, near, real, whole, ℝ, ℝ_field, 𝟙, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
 from Rattle.model.specs.Tame use Within
 from RattleFloats.Value use IsFinite
@@ -152,3 +155,24 @@ Dots ux uy uz vx vy vz r =
     → IsFinite r
       × near (whole 4 * P / 9007199254740992 + 𝟙 / 1152921504606846976)
           (real ux * real vx + real uy * real vy + real uz * real vz) (real r)
+
+-- A Gaussian whose every splat in the spec is below 1/255 + ε at every pixel: one that a
+-- renderer may leave out.
+abbrev pub Skipped : Camera → ℕ → Gaussian → Type 1
+Skipped camera degree g =
+    (sp : Splat) → project camera degree g sp → (px py : ℕ)
+    → alpha ceiling sp (distance sp (whole px) (whole py)) < 𝟙 / 255 + ε
+
+-- Which Gaussian each of the first `count` stored splats stands for: `index`, rising, gives the
+-- k-th splat's Gaussian in `gs` (the chunk; `first + index[k]` in the scene), and every Gaussian
+-- of `gs` that `index` leaves out is `Skipped`.
+abbrev pub Indexed : Camera → ℕ → List Gaussian → List project-Splat → ℕ → Type 1
+Indexed camera degree gs splats count =
+    (index : List ℕ) × (length index ≡ count)
+    × ((k a b : ℕ) → get_elem? index k ≡ some a → get_elem? index (Nat.suc k) ≡ some b → a Nat.< b)
+    × ((k j : ℕ) → get_elem? index k ≡ some j
+        → (j Nat.< length gs)
+          × ((g : Gaussian) → get_elem? gs j ≡ some g → (s : project-Splat) → get_elem? splats k ≡ some s
+             → Stood camera degree g s))
+    × ((j : ℕ) → j Nat.< length gs → ((k : ℕ) → get_elem? index k ≡ some j → ⊥)
+        → (g : Gaussian) → get_elem? gs j ≡ some g → Skipped camera degree g)

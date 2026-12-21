@@ -29,10 +29,11 @@ use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use BoxedOne, Projected, listed, top };
 ghost { from native.List use get_elem?, length, take };
-ghost { from std.List use List };
+ghost { from std.List use List, Mem };
+ghost { from Rattle.model.types use Gaussian };
 ghost { from std.Option use some };
 ghost { from Rattle.fast.types use project-Place as project_Place };
-ghost { from Rattle.fast.specs.Projection use Dots, Limits, Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
+ghost { from Rattle.fast.specs.Projection use Dots, Indexed, Limits, Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Turned, Unsaturated, ViewOf, Widens };
 ghost { from Rattle.plain.specs.Refines use Unseen };
 ghost { from Rattle.model.specs.Tame use Modest };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
@@ -574,7 +575,7 @@ macro_rules! four {
 /// arithmetic as `project`, lane by lane, but for rounding. Returns how many are visible, and the
 /// least and greatest bits of their depths, and whether some colour is too bright for an f32 or
 /// the worker's `ranges` too long for a `Place`'s 28 bits (either way `render` falls back to plain).
-pub fn project_all(
+pub fn project_all<level l>(
     view: &View,
     gaussians: &[Gaussian],
     first: usize,
@@ -585,6 +586,10 @@ pub fn project_all(
     counts: &mut [u32],
     worker: u32,
 ) -> (usize, u32, u32, bool)
+where
+    l >= 1,
+    logic l
+    requires { Sane view.now × ((g : Gaussian) → Mem g gaussians.now → TameGaussian g) }
     requires { worker < 16 }
     requires { length counts.old ≡ view.now.columns * view.now.rows }
     ensures stage { Projected first (length gaussians.now) result.0 splats.new places.new keys.new }
@@ -597,6 +602,11 @@ pub fn project_all(
         → take (length ranges.new) rs ≡ ranges.new
         → (k : ℕ) → k < result.0 → (p : project_Place) → get_elem? places.new k ≡ some p
         → BoxedOne R view.now.columns view.now.rows p
+    }
+    ensures stands {
+        (camera : SpecCamera) → TameCamera camera → ViewOf view.now camera
+        → ((g : Gaussian) → Mem g gaussians.now → Modest camera g) → result.3 ≡ false
+        → Indexed camera view.now.degree gaussians.now splats.new result.0
     }
     ensures counted {
         result.3 ≡ false → (R : List (List ℕ)) → (rs : List ℕ) → get_elem? R worker ≡ some rs
