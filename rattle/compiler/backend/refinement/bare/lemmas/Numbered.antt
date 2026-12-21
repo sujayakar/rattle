@@ -165,6 +165,36 @@ mod _ {n : ℕ} where
       go (some _) = refl
       go none = refl
 
+  spread_has : {A : Type 0} (table : Table (Agent (Fin n)) (List A)) (Holds : List A → Type 0)
+      → ((own : Agent (Fin n)) → Holds (Table.get table own))
+      → Holds []
+      → (agent : Agent ℕ) → Holds (Table.get (spread table) agent)
+  unfolding spread Table.get Table.ofFn
+  spread_has table Holds of_own of_none agent =
+      elim (origin agent)
+        as (λ got. Holds (elim got [ some own ↦ Table.get table own | none ↦ [] ])) [
+          | some own ↦ of_own own
+          | none ↦ of_none
+        ]
+
+  -- Those that it adds have nothing.
+  pub nothing_waits : (m : Memory (Fin n))
+      → ((own : Agent (Fin n)) → Table.get m.buffer own ≡ [])
+      → (agent : Agent ℕ) → Table.get (numbered m).buffer agent ≡ []
+  unfolding numbered
+  nothing_waits m own_waits = spread_has m.buffer (λ it. it ≡ []) own_waits refl
+
+  pub has_copies : (m : Memory (Fin n)) (Holds : Prefetched → Type 0)
+      → ((own : Agent (Fin n)) (copy : Prefetched)
+          → copy L.∈ Table.get m.prefetched own
+          → Holds copy)
+      → (agent : Agent ℕ) (copy : Prefetched) → copy L.∈ Table.get (numbered m).prefetched agent
+      → Holds copy
+  unfolding numbered
+  has_copies m Holds own_copies =
+      spread_has m.prefetched (λ it. (copy : Prefetched) → copy L.∈ it → Holds copy) own_copies
+        λ _ never. elim never [ ]
+
   mod _ (m : Memory (Fin n)) (own : Agent (Fin n)) where
     pub same_buffer : Table.get (numbered m).buffer (named own) ≡ Table.get m.buffer own
     unfolding numbered
