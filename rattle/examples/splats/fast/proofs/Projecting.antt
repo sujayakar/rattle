@@ -41,7 +41,7 @@ from reals.Field.Size use ≤±_self, ≤±_stable
 from Rattle.model.specs.Space use clamp, neg
 from Rattle.facts.specs.Box use clamp_cases, clamp_relative, turn_coordinates
 from Rattle.model.specs.Splat use unturn
-from Rattle.model.specs.Space use Vec, vec, ◌·◌
+from Rattle.model.specs.Space use Vec, vec, ◌·◌, ◌⊙◌
 from Rattle.model.types use Quaternion
 from RattleFloats.Proofs.ErrorFree use Good
 from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsQuotient, IsSum
@@ -899,3 +899,33 @@ mod _ where
       let same : K * Mx ≡ U = to_≡ (linear (of_≡ Ueq) (reify atom)) in
       let aU : K * a ≤ abs U = linear (up & of_≡ (ap abs same)) (reify atom) in
       linear (Eu & aU & aK0) (reify atom)
+
+  -- A row of the footprint as `project` finds it: the float Jacobian row u within E of the spec's
+  -- J (`jentry_float`), turned by `times` (`Turned`) and scaled coordinate by coordinate, against
+  -- the spec's σ ⊙ Rot(q)ᵀ J.
+  pub row_real : (q : Quaternion) (u J t σ a : Vec) (E : ℝ)
+      → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+        n - 𝟙 ≤± 𝟙 / 1024
+      → 𝟘 ≤ E → u.x - J.x ≤± E → u.y - J.y ≤± E → u.z - J.z ≤± E
+      → let T = unturn q u in let S = abs u.x + abs u.y + abs u.z + 𝟙 in
+        t.x - T.x ≤± S / 35184372088832 → t.y - T.y ≤± S / 35184372088832 → t.z - T.z ≤± S / 35184372088832
+      → 𝟘 ≤ σ.x → 𝟘 ≤ σ.y → 𝟘 ≤ σ.z
+      → a.x - t.x * σ.x ≤± bit 53 * (abs (t.x * σ.x) + bit 70)
+      → a.y - t.y * σ.y ≤± bit 53 * (abs (t.y * σ.y) + bit 70)
+      → a.z - t.z * σ.z ≤± bit 53 * (abs (t.z * σ.z) + bit 70)
+      → let R = unturn q J in let A = σ ⊙ R in
+        let F = whole 2 * E + S / 35184372088832 in
+        (a.x - A.x ≤± σ.x * F + bit 53 * (σ.x * (abs R.x + F)) + bit 120)
+        × (a.y - A.y ≤± σ.y * F + bit 53 * (σ.y * (abs R.y + F)) + bit 120)
+        × (a.z - A.z ≤± σ.z * F + bit 53 * (σ.z * (abs R.z + F)) + bit 120)
+  row_real q u J t σ a E norm e0 dx dy dz tx ty tz sx sy sz ax ay az =
+      let tc = turn_close q u J E norm e0 dx dy dz in
+      let R = unturn q J in
+      let S = abs u.x + abs u.y + abs u.z + 𝟙 in
+      let F = whole 2 * E + S / 35184372088832 in
+      let jx : t.x - R.x ≤± F = linear (tc.0 & tx) (reify atom) in
+      let jy : t.y - R.y ≤± F = linear (tc.1 & ty) (reify atom) in
+      let jz : t.z - R.z ≤± F = linear (tc.2 & tz) (reify atom) in
+      (linear (scaled_real t.x R.x σ.x a.x F sx jx ax) (reify atom),
+       linear (scaled_real t.y R.y σ.y a.y F sy jy ay) (reify atom),
+       linear (scaled_real t.z R.z σ.z a.z F sz jz az) (reify atom))
