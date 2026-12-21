@@ -4,7 +4,7 @@
 -- The bookkeeping half of `project_all`'s loops (specs/ProjectBook.antt). The invariants of
 -- `loop-i` and `loop-bits` are `BookI …` (or `BookBits …`) × the numbers' half (proofs/
 -- Invariants.antt); for each of their goals there is a lemma here that takes the goal's facts
--- whole (`known`, whose generated type is `needs.project-project_all-known-N`) and gives the
+-- whole (`known`, of the type `Facts` names) and gives the
 -- first half, `Book…` of the state the goal is about. The answer to such a goal, where the tactic
 -- doesn't find it, is `(book_… known, the numbers' half)`. The goals of the four lane loops,
 -- whose invariants are the bookkeeping alone, and the clauses grows, bounds, boxed and counted,
@@ -21,8 +21,13 @@ from RattleGenerated.Prelude use bit_or, ◌*◌, ◌^◌, ◌%◌
 from native.List use set
 from RattleIeee.Bits use of_bits as float_of_bits
 
+-- The facts that a goal `(known : K) → T known` gives: K, named through the identity on the goal
+-- (the generated name of K changes with the code).
+abbrev pub Facts {κ μ} : {K : Type κ} → {T : K → Type μ} → (((k : K) → T k) → ((k : K) → T k)) → Type κ
+Facts {K} _ = K
+
 -- `loop-i-init`
-pub book_i_init {𝓁} : (known : needs.project-project_all-known-2 {𝓁})
+pub book_i_init {𝓁} : (known : Facts (λ (g : needs.project-project_all-loop-i-init-goal {𝓁}). g))
     → BookI
         known.args.worker
         known.args.view.now
@@ -44,7 +49,7 @@ pub book_i_init {𝓁} : (known : needs.project-project_all-known-2 {𝓁})
 book_i_init _ = tt
 
 -- `loop-i-preserved`
-pub book_i_preserved {𝓁} : (known : needs.project-project_all-known-27 {𝓁})
+pub book_i_preserved {𝓁} : (known : Facts (λ (g : needs.project-project_all-loop-i-preserved-goal {𝓁}). g))
     → BookI
         known.args.worker
         known.args.view.now
@@ -66,7 +71,7 @@ pub book_i_preserved {𝓁} : (known : needs.project-project_all-known-27 {𝓁}
 book_i_preserved _ = tt
 
 -- `loop-i-preserved-2`
-pub book_i_preserved_2 {𝓁} : (known : needs.project-project_all-known-109 {𝓁})
+pub book_i_preserved_2 {𝓁} : (known : Facts (λ (g : needs.project-project_all-loop-i-preserved-2-goal {𝓁}). g))
     → BookI
         known.args.worker
         known.args.view.now
@@ -88,7 +93,7 @@ pub book_i_preserved_2 {𝓁} : (known : needs.project-project_all-known-109 {�
 book_i_preserved_2 _ = tt
 
 -- `loop-i-preserved-3`
-pub book_i_preserved_3 {𝓁} : (known : needs.project-project_all-known-179 {𝓁})
+pub book_i_preserved_3 {𝓁} : (known : Facts (λ (g : needs.project-project_all-loop-i-preserved-3-goal {𝓁}). g))
     → BookI
         known.args.worker
         known.args.view.now
@@ -110,7 +115,7 @@ pub book_i_preserved_3 {𝓁} : (known : needs.project-project_all-known-179 {�
 book_i_preserved_3 _ = tt
 
 -- `loop-bits-init`
-pub book_bits_init {𝓁} : (known : needs.project-project_all-known-126 {𝓁})
+pub book_bits_init {𝓁} : (known : Facts (λ (g : needs.project-project_all-loop-bits-init-goal {𝓁}). g))
     → BookBits
         known.args.worker
         known.args.view.now
@@ -134,7 +139,7 @@ pub book_bits_init {𝓁} : (known : needs.project-project_all-known-126 {𝓁})
 book_bits_init _ = tt
 
 -- `loop-bits-preserved`
-pub book_bits_preserved {𝓁} : (known : needs.project-project_all-known-177 {𝓁})
+pub book_bits_preserved {𝓁} : (known : Facts (λ (g : needs.project-project_all-loop-bits-preserved-goal {𝓁}). g))
     → BookBits
         known.args.worker
         known.args.view.now

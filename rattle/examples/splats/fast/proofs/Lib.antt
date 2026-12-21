@@ -55,3 +55,6 @@ pub mod Projecting
 
 -- The bookkeeping half of `project_all`'s loops.
 pub mod ProjectBook
+
+-- `project_all`'s stores, lane by lane.
+pub mod ProjectingAll

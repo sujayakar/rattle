@@ -1,0 +1,179 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `project_all`'s stores (the numbers' half of its loops, proofs/Invariants.antt): each block's
+-- mask `bits` is walked from its lowest set lane by `trailing_zeros` and `bits &= bits - 1`, and
+-- each lane stored is the next slot's, with a finite record.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ProjectingAll ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, bit_and, bit_or, min
+from std.Path use refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Bool use false
+from Rattle.fast.crate.proofs.Projecting use narrow_finite, narrow15
+from Rattle.fast.crate.proofs.ProjectBook use book_bits_preserved
+from Rattle.fast.crate.needs use project-project_all-loop-bits-preserved-goal
+from native.Bits use bit_and-le_left
+from native.Bits use
+    eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-mod-two-pow,
+    test_bit-mul-two-pow, test_bit_def, zero-test_bit, two-pow-le-two-pow
+from native.Nat use div-eq_of_lt
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from Rattle.fast.specs.Stages use Finite, sized
+from Rattle.fast.types use project-Splat
+from Rattle.model.specs.Tame use Within
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use Float, binary32
+
+clear_below : (word bits i : ℕ) → word % 2 ^ bits ≡ 0 → i < bits → test_bit word i ≡ false
+clear_below word bits i e low = grind only (test_bit-mod-two-pow bits word i, e, zero-test_bit i, low)
+
+-- A set bit t of a word below 2^m is below m.
+pub below_pow : (b t m : ℕ) → b < 2 ^ m → b / 2 ^ t % 2 ≡ 1 → t < m
+below_pow b t m lt one =
+    let which : (t < m) ⊎ (m ≤ t) = omega in
+    elim which [
+      | inl ok ↦ ok
+      | inr big ↦
+          let small : b < 2 ^ t = omega (lt, two-pow-le-two-pow m t big) in
+          absurd (omega (one, div-eq_of_lt small)) ]
+
+-- A word with its bits below j clear has its lowest set bit at j or above.
+pub at_or_above : (b j t : ℕ) → b % 2 ^ j ≡ 0 → b / 2 ^ t % 2 ≡ 1 → j ≤ t
+at_or_above b j t low one =
+    let which : (j ≤ t) ⊎ (t < j) = omega in
+    elim which [
+      | inl ok ↦ ok
+      | inr below ↦ absurd (grind only (test_bit_def b t, one, clear_below b j t low below)) ]
+
+-- A bit set in b & c is set in b.
+pub and_bit : (b c k : ℕ) → bit_and b c / 2 ^ k % 2 ≡ 1 → b / 2 ^ k % 2 ≡ 1
+and_bit b c k one = grind only (test_bit_def (bit_and b c) k, test_bit_def b k, test_bit-bit_and b c k, one)
+
+-- The low 32 bits of a key are its slot.
+pub key_slot : (a s : ℕ) → s < 2 ^ 32 → bit_or (a * 2 ^ 32 % 2 ^ 64) s % 2 ^ 32 ≡ s
+key_slot a s lt =
+    let ss : s % 2 ^ 32 ≡ s = omega (lt) in
+    eq_of_test_bit-eq _ _ λ i. grind only (test_bit-mod-two-pow 32 (bit_or (a * 2 ^ 32 % 2 ^ 64) s) i,
+      test_bit-bit_or (a * 2 ^ 32 % 2 ^ 64) s i, test_bit-mod-two-pow 64 (a * 2 ^ 32) i,
+      test_bit-mul-two-pow 32 a i, test_bit-mod-two-pow 32 s i, ss)
+
+-- A record of finite numbers, with the sizes `Sized` asks, is `Finite`.
+pub record_finite : (x y s w iw ic reach fade red green blue hy : Float)
+    → Within (2 ^ 40) x → Within (2 ^ 40) y → IsFinite s → IsFinite w → IsFinite iw
+    → Within (2 ^ 16) ic → Within (2 ^ 16) reach → IsFinite fade → IsFinite red → IsFinite green
+    → IsFinite blue → IsFinite hy
+    → Finite (record { x = x; y = y; s = s; w = w; iw = iw; ic = ic; reach = reach; fade = fade;
+        red = red; green = green; blue = blue; hy = hy })
+record_finite x y s w iw ic reach fade red green blue hy hx hy' hs hw hiw hic hr hf hred hg hb hh =
+    (hx.0, hy'.0, hs, hw, hiw, hic.0, hr.0, hf, hred, hg, hb, hh,
+      sized (record { x = x; y = y; s = s; w = w; iw = iw; ic = ic; reach = reach; fade = fade;
+        red = red; green = green; blue = blue; hy = hy }) hx hy' hic hr)
+
+-- A fact of every b below 16, from one for each.
+by16 : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → P 4 → P 5 → P 6 → P 7 → P 8 → P 9 → P 10 → P 11 → P 12 → P 13 → P 14 → P 15 → (b : ℕ) → b < 16 → P b
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 zero _ = p0
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc zero) _ = p1
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc zero)) _ = p2
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc zero))) _ = p3
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc zero)))) _ = p4
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc zero))))) _ = p5
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc zero)))))) _ = p6
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = p7
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = p8
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = p9
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = p10
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = p11
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = p12
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = p13
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = p14
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = p15
+by16 P p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) lt = absurd (omega (lt))
+
+by4 : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → (t : ℕ) → t < 4 → P t
+by4 P p0 p1 p2 p3 zero _ = p0
+by4 P p0 p1 p2 p3 (suc zero) _ = p1
+by4 P p0 p1 p2 p3 (suc (suc zero)) _ = p2
+by4 P p0 p1 p2 p3 (suc (suc (suc zero))) _ = p3
+by4 P p0 p1 p2 p3 (suc (suc (suc (suc _)))) lt = absurd (omega (lt))
+
+-- `bits &= bits - 1` clears the lowest set bit, t, of a mask below 16.
+cleared_at : (t : ℕ) → t < 4 → (b : ℕ) → b < 16 → b % 2 ^ t ≡ 0 → b / 2 ^ t % 2 ≡ 1
+    → bit_and b (b - 1) % 2 ^ (t + 1) ≡ 0
+cleared_at t tl = by4 (λ t. (b : ℕ) → b < 16 → b % 2 ^ t ≡ 0 → b / 2 ^ t % 2 ≡ 1 → bit_and b (b - 1) % 2 ^ (t + 1) ≡ 0)
+    (by16 (λ b. b % 2 ^ 0 ≡ 0 → b / 2 ^ 0 % 2 ≡ 1 → bit_and b (b - 1) % 2 ^ (0 + 1) ≡ 0)
+      (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ _ _. refl))
+    (by16 (λ b. b % 2 ^ 1 ≡ 0 → b / 2 ^ 1 % 2 ≡ 1 → bit_and b (b - 1) % 2 ^ (1 + 1) ≡ 0)
+      (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))))
+    (by16 (λ b. b % 2 ^ 2 ≡ 0 → b / 2 ^ 2 % 2 ≡ 1 → bit_and b (b - 1) % 2 ^ (2 + 1) ≡ 0)
+      (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))))
+    (by16 (λ b. b % 2 ^ 3 ≡ 0 → b / 2 ^ 3 % 2 ≡ 1 → bit_and b (b - 1) % 2 ^ (3 + 1) ≡ 0)
+      (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ _ _. refl) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))) (λ z o. absurd (omega (z, o))))
+    t tl
+
+-- Each stored lane's record is finite, its place and key are its slot's, and the lanes left are
+-- those above it.
+pub project-project_all-loop-bits-preserved {𝓁} : project-project_all-loop-bits-preserved-goal {𝓁}
+project-project_all-loop-bits-preserved known =
+    let inv = known.loop-bits.invariant in
+    let proj = inv.1 in
+    let b = known.loop-bits.bits in
+    let t = known.trailing_zeros.result in
+    let tz = known.trailing_zeros.ensures.value in
+    let nz : 0 < b = omega (known.loop-bits-test.is) in
+    let one : b / 2 ^ t % 2 ≡ 1 = (tz.below_one nz).1 in
+    let ((j, j4, cj, bj), bound) = inv.2 in
+    let n = known.len-n.result in
+    let i = known.loop-i.i in
+    let m = min 4 (n - i) in
+    let m4 : m ≤ 4 = omega in
+    let mi : m ≤ n - i = omega in
+    let b16 : b < 16 = omega (bound, two-pow-le-two-pow m 4 m4) in
+    let t4 : t < 4 = below_pow b t 4 (omega (b16)) one in
+    let tm : t < m = below_pow b t m bound one in
+    let jt : j ≤ t = at_or_above b j t bj one in
+    let c0 = known.loop-bits.count in
+    let cn : c0 + 1 ≤ n = omega (cj, jt, tm, mi) in
+    let cnt : known.count.result ≡ c0 + 1 = known.count.is in
+    -- The bits left.
+    let nbis : known.bits.result ≡ bit_and b (b - 1) = known.bits.is in
+    let low : known.bits.result % 2 ^ (t + 1) ≡ 0 =
+      subst (λ q. q % 2 ^ (t + 1) ≡ 0) (sym nbis) (cleared_at t t4 b b16 tz.zeros one) in
+    let le : known.bits.result ≤ b = subst (λ q. q ≤ b) (sym nbis) (bit_and-le_left b (b - 1)) in
+    -- The lane stored.
+    let l = known.l.result in
+    let bitl : b / 2 ^ l % 2 ≡ 1 = subst (λ q. b / 2 ^ q % 2 ≡ 1) (sym known.l.is) one in
+    let lane = inv.3 l (omega (t4, known.l.is)) bitl in
+    let colour = known.shade_with-color.ensures.value in
+    let rec_fin = record_finite _ _ _ _ _ _ _ _ _ _ _ _
+      (lane.0 _ known.element-x.is) (lane.1 _ known.element-y.is) (lane.2 _ known.element-s.is)
+      (narrow_finite (2 ^ 100) _ _ (lane.3 _ known.element-w.is) known.cast.ensures.value omega omega)
+      (narrow_finite (2 ^ 100) _ _ (lane.4 _ known.element-iw.is) known.cast-2.ensures.value omega omega)
+      (narrow15 _ _ (lane.5 _ known.element-ic.is) known.cast-3.ensures.value)
+      (narrow15 _ _ (lane.6 _ known.element-reach.is) known.cast-4.ensures.value)
+      (narrow_finite (2 ^ 100) _ _ (lane.8 _ known.element-fades.is) known.cast-5.ensures.value omega omega)
+      (narrow_finite 2097152 _ _ colour.0 known.cast-6.ensures.value omega omega)
+      (narrow_finite 2097152 _ _ colour.1 known.cast-7.ensures.value omega omega)
+      (narrow_finite 2097152 _ _ colour.2 known.cast-8.ensures.value omega omega)
+      (narrow_finite (2 ^ 100) _ _ (lane.7 _ known.element-hy.is) known.cast-9.ensures.value omega omega) in
+    let first = known.args.first in
+    let slot_is : known.slot.result ≡ first + c0 =
+      omega (known.slot.is, known.requires.unnamed-4, known.len-n.ensures.value, cn) in
+    (book_bits_preserved {𝓁} known,
+     (omega (cnt, cn),
+      λ k lt s found. elim (at_set known.loop-bits.splats c0 k _ found) [
+        | inl same ↦ subst Finite (sym same.1) rec_fin
+        | inr other ↦ proj.1 k (omega (lt, cnt, other.0)) s other.1 ],
+      λ k lt p found. elim (at_set known.loop-bits.places c0 k _ found) [
+        | inl same ↦ subst (λ q. q.id ≡ first + k) (sym same.1) (omega (slot_is, same.0))
+        | inr other ↦ proj.2 k (omega (lt, cnt, other.0)) p other.1 ],
+      λ k lt key found. elim (at_set known.loop-bits.keys c0 k _ found) [
+        | inl same ↦ subst (λ q. q % 2 ^ 32 ≡ first + k) (sym same.1)
+            (key_slot known.to_bits-bits32.result known.slot.result known.slot.range ∙ omega (slot_is, same.0))
+        | inr other ↦ proj.3 k (omega (lt, cnt, other.0)) key other.1 ]),
+     ((t + 1, omega (t4), omega (cj, jt, cnt), low), omega (le, bound)),
+     λ k k4 bit. inv.3 k k4 (and_bit b (b - 1) k (subst (λ q. q / 2 ^ k % 2 ≡ 1) nbis bit)))

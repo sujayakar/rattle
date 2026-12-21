@@ -59,6 +59,9 @@ from Rattle.fast.specs.Projection use Entry
 from Rattle.facts.specs.Limits use limit_close2, thirteen_value, twenty_value, wide_value
 from RattleIntegers.Integer use pos
 from RattleFloats.Proofs.Whole use of_int_exact
+from Rattle.lemmas.specs.Estimate use cast
+from Rattle.lemmas.specs.Scalars use step
+from Rattle.facts.specs.Estimates use own
 
 mod _ where
   unfolding follows
@@ -1059,3 +1062,28 @@ mod _ where
             (product64 known.mul-3.ensures.value r.u-z.0 r.v-z.0 Euz Evz))
           (linear facts (reify atom), λ hs. linear (hs & facts) (reify atom), linear facts (reify atom)) in
       (h.0, abs-≤ _ _ h.1.1)
+
+-- An f64 of at most n, cast to an f32, is finite and at most 2n.
+pub narrow_within : (n m : ℕ) (a c : Float) → Within n a → IsRounded binary32 a c
+    → ◌≤◌ {R = ℝ} (whole 1) (whole n) → ◌≤◌ {R = ℝ} (whole n) (whole (2 ^ 100))
+    → ◌≤◌ {R = ℝ} (whole 2 * whole n) (whole m) → Within m c
+unfolding follows
+narrow_within n m a c h is one big twice =
+    let near = check {size = whole n} {error = whole n / 1024}
+      (step c is (cast binary32 (own a h))) (linear (one & big) (reify atom)) in
+    (near.0, abs-≤ _ _ (linear (near.1.0 & near.1.1 & one & twice) (reify atom)))
+
+
+-- An f64 of at most n ≤ 2^100, cast to an f32, is finite.
+pub narrow_finite : (n : ℕ) (a c : Float) → Within n a → IsRounded binary32 a c
+    → 1 Nat.≤ n → n Nat.≤ 2 ^ 100 → IsFinite c
+unfolding follows
+narrow_finite n a c h is one big =
+    let o = whole_mono ℝ 1 n one in
+    let g = whole_mono ℝ n (2 ^ 100) big in
+    (narrow_within n (2 ^ 101) a c h is o g (linear g (reify atom))).0
+
+-- An f64 of at most 2^15, cast to an f32, is at most 2^16.
+pub narrow15 : (a c : Float) → Within (2 ^ 15) a → IsRounded binary32 a c → Within (2 ^ 16) c
+unfolding follows
+narrow15 a c h is = narrow_within (2 ^ 15) (2 ^ 16) a c h is (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom))

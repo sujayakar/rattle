@@ -266,3 +266,10 @@ Drawable workers camera found starts list columns rows =
     × ((k id : ℕ) → get_elem? list k ≡ some id → id < length found)
     × ((k id : ℕ) (s : project-Splat) → get_elem? list k ≡ some id → get_elem? found id ≡ some s
         → Finite s)
+
+-- `Sized` from its four sizes (as `project_all` stores a record).
+pub sized : (s : project-Splat)
+    → Within (2 ^ 40) s.x → Within (2 ^ 40) s.y → Within (2 ^ 16) s.ic → Within (2 ^ 16) s.reach
+    → Sized s
+unfolding Sized
+sized s hx hy hic hr = (hx, hy, hic, hr)

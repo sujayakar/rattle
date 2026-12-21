@@ -181,3 +181,9 @@ Indexed camera degree gs splats count =
                × ((s : project-Splat) → get_elem? splats k ≡ some s → Stood camera degree g s)))
     × ((j : ℕ) → j Nat.< length gs → ((k : ℕ) → get_elem? index k ≡ some j → ⊥)
         → (g : Gaussian) → get_elem? gs j ≡ some g → Skipped camera degree g)
+
+-- Lane l of `harmonics`' basis: each of its 16 numbers is at most 4 (the basis of a unit
+-- direction is below 3).
+abbrev pub Basis4 : List (List Float) → ℕ → Type 0
+Basis4 basis l = (j : ℕ) → j Nat.< 16 → (row : List Float) → get_elem? basis j ≡ some row
+    → (v : Float) → get_elem? row l ≡ some v → Within 4 v

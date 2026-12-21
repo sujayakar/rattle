@@ -39,6 +39,9 @@ ghost { from Rattle.model.specs.Tame use Modest };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
+ghost { from Rattle.model.specs.Tame use Dim };
+ghost { from Rattle.model.types use Rgb as SpecRgb };
+ghost { from Rattle.fast.specs.Projection use Basis4 };
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from Rattle.model.types use Camera as SpecCamera, Quaternion as SpecQuaternion };
@@ -391,7 +394,10 @@ fn harmonics(degree: u32, x: f64x4, y: f64x4, z: f64x4) -> [[f64; 4]; 16] {
 /// `shade` of lane l of `basis`, the harmonics from `harmonics`, with the terms summed in two
 /// halves.
 #[inline(always)]
-fn shade_with(degree: u32, basis: &[[f64; 4]; 16], l: usize, sh: &[Rgb; 16]) -> V3 {
+fn shade_with(degree: u32, basis: &[[f64; 4]; 16], l: usize, sh: &[Rgb; 16]) -> V3
+    requires { Basis4 basis.now l × ((c : SpecRgb) → Mem c sh.now → Dim c) }
+    ensures { Within 2097152 result.x × Within 2097152 result.y × Within 2097152 result.z }
+{
     let terms = if degree >= 3 { 16 } else if degree >= 2 { 9 } else if degree >= 1 { 4 } else { 1 };
     let k0 = basis[0][l];
     let mut r = k0 * sh[0].red as f64;

@@ -30,6 +30,7 @@ from RattleIeee.Bits use of_bits
 from RattleOwnership.References use MutValue
 from Rattle.fast.specs.ProjectBook use BookI, BookBits, BookRow, BookCol, BookRowElse, BookColElse
 from Rattle.fast.specs.Stages use Projected
+from Rattle.fast.specs.Projection use Basis4
 from Rattle.model.specs.Tame use Within
 from RattleFloats.Value use IsFinite
 
@@ -603,9 +604,9 @@ AtLane xs l P = (v : Float) → get_elem? xs l ≡ some v → P v
 abbrev pub LaneOK : (x y s w iw ic reach hy fades : List Float) → List (List Float) → ℕ → Type 0
 LaneOK x y s w iw ic reach hy fades basis l =
     AtLane x l (Within (2 ^ 40)) × AtLane y l (Within (2 ^ 40)) × AtLane s l IsFinite
-    × AtLane w l (Within (2 ^ 127)) × AtLane iw l (Within (2 ^ 127)) × AtLane ic l (Within (2 ^ 16))
-    × AtLane reach l (Within (2 ^ 16)) × AtLane hy l (Within (2 ^ 127)) × AtLane fades l (Within (2 ^ 127))
-    × ((j : ℕ) → j < 16 → (row : List Float) → get_elem? basis j ≡ some row → AtLane row l (Within 4))
+    × AtLane w l (Within (2 ^ 100)) × AtLane iw l (Within (2 ^ 100)) × AtLane ic l (Within (2 ^ 15))
+    × AtLane reach l (Within (2 ^ 15)) × AtLane hy l (Within (2 ^ 100)) × AtLane fades l (Within (2 ^ 100))
+    × Basis4 basis l
 
 -- The lanes of `bits` still to store: below lane j, none, with at most j stored from this block;
 -- and none past the Gaussians.
