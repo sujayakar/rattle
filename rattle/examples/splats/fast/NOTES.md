@@ -2005,3 +2005,51 @@ Plain's proofs are not importable from fast, and most of them are stated over pl
    existence and colour, the centre, the conic, reach and fade.
 2. `project_all`: the same lane by lane, a loop invariant for its kept splats, `stage`, and room
    for the other agent's bookkeeping clauses (relayed later).
+
+### State (round 1 of the projection proof)
+
+`dev-wt.sh --only project` leaves two goals: `project`'s `stands` (stated, open) and
+`project_all`'s `stage` (open, as before). Everything else in project.rt is proved:
+
+| goal | state | how |
+|---|---|---|
+| `two_sum`, `exact_row` (and their calls) | proved | TwoSum, exact f32 products (`facts/specs/Sums.antt`) |
+| `v3`, `vector` (`Widens`) | proved | casts of f32s are exact |
+| `view` (`Sane`, `ViewOf`, `Limits`) | proved | `widened_same`; the clamp limits by `limit_close2` (moved to `facts/specs/Limits.antt`) |
+| `unseen` (plain's `Unseen`, for any camera the view is of) | proved | plain's proof, the view's rows as the camera's (`same_est`) |
+| `rotation` (`Rotates`: nine entries within 2⁻⁴⁶) | proved | plain's `unturn` steps |
+| `times` (`Turned`: Rot(q)ᵀ v within 2⁻⁴³ (\|v\| + 1)) | proved | three products and two sums of `Entry` estimates (plain's `Unturned` has 2⁻⁴⁴; fast's entries are rounded first, which costs the factor 2) |
+| `project` `exists` | proved | m.z passed 0.2 and is the depth within 2⁻³⁸; facts' `projects` |
+| `project` `centre` (`Placed`: x, y within 10 ulps of \|x\| + 2¹⁷), under `Tame` only | proved | `centre_real` / `centre_float` (relative errors, `abs_scaled`) |
+| `project` `stands` (`Stood`, given `ViewOf`, `TameCamera`, `Modest`, `Unsaturated`) | open | see below |
+| `project_all` `stage` (`Projected`) | open | not started: needs the loop invariant and `Sized`, i.e. row bounds |
+
+How `Stands` is stated for the scalar path: `ensures stands { result ≡ true → (camera) →
+TameCamera camera → ViewOf view.now camera → Modest camera g.now → Unsaturated splat.new → Stood
+camera view.now.degree g.now splat.new }`. `Stood` is `Stands` for one Gaussian before the scene's
+index is known, and `stands_of` (specs/Projection.antt) turns it into `Stands` given `gaussian
+scene i g`. `Modest` is a premise, not a `requires`, so no call site has to show it (scalar
+`project` has no callers). `Unsaturated` (each stored channel at most 16384) stands in for
+`project_all`'s `bright` flag. Of `Stood`'s clauses, existence is proved separately (`exists`);
+the centre, which the α clause needs, is proved (`centre`); the colour, the α clause and the two
+reach clauses are not yet.
+
+What remains for `stands`, in order (each a lemma in proofs/Projecting.antt like `centre_float`):
+1. the Jacobian rows: kx = fx k (relative 4u from `centre_real`'s k), cu = clamp of u (u relative
+   6u, `clamp_relative` in facts/Box, the limit from `Limits`), and r − cu a (|cu| ≤ 5.2): each
+   entry of u1, u2 within about 2⁻⁴⁴ fx k. The clamp's float facts need plain's `Is-clamp`
+   (plain/proofs/Develop.antt: `Is`, `Is-min`, `Is-max`, `clamp_code`) moved to facts;
+2. a1 = scale ⊙ `times`(u1): `Turned` with |u1| ~ fx k; then the per-coordinate scale product;
+3. a, b, c, det (Lagrange), s = b/c, w, iw, ic, and the q error: plain's `gram_perturb`,
+   `inverse_perturb`, `rows_share` (plain/proofs/Forms.antt, Weights.antt) to be moved to facts;
+   the identity is `facts/specs/Sheared.antt`;
+4. `ln` (atanh series, FACT reach) and the fade; the reach clauses;
+5. colour: `unseen` is done; the norm, `shade` (FMA chains) and plain's harmonics bounds.
+
+The budget (above) is unchanged: 10⁻⁶ is expected to close under `Modest` if the rows reach
+plain's ρ; the fallback tolerance is 5·10⁻⁶. `Turned`'s 2⁻⁴³ is far below ρ.
+
+Time log (UTC, by this machine's clock): 23:42 start; 23:45 plan; 23:46 Sheared; 23:48 move of
+the estimate steps; 23:51 two_sum, exact_row; 23:53 vector, view, Sane; 23:55 ViewOf; 23:58
+exists; 23:59 stands stated; 00:05–00:09 the centre; 00:11 unseen; 00:13 rotation; 00:15 times;
+00:19 limits (and the second move to facts); 00:22 these notes.
