@@ -6,7 +6,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Fairness use fair_run, fair_run_is, link, now_at
-from Rattle.bare.specs.Lemmas.Machine use Cores, HasEnded, IsRunning, IsUp, shown_in
+from Rattle.bare.specs.Lemmas.Machine use
+    AllGoOn, Cores, EndsLast, HasEnded, IsRunning, IsUp, TellsOf, goes_on_after, shown_in
 from Rattle.bare.specs.Lemmas.PortCalls use makes_exit
 from Rattle.bare.specs.Lemmas.Prepared use follows_once_prepared, prepared_process
 from Rattle.bare.specs.Lemmas.Relation use processor_of
@@ -46,7 +47,7 @@ from std.Bool use false
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- How a process may end by itself.
 abbrev pub IsFinal : Ending → Type 0
@@ -199,6 +200,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
         → IsShown source_of
             (record { status = Ending.running; trace = shown labels; ledger = ledger })
         → never_traps kernel_runs labels
+        → AllGoOn kernel.cores kernel.seat labels
         → ((core : Fin (count_of setup)) → IsUp (Table.get after.processors core))
         → DoesAsSource labels after
     has_ended :
@@ -207,6 +209,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
         → IsShown source_of (record { status = how; trace = shown early; ledger = now.ledger })
         → never_traps kernel_runs early
         → HasEnded kernel.cores kernel.seat there now how
+        → EndsLast kernel.cores kernel.seat how early
         → Lts.Steps (Step setup) there late after
         → DoesAsSource (early ++ late) after
 
@@ -229,19 +232,19 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
         from_goes : {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
             → Goes kernel_runs first_stage labels after
             → DoesAsSource labels after
-        from_goes (Goes.runs_on reaches running up) =
+        from_goes (Goes.runs_on reaches running all up) =
             DoesAsSource.runs_on reaches.new.now.ledger
               (follows.is_explained _ reaches.new.now reaches.new.reached _
                 (looks_like reaches.new.now Ending.running _ running reaches.shows))
-              reaches.is_quiet up
-        from_goes (Goes.ended {how} reaches ended left rest) =
+              reaches.is_quiet all up
+        from_goes (Goes.ended {how} reaches ended left last rest) =
             DoesAsSource.has_ended how reaches.new.now
               (follows.is_explained _ reaches.new.now reaches.new.reached _ (
                 looks_like reaches.new.now how _
                   (has_status reaches.new.now how (kernel.ends_well left.core how _ left.is_over)
                     ended)
                   reaches.shows))
-              reaches.is_quiet left rest
+              reaches.is_quiet left last rest
 
   -- ## Fair runs
 
@@ -275,6 +278,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
       had_ended : (there : ℕ) (how : Ending) (now : Process (processor_of setup))
           → there ≤ time
           → HasEnded kernel.cores kernel.seat (state there) now how
+          → EndsLast kernel.cores kernel.seat how (labels_until label there)
           → SeenAt time (record {
             status = how;
             trace = shown (labels_until label there);
@@ -293,30 +297,35 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     process_at = now_at kernel_runs state label step (first_stage started)
 
     data IsAt (time : ℕ) (now : Process (processor_of setup)) : Type 0 where
-      runs_there : now.ended ≡ none → now.trace ≡ shown (labels_until label time) → IsAt time now
+      runs_there :
+          now.ended ≡ none
+          → now.trace ≡ shown (labels_until label time)
+          → AllGoOn kernel.cores kernel.seat (labels_until label time)
+          → IsAt time now
       ended_there : (there : ℕ) (how : Ending)
           → there ≤ time
           → IsFinal how
           → now.ended ≡ some how
           → now.trace ≡ shown (labels_until label there)
           → HasEnded kernel.cores kernel.seat (state there) now how
+          → EndsLast kernel.cores kernel.seat how (labels_until label there)
           → IsAt time now
 
     is_at : (time : ℕ) → IsAt time (process_at time)
-    is_at zero = runs_there refl refl
+    is_at zero = runs_there refl refl λ _ never. elim never [ ]
     is_at (suc time) = from (is_at time)
       where
         now : Process (processor_of setup)
         now = process_at time
 
         from : IsAt time (process_at time) → IsAt (suc time) (process_at (suc time))
-        from (ended_there there how order final ended shows left) =
+        from (ended_there there how order final ended shows left last) =
             let same =
               (link kernel_runs state label step (first_stage started) time).if_ended
                 (ap is_some ended) in
             subst (IsAt (suc time)) (sym same)
-              (ended_there there how (omega order) final ended shows left)
-        from (runs_there running shows) =
+              (ended_there there how (omega order) final ended shows left last)
+        from (runs_there running shows all) =
             let (it, _, same, _) =
               (link kernel_runs state label step (first_stage started) time).if_running running in
             let shows_next =
@@ -324,20 +333,27 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
               ∙ ap (◌++ shown_in kernel.cores kernel.seat (label time)) shows
               ∙ shown_next label time in
             subst (IsAt (suc time)) (sym same) (
-              by_option it.later.ended (λ still. runs_there still shows_next)
+              by_option it.later.ended
+                (λ still. runs_there still shows_next (
+                  subst⁻¹ (AllGoOn kernel.cores kernel.seat) (until_next label time) (
+                    goes_on_after kernel.cores kernel.seat _ _ all
+                      (subst (TellsOf kernel.cores kernel.seat (label time)) still it.tells))))
                 λ how ended.
                   let left = it.when_ended how ended in
                   ended_there (suc time) how omega (kernel.ends_well left.core how _ left.is_over)
-                    ended shows_next left)
+                    ended shows_next left
+                    (subst⁻¹ (EndsLast kernel.cores kernel.seat how) (until_next label time) (
+                      EndsLast.ends_last _ _ all
+                        (subst (TellsOf kernel.cores kernel.seat (label time)) ended it.tells))))
 
     seen_there : {time : ℕ} {now : Process (processor_of setup)}
         → IsAt time now
         → (seen : Snapshot) × LooksLike now seen × SeenAt state label time seen
-    seen_there {now} (runs_there running shows) =
+    seen_there {now} (runs_there running shows _) =
         (_, looks_like now Ending.running _ running shows, still_runs)
-    seen_there {now} (ended_there there how order final ended shows left) = (_,
+    seen_there {now} (ended_there there how order final ended shows left last) = (_,
         looks_like now how _ (has_status now how final ended) shows,
-        had_ended there how now order left)
+        had_ended there how now order left last)
 
     pub does_all_of_source :
         Fair state label → (may_hang : HangingCalls) → DoesAllOfSource state label may_hang

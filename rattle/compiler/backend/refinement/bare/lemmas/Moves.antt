@@ -6,7 +6,7 @@
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess, changed_by, contents_outside
 from Rattle.bare.specs.Lemmas.Machine use
-    CoreIs, Cores, HasFollowed, Idling, IsRunning, asks_platform, is_commit_of, is_trap, raises,
+    CoreIs, Cores, HasFollowed, Idling, IsRunning, TellsOf, is_commit_of, is_trap, raises,
     settled_by, settles, shown_in, updated
 from Rattle.bare.specs.Lemmas.Numbered use internal_steps, named, numbered, same_contents, serves
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
@@ -14,7 +14,8 @@ from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, IsWellBehaved, proce
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, Setup, Surroundings, count_of, is_port, is_read, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
-    Outcome, Services, events_of, follows_step, is_busy, is_commit
+    Outcome, Services, asks_platform, events_of, follows_step, is_busy, is_commit,
+    silent_shows_nothing
 from Rattle.bare.specs.Lemmas.Unasked use Arrives, IsBusy, StaysPut
 from Rattle.x86_processor.specs.Lemmas.ModelFacts use NoneShorter, serving_lengthens
 from Rattle.x86_processor.specs.Lemmas.User.Landing use
@@ -96,22 +97,20 @@ silent_uses_ports (ProcessorEvent.speculative _) _ = refl
 silent_uses_ports (ProcessorEvent.early _) _ = refl
 silent_uses_ports ProcessorEvent.evict _ = refl
 
-unasked_is_silent :
-    (shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event)
-    (id : ThreadId) (event : ProcessorEvent)
+unasked_is_silent : (event : ProcessorEvent)
     → ProcessorEvent-executes event ≡ false
-    → (is_commit event ≡ false) × (events_of shown_by id event ≡ [])
+    → (is_commit event ≡ false) × (asks_platform event ≡ false)
 unfolding ProcessorEvent-executes
-unasked_is_silent _ _ (ProcessorEvent.speculative _) _ = (refl, refl)
-unasked_is_silent _ _ ProcessorEvent.evict _ = (refl, refl)
-unasked_is_silent _ _ (ProcessorEvent.receive _) _ = (refl, refl)
-unasked_is_silent _ _ ProcessorEvent.tau never = absurd (false≢true (sym never))
-unasked_is_silent _ _ (ProcessorEvent.memory _) never = absurd (false≢true (sym never))
-unasked_is_silent _ _ (ProcessorEvent.platform _ _) never = absurd (false≢true (sym never))
-unasked_is_silent _ _ (ProcessorEvent.commit _ _) never = absurd (false≢true (sym never))
-unasked_is_silent _ _ (ProcessorEvent.raise _) never = absurd (false≢true (sym never))
-unasked_is_silent _ _ (ProcessorEvent.interrupt _) never = absurd (false≢true (sym never))
-unasked_is_silent _ _ (ProcessorEvent.early _) never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.speculative _) _ = (refl, refl)
+unasked_is_silent ProcessorEvent.evict _ = (refl, refl)
+unasked_is_silent (ProcessorEvent.receive _) _ = (refl, refl)
+unasked_is_silent ProcessorEvent.tau never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.memory _) never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.platform _ _) never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.commit _ _) never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.raise _) never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.interrupt _) never = absurd (false≢true (sym never))
+unasked_is_silent (ProcessorEvent.early _) never = absurd (false≢true (sym never))
 
 in_the_middle : {A : Type 0} (before after : List A) (y : A) → y ∈ before ++ y ∷ after
 in_the_middle [] _ _ = ◌∈◌.head
@@ -334,6 +333,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     -- The process stands still.
     stays_put : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
         → shown_in cores seat label ≡ []
+        → TellsOf cores seat label none
         → is_trap cores seat label ≡ false
         → ((core : Fin (count_of setup)) (id : ThreadId)
             → seat core.val ≡ some id
@@ -341,11 +341,12 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
         → IsRunning cores seat after now has_retired
         → NoneShorter (numbered machine.mem) (numbered after.mem)
         → HasFollowed cores seat machine now has_retired label after
-    stays_put {after} shows quiet uncommitted runs longer = record {
+    stays_put {label} {after} shows tells quiet uncommitted runs longer = record {
       labels = [];
       later = now;
       steps = ProcessSteps.stays;
       shows = sym (ap (now.trace ++◌) shows ∙ append-nil now.trace);
+      tells = subst⁻¹ (TellsOf cores seat label) goes_on tells;
       never_traps = quiet;
       has_retired = has_retired;
       still_runs = λ _. runs;
@@ -418,6 +419,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             later = now;
             steps = ProcessSteps.stays;
             shows = rw free (sym (append-nil now.trace));
+            tells = rw free (silent, goes_on);
             never_traps = quiet;
             has_retired = updated cores seat has_retired core (has_retired core);
             still_runs = λ _.
@@ -481,6 +483,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     later = follows.later;
                     steps = follows.steps;
                     shows = rw here follows.shows;
+                    tells = rw here outcome.tells;
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core follows.has_retired;
                     when_ended = λ how over. record {
@@ -515,13 +518,19 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     lands = λ slot found seated lost. inr (lasts slot found seated lost);
                   }
               | inr (unasked, still) ↦
-                  let (uncommitted, silent) =
-                    unasked_is_silent services.shown_by id event unasked in
+                  let (uncommitted, silent) = unasked_is_silent event unasked in
                   record {
                     labels = [];
                     later = now;
                     steps = ProcessSteps.stays;
-                    shows = rw here (sym (ap (now.trace ++◌) silent ∙ append-nil now.trace));
+                    shows = rw here (
+                        sym (
+                          ap (now.trace ++◌)
+                            (silent_shows_nothing services.shown_by id event silent)
+                          ∙ append-nil now.trace));
+                    tells = rw here (
+                        subst⁻¹ (services.Tells event) goes_on
+                          (services.tells_nothing event silent));
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core (has_retired core);
                     still_runs = λ _.
@@ -576,6 +585,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           later = record now { memory = memory };
           steps = steps;
           shows = sym (append-nil now.trace);
+          tells = goes_on;
           never_traps = refl;
           has_retired = has_retired;
           when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
@@ -673,6 +683,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           later = now;
           steps = ProcessSteps.stays;
           shows = sym (append-nil now.trace);
+          tells = goes_on;
           never_traps = refl;
           has_retired = updated cores seat has_retired core (has_retired core);
           still_runs = λ _.
@@ -742,7 +753,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     moves (Machine-Step.device _) never = absurd (false≢true never)
     moves Machine-Step.deviceInterrupt never = absurd (false≢true never)
     moves Machine-Step.tick _ =
-        stays_put refl refl (λ _ _ _. refl)
+        stays_put refl refl refl (λ _ _ _. refl)
           (record {
             settled = record {
               same_mapped = running.settled.same_mapped;

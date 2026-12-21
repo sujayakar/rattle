@@ -8,7 +8,7 @@ from Rattle.bare.specs.Lemmas.Numbered use named, numbered
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, Setup, Surroundings, count_of, is_read, pages_in
-from Rattle.bare.specs.Lemmas.Steps use Services, events_of, is_commit
+from Rattle.bare.specs.Lemmas.Steps use Services, asks_platform, events_of, is_commit
 from Rattle.bare.specs.Lemmas.Unasked use Arrives
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
 from RattleBehavior.Behavior use Status as Ending
@@ -38,7 +38,7 @@ use X86.Std.Fin
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌++◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -46,10 +46,6 @@ from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 abbrev pub raises : ProcessorEvent → Bool
 raises (ProcessorEvent.raise _) = true
 raises _ = false
-
-abbrev pub asks_platform : ProcessorEvent → Bool
-asks_platform (ProcessorEvent.platform _ _) = true
-asks_platform _ = false
 
 -- The model covers what the processor does next, and it has not shut down.
 pub record IsUp (c : Processor) : Type 0 where
@@ -137,6 +133,35 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
   ]
   shown_in _ = []
 
+  -- How a step leaves the process.
+  abbrev pub TellsOf : Label (count_of setup) → Option Ending → Type 0
+  TellsOf (Label.processor core event) ended = elim (seat core.val) [
+    | some _ ↦ (cores.services core).Tells event ended
+    | none ↦ (asks_platform event ≡ false) × (ended ≡ none)
+  ]
+  TellsOf _ ended = ended ≡ none
+
+  -- None of these steps ends the process.
+  abbrev pub AllGoOn : List (Label (count_of setup)) → Type 0
+  AllGoOn labels = (label : Label (count_of setup)) → label ∈ labels → TellsOf label none
+
+  -- Only the last of these steps does.
+  pub data EndsLast (how : Ending) : List (Label (count_of setup)) → Type 0 where
+    ends_last : (before : List (Label (count_of setup))) (last : Label (count_of setup))
+        → AllGoOn before
+        → TellsOf last (some how)
+        → EndsLast how (before ++ [ last ])
+
+  pub goes_on_after : (before : List (Label (count_of setup))) (last : Label (count_of setup))
+      → AllGoOn before
+      → TellsOf last none
+      → AllGoOn (before ++ [ last ])
+  goes_on_after [] _ _ goes_on _ ◌∈◌.head = goes_on
+  goes_on_after [] _ _ _ _ (◌∈◌.tail never) = elim never [ ]
+  goes_on_after (_ ∷ _) _ all _ label ◌∈◌.head = all label ◌∈◌.head
+  goes_on_after (_ ∷ before) last all goes_on label (◌∈◌.tail listed) =
+      goes_on_after before last (λ it there. all it (◌∈◌.tail there)) goes_on label listed
+
   abbrev pub is_trap : Label (count_of setup) → Bool
   is_trap (Label.processor _ event) = raises event
   is_trap _ = false
@@ -160,6 +185,7 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
     pub later : Process (processor_of setup)
     pub steps : ProcessSteps setup.host now labels later
     pub shows : later.trace ≡ now.trace ++ shown_in label
+    pub tells : TellsOf label later.ended
     pub never_traps : is_trap label ≡ false
     pub has_retired : Fin (count_of setup) → Bool
     pub still_runs : later.ended ≡ none → IsRunning after later has_retired

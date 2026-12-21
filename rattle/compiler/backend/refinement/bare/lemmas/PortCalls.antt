@@ -73,23 +73,23 @@ got_byte registers byte = record registers {
   gpr = Table.set registers.gpr Gpr.rax (Bits.splice (Table.get registers.gpr Gpr.rax) 0 byte);
 }
 
--- The instruction at these registers, by the service that it is to the process. A byte sent to
--- `exit_port` ends the machine, and so the process, and tells how.
-pub data PortCall (image : Image) (exit_port : ℕ) (Reports : Ending → (code : ℕ) → Type 0)
-    (registers : Registers) : Service → Type 0 where
+-- The instruction at these registers, by the service that it is to the process. A byte sent to such a
+-- port ends the machine, and so the process, and tells how.
+pub data PortCall (image : Image) (ends_at : (port : ℕ) → Bool)
+    (Reports : Ending → (port code : ℕ) → Type 0) (registers : Registers) : Service → Type 0 where
   writes :
       has_byte image (toNat registers.rip) 0xEE ≡ true
-      → eqb (port_of registers) exit_port ≡ false
-      → PortCall image exit_port Reports registers
+      → ends_at (port_of registers) ≡ false
+      → PortCall image ends_at Reports registers
           (transfers (out_call (port_of registers) (byte_of registers)))
   reads :
       has_byte image (toNat registers.rip) 0xEC ≡ true
-      → PortCall image exit_port Reports registers (transfers (in_call (port_of registers)))
+      → PortCall image ends_at Reports registers (transfers (in_call (port_of registers)))
   exits : {how : Ending}
       → has_byte image (toNat registers.rip) 0xEE ≡ true
-      → eqb (port_of registers) exit_port ≡ true
-      → Reports how (byte_of registers)
-      → PortCall image exit_port Reports registers (ends_process how)
+      → ends_at (port_of registers) ≡ true
+      → Reports how (port_of registers) (byte_of registers)
+      → PortCall image ends_at Reports registers (ends_process how)
 
 -- What the instruction at these registers asks for. It is the same whatever memory holds, as the
 -- arguments are in registers.
@@ -100,12 +100,12 @@ AsksFor setup registers wanted =
 
 -- All that the kernel asks of the machine is port I/O.
 pub record UsesPorts (setup : Setup) : Type 1 where
-  pub exit_port : ℕ
-  pub Reports : Ending → (code : ℕ) → Type 0
+  pub ends_at : (port : ℕ) → Bool
+  pub Reports : Ending → (port code : ℕ) → Type 0
   pub is_call : (registers : Registers) (service : Service)
       → setup.host.kernel.service_at registers ≡ some service
       → setup.Serves service
-      → (wanted : Service) × PortCall setup.host.image exit_port Reports registers wanted
+      → (wanted : Service) × PortCall setup.host.image ends_at Reports registers wanted
         × ((bytes : ℕ → ℕ) → found_in bytes service ≡ wanted)
   pub out_row : SystemCall
   pub in_row : SystemCall

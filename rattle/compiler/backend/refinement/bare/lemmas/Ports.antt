@@ -20,8 +20,8 @@ from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, pro
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, Setup, Surroundings, count_of, is_port, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
-    Outcome, Services, answer_is_no_commit, answer_shows_nothing, events_of, is_commit, same_rest,
-    same_result
+    Outcome, Services, answer_is_no_commit, answer_is_silent, asks_platform, events_of, is_commit,
+    same_rest, same_result, silent_shows_nothing
 from Rattle.bare.specs.Lemmas.Unasked use Executes, IsBusy
 from Rattle.x86_processor.specs.Instruction use
     IsAllowed, LinuxMode, MayResume, Progress, Registers, control_state, has_byte, registers_of,
@@ -47,6 +47,7 @@ from RattleThreads.Machine use Phase, Process, Task, code_bytes
 from RattleThreads.Runs use is_advance_of
 from RattleX86Instructions.Cycle use after_fetch
 from X86.Base.Bits use Bits, toNat
+from X86.Base.Size use Size32Down
 use X86.Base.Table
 use X86.Config.Config
 from X86.Cycle use instructionCycle
@@ -65,7 +66,6 @@ from X86.State.Translation use Translation
 use X86.Std.BitVec
 from X86.Std.Fin use Fin
 use X86.Std.Option as O
-from native.Bool use eqb
 from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
 from std.List use List, []
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -91,11 +91,37 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   -- The events of a request to the platform. The machine never replies to the last one.
   abbrev pub shown_by : ThreadId → (asked : PlatformReq) → PlatformReq-Ans asked → List Event
   shown_by id (PlatformReq.portOut port byte) _ =
-      cond (eqb (toNat port.number) uses.exit_port) []
+      cond (uses.ends_at (toNat port.number)) []
         (shown_as id (out_call (toNat port.number) (toNat byte)) (pos 0))
   shown_by id (PlatformReq.portIn port) byte =
       shown_as id (in_call (toNat port.number)) (pos (toNat byte))
   shown_by _ _ _ = []
+
+  -- A step uses ports only a byte at a time, and only a byte to a port that ends the machine ends the
+  -- process.
+  pub data TellsPort : ProcessorEvent → Option Ending → Type 0 where
+    asks_nothing : {event : ProcessorEvent} → asks_platform event ≡ false → TellsPort event none
+    wrote_byte : (port : Bits 16) (byte : Bits 8)
+        → uses.ends_at (toNat port) ≡ false
+        → TellsPort
+            (ProcessorEvent.platform
+              (PlatformReq.portOut (record { number = port; width = Size32Down.b8 }) byte)
+              tt)
+            none
+    read_byte : (port : Bits 16) (byte : Bits 8)
+        → TellsPort
+            (ProcessorEvent.platform
+              (PlatformReq.portIn (record { number = port; width = Size32Down.b8 }))
+              byte)
+            none
+    wrote_last : {how : Ending} (port : Bits 16) (byte : Bits 8)
+        → uses.ends_at (toNat port) ≡ true
+        → uses.Reports how (toNat port) (toNat byte)
+        → TellsPort
+            (ProcessorEvent.platform
+              (PlatformReq.portOut (record { number = port; width = Size32Down.b8 }) byte)
+              tt)
+            (some how)
 
   -- The instruction is over but for its last fence, if it has one.
   pub data IsEnding (r : Regs) : Prog Regs → Type 0 where
@@ -106,7 +132,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     before_port :
         {entry : EntryPoint} {rest : Prog Regs} {has_accessed : Bool} (cpu : Cpu Registers)
         (service : Service)
-        → PortCall setup.host.image uses.exit_port uses.Reports cpu.registers service
+        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
         → AsksFor setup cpu.registers service
         → Holds cpu.bytes (code_bytes setup.host.image)
         → InAttempt setup.chip setup.host.image setup.frame_of code_only cpu cpu.bytes saved false
@@ -127,8 +153,9 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     -- The processor has just sent the byte that ends the machine. This tells what runs after it, if
     -- the machine doesn't end.
     pub record HasLeft (how : Ending) (c : Processor) : Type 0 where
+      pub port : ℕ
       pub code : ℕ
-      pub reports : uses.Reports how code
+      pub reports : uses.Reports how port code
       pub entry : EntryPoint
       pub next : Bits 64
       pub is_status : c.status ≡ Status.running entry (drains (Prog.ret (after_fetch c.regs next)))
@@ -143,7 +170,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   data IsAtPort (registers : Registers) (saved : Regs) : Service → Prog Regs → Type 0 where
     at_out : (next : Bits 64)
         → toNat next ≡ toNat registers.rip + 1
-        → eqb (port_of registers) uses.exit_port ≡ false
+        → uses.ends_at (port_of registers) ≡ false
         → IsAtPort registers saved
             (transfers (out_call (port_of registers) (byte_of registers)))
             (sends (after_fetch saved next))
@@ -155,8 +182,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     at_exit : {how : Ending} (next : Bits 64)
         → toNat next ≡ toNat registers.rip + 1
         → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
-        → eqb (port_of registers) uses.exit_port ≡ true
-        → uses.Reports how (byte_of registers)
+        → uses.ends_at (port_of registers) ≡ true
+        → uses.Reports how (port_of registers) (byte_of registers)
         → IsAtPort registers saved (ends_process how) (sends (after_fetch saved next))
 
   mod _ {cpu : Cpu Registers} {saved : Regs} {rest : Prog Regs} {has_accessed : Bool}
@@ -172,7 +199,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
 
     -- Whatever the port is for, the instruction is near it.
     is_near : {service : Service}
-        → PortCall setup.host.image uses.exit_port uses.Reports cpu.registers service
+        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
         → (asked : PlatformReq) × (next : PlatformReq-Ans asked → Prog Regs) × IsNear inside.attempt
             next Now
           × (saved ≡ inside.attempt.start
@@ -197,7 +224,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
               (at_exit next ends has same_port reports))
 
     never_ends : {service : Service} {r : Regs}
-        → PortCall setup.host.image uses.exit_port uses.Reports cpu.registers service
+        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
         → rest ≢ Prog.ret r
     never_ends call ended =
         let (_, next, near, _) = is_near call in
@@ -205,7 +232,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           (subst (λ it. IsNear inside.attempt next (record Now { rest = it })) ended near)
 
     never_exits : {service : Service} {how : Exit}
-        → PortCall setup.host.image uses.exit_port uses.Reports cpu.registers service
+        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
         → rest ≢ Prog.exit how
     never_exits call left =
         let (_, next, near, _) = is_near call in
@@ -294,7 +321,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           false
           (Prog.ask request later)
           has_accessed)
-        → PortCall setup.host.image uses.exit_port uses.Reports cpu.registers service
+        → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
         → IsAllowed inside.attempt (Prog.ask request later)
           ⊎ (asks_for_port (Prog.ask request later) ≡ true)
     is_allowed_or_port inside call =
@@ -366,7 +393,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
             → IsEnding r it
         ends_so asking = subst (IsEnding r) (same_rest (sym is_status ∙ asking)) ending
 
-    follows_move :
+    abbrev follows_move :
         {task : Task (processor_of setup)} {over : Option Ending} {shown : List Event}
         {advances had_retired commits : Bool} {saved : Regs} {status : Status} {memory : Memory ℕ}
         (Ends : Ending → Type 0) (has_retired : Bool)
@@ -395,15 +422,38 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         }
 
     abbrev Next :
-        List Event
-        → (had_retired commits : Bool) {core : Fin (count_of setup)}
-          (around : Surroundings setup core)
+        ProcessorEvent
+        → (had_retired : Bool) {core : Fin (count_of setup)} (around : Surroundings setup core)
         → Processor
         → Memory ℕ
         → Type 0
-    Next shown had_retired commits around =
-        Outcome around {seat = seat} {now = now} {id = id} ServesPort (HasLeft around) shown
-          had_retired commits
+    Next event had_retired around =
+        Outcome around {seat = seat} {now = now} {id = id} ServesPort (HasLeft around)
+          (TellsPort event) (events_of shown_by id event) had_retired (is_commit event)
+
+    concludes :
+        {event : ProcessorEvent} {had_retired commits : Bool} {shown : List Event}
+        {over : Option Ending} {core : Fin (count_of setup)} (around : Surroundings setup core)
+        {after : Processor} {memory : Memory ℕ}
+        → events_of shown_by id event ≡ shown
+        → is_commit event ≡ commits
+        → (follows : Follows setup ServesPort seat now id shown
+            (λ how. HasLeft around how after)
+            had_retired commits after.regs after.status memory)
+        → follows.later.ended ≡ over
+        → TellsPort event over
+        → around.HasTables memory.contents
+        → (follows.later.ended ≡ none
+            → HasControl setup after.regs × around.IsCalm after.mmu after.readAhead after.apic)
+        → Next event had_retired around after memory
+    concludes {event} around shows same_commit follows has_ended tells tables calm =
+        rw (shows, same_commit)
+          (record {
+            follows = follows;
+            tells = subst⁻¹ (TellsPort event) has_ended tells;
+            has_tables = tables;
+            goes_on = calm;
+          })
 
     mod _ {core : Fin (count_of setup)} (around : Surroundings setup core) {c : Processor}
         (tables : around.HasTables real.contents) (kept : HasControl setup c.regs)
@@ -447,69 +497,58 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           → IsAtPort (registers_with resumes c.regs.user) c.regs service (Prog.ask request later)
           → Answers request answer event after
           → Accesses setup slot event real memory
-          → Next
-              (events_of shown_by id event)
-              false
-              (is_commit event)
-              around
-              (answered entry request event after (later answer))
-              memory
+          → Next event false around (answered entry request event after (later answer)) memory
       unfolding ProcessorEvent-access ProcessorEvent-isWalkUpdate
       uses_port entry is_task asks (at_out next ends other) Processor-Answer.platform same =
           let r = after_fetch c.regs next in
           let called =
             makes_call setup now id tied.is_running is_task "outb" _ uses.out_row (pos 0) asks
               uses.has_out (λ trace. uses.allows_out trace _ _) refl in
-          record {
-            follows = rw other (
-                follows_move (λ how. HasLeft around how _) true called (same_matches same)
-                  (λ _. IsDoing.in_service (
-                    after_port r _ _ (fetch_keeps_control setup c.regs kept next)
-                      (uses.resumes_out _ next ends) has_yet_to_drain))
-                  (λ how never. absurd (none-ne-some how never)) (λ _. refl)
-                  λ never. absurd (false≢true never));
-            has_tables = same_tables same;
-            goes_on = λ _. (kept, stays_calm _);
-          }
+          concludes around (rw other refl) refl
+            (follows_move (λ how. HasLeft around how _) true called (same_matches same)
+              (λ _. IsDoing.in_service (
+                after_port r _ _ (fetch_keeps_control setup c.regs kept next)
+                  (uses.resumes_out _ next ends) has_yet_to_drain))
+              (λ how never. absurd (none-ne-some how never)) (λ _. refl)
+              λ never. absurd (false≢true never))
+            called.has_ended (TellsPort.wrote_byte _ _ other) (same_tables same)
+            λ _. (kept, stays_calm _)
       uses_port entry is_task asks (at_in next ends) (Processor-Answer.platform {a = byte}) same =
           let r = after_fetch c.regs next in
           let called =
             makes_call setup now id tied.is_running is_task "inb" _ uses.in_row (pos (toNat byte))
               asks uses.has_in (λ trace. uses.allows_in trace _ byte) (byte_fits byte) in
-          record {
-            follows =
-                follows_move (λ how. HasLeft around how _) true called (same_matches same)
-                  (λ _. IsDoing.in_service (
-                    after_port (with_byte r byte) _ _
-                      (byte_keeps_control setup r (fetch_keeps_control setup c.regs kept next) byte)
-                      (uses.resumes_in _ next byte ends) has_drained))
-                  (λ how never. absurd (none-ne-some how never)) (λ _. refl)
-                  λ never. absurd (false≢true never);
-            has_tables = same_tables same;
-            goes_on = λ _. (kept, stays_calm _);
-          }
+          concludes around refl refl
+            (follows_move (λ how. HasLeft around how _) true called (same_matches same)
+              (λ _. IsDoing.in_service (
+                after_port (with_byte r byte) _ _
+                  (byte_keeps_control setup r (fetch_keeps_control setup c.regs kept next) byte)
+                  (uses.resumes_in _ next byte ends) has_drained))
+              (λ how never. absurd (none-ne-some how never)) (λ _. refl)
+              λ never. absurd (false≢true never))
+            called.has_ended (TellsPort.read_byte _ byte) (same_tables same)
+            λ _. (kept, stays_calm _)
       uses_port entry is_task asks (at_exit next ends was_out is_exit reports)
             Processor-Answer.platform same =
-          record {
-            follows = rw is_exit (
-                follows_move (λ how. HasLeft around how _) true
-                  (makes_exit setup now id tied.is_running is_task _ asks) (same_matches same)
-                  (λ never. absurd (none-ne-some _ (sym never)))
-                  (λ how over. record {
-                    code = _;
-                    reports = subst (λ it. uses.Reports it _) (same_some over) reports;
-                    entry = entry;
-                    next = next;
-                    is_status = refl;
-                    is_next = ends;
-                    was_out = was_out;
-                    has_control = kept;
-                    is_calm = stays_calm _;
-                  })
-                  (λ _. refl) λ never. absurd (false≢true never));
-            has_tables = same_tables same;
-            goes_on = λ _. (kept, stays_calm _);
-          }
+          let ending = makes_exit setup now id tied.is_running is_task _ asks in
+          concludes around (rw is_exit refl) refl
+            (follows_move (λ how. HasLeft around how _) true ending (same_matches same)
+              (λ never. absurd (none-ne-some _ (sym never)))
+              (λ how over. record {
+                port = _;
+                code = _;
+                reports = subst (λ it. uses.Reports it _ _) (same_some over) reports;
+                entry = entry;
+                next = next;
+                is_status = refl;
+                is_next = ends;
+                was_out = was_out;
+                has_control = kept;
+                is_calm = stays_calm _;
+              })
+              (λ _. refl) λ never. absurd (false≢true never))
+            ending.has_ended (TellsPort.wrote_last _ _ is_exit reports) (same_tables same)
+            λ _. (kept, stays_calm _)
 
       -- ## The steps before the port and after it
 
@@ -517,7 +556,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           {cpu : Cpu Registers} {service : Service} {request : Req}
           {later : Req-Ans request → Prog Regs} {has_accessed : Bool} {answer : Req-Ans request}
           {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ} (entry : EntryPoint)
-          → PortCall setup.host.image uses.exit_port uses.Reports cpu.registers service
+          → PortCall setup.host.image uses.ends_at uses.Reports cpu.registers service
           → AsksFor setup cpu.registers service
           → Holds cpu.bytes (code_bytes setup.host.image)
           → now.tasks id ≡ Task.ready cpu.registers
@@ -527,13 +566,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
               has_accessed)
           → Answers request answer event after
           → Accesses setup slot event real memory
-          → Next
-              (events_of shown_by id event)
-              false
-              (is_commit event)
-              around
-              (answered entry request event after (later answer))
-              memory
+          → Next event false around (answered entry request event after (later answer)) memory
       gets_nearer {cpu} {service} {request} {later} {answer} {event} {after} {memory} entry call
             asks has_image is_task inside answers same =
           let (asked, next, near, at_port) = is_near inside call in
@@ -543,33 +576,29 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
                 let ((action, effect, _, matches), still_calm, still_tables) =
                   answer_is_matched tied around tables later kept calm answers same why in
                 let (silent, same_regs) = quiet.does_nothing effect in
-                record {
-                  follows =
-                      rw (answer_shows_nothing tied shown_by later answers why,
-                          answer_is_no_commit answers)
-                        (follows_move
-                          (λ how.
-                            HasLeft around how (answered entry request event after (later answer)))
-                          false (waits setup now id tied.is_running is_task)
+                let silent_step = answer_is_silent tied later answers why in
+                let waited = waits setup now id tied.is_running is_task in
+                concludes around (silent_shows_nothing shown_by id event silent_step)
+                  (answer_is_no_commit answers)
+                  (follows_move
+                    (λ how. HasLeft around how (answered entry request event after (later answer)))
+                    false waited
+                    (subst
+                      (λ it.
+                        MemoryMatches (pages_in setup) seat memory (after_action now.memory id it))
+                      silent matches)
+                    (λ _. IsDoing.in_service (
+                      before_port cpu service call asks has_image (
+                        attempt_continues tied.are_valid (code_has_rights tied.are_valid) inside
                           (subst
-                            (λ it.
-                              MemoryMatches (pages_in setup) seat memory
-                                (after_action now.memory id it))
-                            silent matches)
-                          (λ _. IsDoing.in_service (
-                            before_port cpu service call asks has_image (
-                              attempt_continues tied.are_valid (code_has_rights tied.are_valid)
-                                inside
-                                (subst
-                                  (Effect setup.chip (pages_in setup) false c.regs request answer
-                                    after.regs)
-                                  silent effect)
-                                quiet.is_allowed has_image λ _ _ never. cc never)))
-                          (λ how never. absurd (none-ne-some how never))
-                          (λ never. absurd (false≢true never)) λ never. absurd (false≢true never));
-                  has_tables = still_tables;
-                  goes_on = λ _. (subst⁻¹ (HasControl setup) same_regs kept, still_calm);
-                }
+                            (Effect setup.chip (pages_in setup) false c.regs request answer
+                              after.regs)
+                            silent effect)
+                          quiet.is_allowed has_image λ _ _ never. cc never)))
+                    (λ how never. absurd (none-ne-some how never))
+                    (λ never. absurd (false≢true never)) λ never. absurd (false≢true never))
+                  waited.has_ended (TellsPort.asks_nothing silent_step) still_tables
+                  λ _. (subst⁻¹ (HasControl setup) same_regs kept, still_calm)
             | inr (same_saved, same_rest) ↦
                 uses_port entry (is_task ∙ ap Task.ready (sym (starts_with inside same_saved)))
                   (subst (λ it. AsksFor setup it service) (sym (starts_with inside same_saved))
@@ -600,13 +629,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           → IsEnding r (Prog.ask request later)
           → Answers request answer event after
           → Accesses setup slot event real memory
-          → Next
-              (events_of shown_by id event)
-              true
-              (is_commit event)
-              around
-              (answered entry request event after (later answer))
-              memory
+          → Next event true around (answered entry request event after (later answer)) memory
       unfolding ProcessorEvent-access ProcessorEvent-isWalkUpdate changed_by
       drains_late {r} {registers} {service} {memory} entry control resumes is_task has_yet_to_drain
             Processor-Answer.fence served =
@@ -619,6 +642,10 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
                     IsDoing.in_service (after_port r registers service control resumes has_drained))
                   (λ how never. absurd (none-ne-some how never)) (λ _. refl)
                   λ never. absurd (false≢true never);
+            tells =
+                subst⁻¹ (TellsPort (ProcessorEvent.memory _))
+                  (waits setup now id tied.is_running is_task).has_ended
+                  (TellsPort.asks_nothing refl);
             has_tables =
                 around.keeps_tables real.contents memory.contents
                   (λ it _. contents_outside served it λ never. elim never [ ]) tables;
@@ -633,13 +660,21 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           → now.tasks id ≡ Task.in_kernel registers service (Phase.answered result)
           → IsEnding r (Prog.ret last)
           → real ≡ memory
-          → Next [] true true around (record c { regs = last; status = Status.ready }) memory
+          → Next
+              (ProcessorEvent.commit entry last)
+              true around
+              (record c { regs = last; status = Status.ready })
+              memory
       retires_late entry control resumes is_task has_drained same = record {
         follows =
             follows_move (λ how. HasLeft around how _) false
               (returns setup now id tied.is_running is_task resumes) (same_matches same)
               (λ _. IsDoing.is_between λ set. set) (λ how never. absurd (none-ne-some how never))
               (λ never. absurd (false≢true never)) λ _. (refl, refl);
+        tells =
+            subst⁻¹ (TellsPort (ProcessorEvent.commit entry _))
+              (returns setup now id tied.is_running is_task resumes).has_ended
+              (TellsPort.asks_nothing refl);
         has_tables = same_tables same;
         goes_on = λ _. (control, calm);
       }
@@ -652,7 +687,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           → ServesPort c.regs status task had_retired
           → Executes setup core c event after
           → Accesses setup slot event real memory
-          → Next (events_of shown_by id event) had_retired (is_commit event) around after memory
+          → Next event had_retired around after memory
       unfolding ProcessorEvent-access
       follows_port is_status _ (before_port _ _ _ _ _ _) (Executes.begins ready) _ =
           absurd (cc only (is_status, ready))
@@ -690,6 +725,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   port_services {core} around = record {
     IsServing = ServesPort;
     shown_by = shown_by;
+    Tells = TellsPort;
+    tells_nothing = λ _. TellsPort.asks_nothing;
     IsOver = HasLeft around;
     begins =
         λ tied kept may is_task service asks. starts_port tied core kept may is_task service asks;

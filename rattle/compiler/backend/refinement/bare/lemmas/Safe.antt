@@ -4,7 +4,8 @@
 -- What the machine does in finitely many steps, the process has done.
 
 from Prim.Native.Nat use ℕ
-from Rattle.bare.specs.Lemmas.Machine use HasEnded, HasFollowed, IsRunning, IsUp, is_trap, shown_in
+from Rattle.bare.specs.Lemmas.Machine use
+    AllGoOn, EndsLast, HasEnded, HasFollowed, IsRunning, IsUp, TellsOf, is_trap, shown_in
 from Rattle.bare.specs.Lemmas.Moves use busy_at
 from Rattle.bare.specs.Lemmas.Relation use processor_of
 from Rattle.bare.specs.Lemmas.Runs use Next, Running, Stage, Step, next
@@ -110,6 +111,7 @@ mod _ {setup : Setup} (run : Running setup) where
         {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
         (reaches : Reaches old labels after)
         → reaches.new.now.ended ≡ none
+        → AllGoOn run.cores run.seat labels
         → ((core : Fin (count_of setup)) → IsUp (Table.get after.processors core))
         → Goes old labels after
     ended :
@@ -117,6 +119,7 @@ mod _ {setup : Setup} (run : Running setup) where
         {how : Ending} (reaches : Reaches old early there)
         → reaches.new.now.ended ≡ some how
         → HasEnded run.cores run.seat there reaches.new.now how
+        → EndsLast run.cores run.seat how early
         → Lts.Steps (Step setup) there late after
         → Goes old (early ++ late) after
 
@@ -175,17 +178,33 @@ mod _ {setup : Setup} (run : Running setup) where
     is_quiet = quiet_append early late first.is_quiet more.is_quiet;
   }
 
+  with_first : (first : Label (count_of setup)) {labels : List (Label (count_of setup))}
+      → TellsOf run.cores run.seat first none
+      → AllGoOn run.cores run.seat labels
+      → AllGoOn run.cores run.seat (first ∷ labels)
+  with_first _ goes_on _ _ ◌∈◌.head = goes_on
+  with_first _ _ all label (◌∈◌.tail listed) = all label listed
+
+  later_ends :
+      {how : Ending} (first : Label (count_of setup)) {labels : List (Label (count_of setup))}
+      → TellsOf run.cores run.seat first none
+      → EndsLast run.cores run.seat how labels
+      → EndsLast run.cores run.seat how (first ∷ labels)
+  later_ends first goes_on (EndsLast.ends_last before last all tells) =
+      EndsLast.ends_last (first ∷ before) last (with_first first goes_on all) tells
+
   joined :
       {machine there after : X86Machine (count_of setup)} {old : Stage run machine}
-      {early late : List (Label (count_of setup))} (first : Reaches old early there)
+      {one : Label (count_of setup)} {late : List (Label (count_of setup))}
+      (first : Reaches old [ one ] there)
+      → TellsOf run.cores run.seat one none
       → Goes first.new late after
-      → Goes old (early ++ late) after
+      → Goes old (one ∷ late) after
   unfolding both
-  joined first (Goes.runs_on reaches still up) = Goes.runs_on (both first reaches) still up
-  joined {machine} {after} {old} {early} first
-        (Goes.ended {early = more} {late} reaches over left rest) =
-      subst (λ labels. Goes {machine = machine} old labels after) (append_assoc early more late)
-        (Goes.ended (both first reaches) over left rest)
+  joined {one} first goes_on (Goes.runs_on reaches still all up) =
+      Goes.runs_on (both first reaches) still (with_first one goes_on all) up
+  joined {one} first goes_on (Goes.ended reaches over left last rest) =
+      Goes.ended (both first reaches) over left (later_ends one goes_on last) rest
 
   only_one :
       (one : Label (count_of setup)) → is_trap run.cores run.seat one ≡ false → never_traps [ one ]
@@ -205,7 +224,7 @@ mod _ {setup : Setup} (run : Running setup) where
           shows = sym (append-nil old.now.trace);
           is_quiet = λ _ never. elim never [ ];
         })
-        goes_on (all_up old goes_on)
+        goes_on (λ _ never. elim never [ ]) (all_up old goes_on)
   goes {machine} {after} old goes_on (Lts.Steps.cons {t} {l} {ls} step rest) =
       let went = next run step old in
       let (it, _, is_later, _) = went.if_running goes_on in
@@ -217,9 +236,17 @@ mod _ {setup : Setup} (run : Running setup) where
             ∙ ap (old.now.trace ++◌) (sym (append-nil (shown_in run.cores run.seat l)));
         is_quiet = only_one l it.never_traps;
       } in
-      by_option went.new.now.ended (λ still. joined first (goes went.new still rest))
+      by_option went.new.now.ended
+        (λ still.
+          joined first
+            (subst (TellsOf run.cores run.seat l) (ap (λ now. now.ended) (sym is_later) ∙ still)
+              it.tells)
+            (goes went.new still rest))
         λ how over.
           Goes.ended first over
             (subst⁻¹ (λ now. HasEnded run.cores run.seat t now how) is_later
               (it.when_ended how (ap (λ now. now.ended) (sym is_later) ∙ over)))
+            (EndsLast.ends_last [] l (λ _ never. elim never [ ])
+              (subst (TellsOf run.cores run.seat l) (ap (λ now. now.ended) (sym is_later) ∙ over)
+                it.tells))
             rest
