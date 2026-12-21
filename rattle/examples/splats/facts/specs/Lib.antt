@@ -32,3 +32,6 @@ pub mod Estimates
 
 -- The clamp's limit and a ratio of faithful rows, as f64 code finds them.
 pub mod Limits
+
+-- Float steps that don't round: min, max and the clamp.
+pub mod Steps

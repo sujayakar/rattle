@@ -1,0 +1,49 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Float steps that don't round: a choice, min, max and the projection's clamp. Plain's proofs had
+-- them first (Develop); fast's `project` clamps the same way.
+
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.lemmas.specs.Floats use IsFinite, lt_false, lt_true, real
+from Rattle.lemmas.specs.Prelude use
+    Bool, Float, cond, false, fin, is_nan, lt, max, max-eq_left, max-eq_right, min, min-eq_left,
+    min-eq_right, refl, sym, true, ℝ, ℝ_field, ≤_of_not-≤, 𝟘, ◌||◌, ◌≡◌, ◌≤◌
+from Rattle.model.specs.Space use clamp, neg
+from Rattle.facts.specs.Box use clamp_code
+
+pub record Is (a : Float) (x : ℝ) : Type 1 where
+  pub 0 : IsFinite a
+  pub 1 : real a ≡ x
+
+Is-choice : (test : Bool) (a b : Float) {x : ℝ}
+    → IsFinite a
+    → IsFinite b
+    → (test ≡ true → x ≡ real a)
+    → (test ≡ false → x ≡ real b)
+    → Is (cond (test || is_nan b) a b) x
+Is-choice true a b finite _ first _ = (finite, sym (first refl))
+Is-choice false a (fin _ _ _) _ _ _ second = (tt, sym (second refl))
+Is-choice false a _ _ never _ _ = absurd never
+
+mod _ {a b c : Float} {x y : ℝ} where
+  pub Is-max : c ≡ greatest a b → Is a x → Is b y → Is c (max x y)
+  Is-max is h k =
+      rw (is, ← h.1, ← k.1)
+        (Is-choice (lt b a) a b h.0 k.0
+          (λ test. max-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true b a k.0 h.0 test)))
+          λ test. max-eq_right ℝ _ _ (lt_false b a k.0 h.0 test))
+
+  pub Is-min : c ≡ least a b → Is a x → Is b y → Is c (min x y)
+  Is-min is h k =
+      rw (is, ← h.1, ← k.1)
+        (Is-choice (lt a b) a b h.0 k.0
+          (λ test. min-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true a b h.0 k.0 test)))
+          λ test. min-eq_right ℝ _ _ (lt_false a b h.0 k.0 test))
+
+-- The projection's `u.min(l).max(-l)`: the spec's clamp of what u and l stand for, when l ≥ 0.
+pub Is-clamp : {u l n m c : Float} {x y : ℝ} → 𝟘 ≤ y → m ≡ least u l → c ≡ greatest m n
+    → Is u x → Is l y → Is n (neg y) → Is c (clamp (neg y) y x)
+Is-clamp {x = x} {y = y} sy im ic hu hl hn =
+    rw (← clamp_code y x sy) (Is-max ic (Is-min im hu hl) hn)
+

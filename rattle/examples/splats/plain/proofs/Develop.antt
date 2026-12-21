@@ -27,43 +27,7 @@ from Rattle.plain.specs.Refines use ε
 from RattleIeee.Bits use of_bits
 from reals.Field.Size use ≡_stable, ≤_cases, ≤±-sub_comm, ≤±-sub_self, ≤±_of_abs-≤
 from reals.Field.Strict use clamp as strict_clamp, clamp_lipschitz
-
--- ---- Steps that don't round, copied from the ray tracer's `plain/proofs/Steps.antt`
-
-pub record Is (a : Float) (x : ℝ) : Type 1 where
-  pub 0 : IsFinite a
-  pub 1 : real a ≡ x
-
-Is-choice : (test : Bool) (a b : Float) {x : ℝ}
-    → IsFinite a
-    → IsFinite b
-    → (test ≡ true → x ≡ real a)
-    → (test ≡ false → x ≡ real b)
-    → Is (cond (test || is_nan b) a b) x
-Is-choice true a b finite _ first _ = (finite, sym (first refl))
-Is-choice false a (fin _ _ _) _ _ _ second = (tt, sym (second refl))
-Is-choice false a _ _ never _ _ = absurd never
-
-mod _ {a b c : Float} {x y : ℝ} where
-  pub Is-max : c ≡ greatest a b → Is a x → Is b y → Is c (max x y)
-  Is-max is h k =
-      rw (is, ← h.1, ← k.1)
-        (Is-choice (lt b a) a b h.0 k.0
-          (λ test. max-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true b a k.0 h.0 test)))
-          λ test. max-eq_right ℝ _ _ (lt_false b a k.0 h.0 test))
-
-  pub Is-min : c ≡ least a b → Is a x → Is b y → Is c (min x y)
-  Is-min is h k =
-      rw (is, ← h.1, ← k.1)
-        (Is-choice (lt a b) a b h.0 k.0
-          (λ test. min-eq_left ℝ _ _ (≤_of_not-≤ _ _ (lt_true a b h.0 k.0 test)))
-          λ test. min-eq_right ℝ _ _ (lt_false a b h.0 k.0 test))
-
--- The projection's `u.min(l).max(-l)`: the spec's clamp of what u and l stand for, when l ≥ 0.
-pub Is-clamp : {u l n m c : Float} {x y : ℝ} → 𝟘 ≤ y → m ≡ least u l → c ≡ greatest m n
-    → Is u x → Is l y → Is n (neg y) → Is c (clamp (neg y) y x)
-Is-clamp {x = x} {y = y} sy im ic hu hl hn =
-    rw (← clamp_code y x sy) (Is-max ic (Is-min im hu hl) hn)
+pub from Rattle.facts.specs.Steps use Is, Is-max, Is-min, Is-clamp
 
 -- ---- The clamp
 
