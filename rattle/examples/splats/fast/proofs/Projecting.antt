@@ -858,3 +858,44 @@ mod _ where
   rows_squares a b A B E e0 h1 h2 h3 h4 h5 h6 =
       linear (≤±-mul _ _ _ _ h1 h1 & ≤±-mul _ _ _ _ h2 h2 & ≤±-mul _ _ _ _ h3 h3
         & ≤±-mul _ _ _ _ h4 h4 & ≤±-mul _ _ _ _ h5 h5 & ≤±-mul _ _ _ _ h6 h6 & e0 ✕ e0) (reify atom)
+
+  -- u = mx k as `project` finds it (as in `centre_real`), in the form `clamp_real` takes: within
+  -- 7 ulps of 1 + |U|, U = Mx / Mz.
+  pub u_real : (Mx Mz K U mx mz k' kc uc : ℝ)
+      → bit 3 ≤ Mz → bit 3 ≤ mz → K * Mz ≡ 𝟙 → U * Mz ≡ Mx → mz * k' ≡ 𝟙
+      → abs Mx ≤ whole 28672
+      → mx - Mx ≤± abs Mx * bit 53 + bit 78
+      → mz - Mz ≤± Mz * bit 53 + bit 78
+      → kc - k' ≤± bit 53 * (abs k' + bit 70)
+      → uc - mx * kc ≤± bit 53 * (abs (mx * kc) + bit 70)
+      → uc - U ≤± whole 7 * bit 53 * (𝟙 + abs U)
+  u_real Mx Mz K U mx mz k' kc uc z0 z1 kz uz kz' ax ex ez ek eu =
+      let a = abs Mx in
+      let K0 : 𝟘 ≤ K = linear (multiple K (of_≡ kz) & square K & square K ✕ z0) (reify atom) in
+      let K1 : K ≤ whole 8 = linear (of_≡ kz & K0 ✕ z0) (reify atom) in
+      let k0 : 𝟘 ≤ k' = linear (multiple k' (of_≡ kz') & square k' & square k' ✕ z1) (reify atom) in
+      let k1 : k' ≤ whole 8 = linear (of_≡ kz' & k0 ✕ z1) (reify atom) in
+      let kk0 : 𝟘 ≤ k' * K = linear (k0 ✕ K0) (reify atom) in
+      let kk1 : k' * K ≤ whole 64 = linear (k1 ✕ K0 & K1) (reify atom) in
+      let dz : k' * K * (mz - Mz) ≤± k' * K * (Mz * bit 53 + bit 78) = ≤±-mul _ _ _ _ (≤±_self _ kk0) ez in
+      let dk : k' - K ≤± k' * bit 53 + k' * K * bit 78 =
+        linear (dz & multiple k' (of_≡ kz) & multiple K (of_≡ kz')) (reify atom) in
+      let ak : abs k' ≤ k' = abs-≤ _ _ (≤±_self _ k0) in
+      let Ek : kc - K ≤± whole 3 * bit 53 * K + bit 70 = linear (dk & ek & ak & kk1 & kk0 & K0 & k0) (reify atom) in
+      let Mxa : Mx ≤± a = ≤±-abs Mx in
+      let a0 : 𝟘 ≤ a = linear (Mxa) (reify atom) in
+      let mxb : mx ≤± a * (𝟙 + bit 53) + bit 78 = linear (Mxa & ex) (reify atom) in
+      let kcb : kc ≤± K * (𝟙 + whole 3 * bit 53) + bit 70 = linear (Ek & K0) (reify atom) in
+      let P1 = ≤±-mul _ _ _ _ mxb kcb in
+      let amk : abs (mx * kc) ≤ (a * (𝟙 + bit 53) + bit 78) * (K * (𝟙 + whole 3 * bit 53) + bit 70) = abs-≤ _ _ P1 in
+      let P2 = ≤±-mul _ _ _ _ ex kcb in
+      let P3 = ≤±-mul _ _ _ _ Mxa Ek in
+      let Ueq : U ≡ Mx * K = to_≡ (linear (multiple U (of_≡ kz) & multiple K (of_≡ uz)) (reify atom)) in
+      let aK0 : 𝟘 ≤ a * K = linear (a0 ✕ K0) (reify atom) in
+      let Eu : uc - U ≤± whole 6 * bit 53 * (a * K) + bit 54 =
+        linear (eu & amk & P2 & P3 & of_≡ Ueq & ax & K1 & K0 & a0 & aK0 & a0 ✕ K0) (reify atom) in
+      let M0 : 𝟘 ≤ Mz = linear z0 (reify atom) in
+      let up : K * a ≤ abs (K * Mx) = abs_scaled K Mz Mx K0 M0 kz in
+      let same : K * Mx ≡ U = to_≡ (linear (of_≡ Ueq) (reify atom)) in
+      let aU : K * a ≤ abs U = linear (up & of_≡ (ap abs same)) (reify atom) in
+      linear (Eu & aU & aK0) (reify atom)
