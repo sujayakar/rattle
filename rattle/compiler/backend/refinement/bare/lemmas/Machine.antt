@@ -27,7 +27,9 @@ from X86.Isa use x86Isa
 from X86.Machine.Label use Label
 from X86.Machine.Machine use X86Machine
 from X86.Machine.Memory use Agent, MemEvent, Memory
+from X86.Machine.Outcome use Outcome, Processor-outcome
 from X86.Machine.Processor use Processor, ProcessorEvent, ProcessorEvent-access
+from X86.Machine.Prog use Unmodelled
 from X86.Machine.Step use Processor-Step
 from X86.Machine.Timers use Apic-pulse
 from X86.Proofs.Basics use get_set_other, get_set_same
@@ -49,10 +51,16 @@ abbrev pub asks_platform : ProcessorEvent → Bool
 asks_platform (ProcessorEvent.platform _ _) = true
 asks_platform _ = false
 
+-- The model covers what the processor does next, and it has not shut down.
+pub record IsUp (c : Processor) : Type 0 where
+  pub is_modeled : (reason : Unmodelled) → Processor-outcome c ≢ Outcome.stuck reason
+  pub never_shuts : Processor-outcome c ≢ Outcome.shutdown
+
 -- What the processors that run no task do, such as those that have yet to start.
 pub record Idling {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
     : Type 1 where
   pub IsIdle : Processor → Type 0
+  pub is_up : {c : Processor} → IsIdle c → IsUp c
   pub is_silent : {c : Processor} {event : ProcessorEvent} {after : Processor}
       → IsIdle c
       → Processor-Step x86Isa setup.chip.config.cfg.profile

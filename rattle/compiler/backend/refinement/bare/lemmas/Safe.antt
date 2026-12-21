@@ -1,0 +1,225 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the machine does in finitely many steps, the process has done.
+
+from Prim.Native.Nat use ℕ
+from Rattle.bare.specs.Lemmas.Machine use HasEnded, HasFollowed, IsRunning, IsUp, is_trap, shown_in
+from Rattle.bare.specs.Lemmas.Moves use busy_at
+from Rattle.bare.specs.Lemmas.Relation use processor_of
+from Rattle.bare.specs.Lemmas.Runs use Next, Running, Stage, Step, next
+from Rattle.bare.specs.Lemmas.Setting use Setup, count_of
+from Rattle.bare.specs.Lemmas.Unasked use IsBusy
+from RattleBehavior.Behavior use Status as Ending
+from RattleDenotation.Platform use Event
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Proofs.Solo.Systems use by_option
+use X86.Base.Lts
+use X86.Base.Table
+from X86.Init use ◌∈◌
+from X86.Machine.Label use Label
+from X86.Machine.Machine use X86Machine
+from X86.Machine.Outcome use Machine-outcome, Machine-quiescent, Outcome, Processor-outcome, join
+from X86.Machine.Processor use Processor, Status
+from X86.Machine.Prog use Exit, Prog, Stop, Unmodelled
+use X86.Std.Fin
+from X86.Std.Fin use Fin
+use X86.Std.List as L
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## A machine whose processors are up is up
+
+busy_is_up : (c : Processor)
+    → ((stop : Stop) → c.status ≢ Status.stopped stop)
+    → ((entry : _) (how : Exit) → c.status ≢ Status.running entry (Prog.exit how))
+    → Processor-outcome c ≡ Outcome.running
+unfolding Processor-outcome
+busy_is_up c never_stops never_exits = by_status c.status refl
+  where
+    by_status : (status : Status) → c.status ≡ status → Processor-outcome c ≡ Outcome.running
+    by_status Status.ready same = rw same refl
+    by_status (Status.running entry (Prog.exit how)) same = absurd (never_exits entry how same)
+    by_status (Status.running _ (Prog.ask _ _)) same = rw same refl
+    by_status (Status.running _ (Prog.ret _)) same = rw same refl
+    by_status (Status.stopped stop) same = absurd (never_stops stop same)
+
+join_is_up : (one rest : Outcome)
+    → one ≢ Outcome.shutdown
+    → rest ≢ Outcome.shutdown
+    → join one rest ≢ Outcome.shutdown
+unfolding join
+join_is_up Outcome.running Outcome.running _ _ same = cc only same
+join_is_up Outcome.running Outcome.halted _ _ same = cc only same
+join_is_up Outcome.running Outcome.shutdown _ up _ = up refl
+join_is_up Outcome.running (Outcome.stuck _) _ _ same = cc only same
+join_is_up Outcome.halted Outcome.running _ _ same = cc only same
+join_is_up Outcome.halted Outcome.halted _ _ same = cc only same
+join_is_up Outcome.halted Outcome.shutdown _ up _ = up refl
+join_is_up Outcome.halted (Outcome.stuck _) _ _ same = cc only same
+join_is_up Outcome.shutdown _ up _ _ = up refl
+join_is_up (Outcome.stuck _) _ _ _ same = cc only same
+
+pub machine_is_up : {n : ℕ} (s : X86Machine n)
+    → ((core : Fin n) → IsUp (Table.get s.processors core))
+    → Machine-outcome s ≢ Outcome.shutdown
+unfolding Machine-outcome
+machine_is_up {n} s up = all_up (L.finRange n)
+  where
+    last : Bool → Outcome
+    last quiet = cond quiet Outcome.halted Outcome.running
+
+    last_is_up : (quiet : Bool) → last quiet ≢ Outcome.shutdown
+    last_is_up false same = cc only same
+    last_is_up true same = cc only same
+
+    all_up : (cores : List (Fin n))
+        → L.foldr
+            (λ i rest. join (Processor-outcome (Table.get s.processors i)) rest)
+            (last (Machine-quiescent s))
+            cores
+          ≢ Outcome.shutdown
+    all_up [] = last_is_up (Machine-quiescent s)
+    all_up (core ∷ cores) = join_is_up _ _ (up core).never_shuts (all_up cores)
+
+-- ## The run
+
+mod _ {setup : Setup} (run : Running setup) where
+  -- What the steps show of the platform.
+  abbrev pub shown_along : List (Label (count_of setup)) → List Event
+  shown_along [] = []
+  shown_along (label ∷ labels) = shown_in run.cores run.seat label ++ shown_along labels
+
+  abbrev pub never_traps : List (Label (count_of setup)) → Type 0
+  never_traps labels =
+      (label : Label (count_of setup)) → label ∈ labels → is_trap run.cores run.seat label ≡ false
+
+  pub record Reaches {machine : X86Machine (count_of setup)} (old : Stage run machine)
+      (labels : List (Label (count_of setup))) (after : X86Machine (count_of setup)) : Type 0 where
+    pub new : Stage run after
+    pub shows : new.now.trace ≡ old.now.trace ++ shown_along labels
+    pub is_quiet : never_traps labels
+
+  -- The process runs on, or its end is why it no longer says what the machine does.
+  pub data Goes {machine : X86Machine (count_of setup)} (old : Stage run machine)
+      : List (Label (count_of setup)) → X86Machine (count_of setup) → Type 0 where
+    runs_on :
+        {labels : List (Label (count_of setup))} {after : X86Machine (count_of setup)}
+        (reaches : Reaches old labels after)
+        → reaches.new.now.ended ≡ none
+        → ((core : Fin (count_of setup)) → IsUp (Table.get after.processors core))
+        → Goes old labels after
+    ended :
+        {early late : List (Label (count_of setup))} {there after : X86Machine (count_of setup)}
+        {how : Ending} (reaches : Reaches old early there)
+        → reaches.new.now.ended ≡ some how
+        → HasEnded run.cores run.seat there reaches.new.now how
+        → Lts.Steps (Step setup) there late after
+        → Goes old (early ++ late) after
+
+  pub all_up : {machine : X86Machine (count_of setup)} (stage : Stage run machine)
+      → stage.now.ended ≡ none
+      → (core : Fin (count_of setup)) → IsUp (Table.get machine.processors core)
+  all_up {machine} stage goes_on core =
+      by_option (run.seat core.val)
+        (λ free. (run.cores.idling core).is_up (
+          subst
+            (λ it.
+              Rattle.bare.specs.Lemmas.Machine.CoreIs run.cores run.seat core it
+                (Table.get machine.processors core) stage.now (stage.has_retired core))
+            free ((stage.runs goes_on).each core)))
+        λ id here.
+          let busy =
+            busy_at (stage.runs goes_on) run.are_valid goes_on
+              (run.is_sound stage.labels stage.now stage.reached goes_on) core id here in
+          let up =
+            busy_is_up (Table.get machine.processors core) busy.never_stops
+              λ _ _. busy.never_exits in
+          record {
+            is_modeled = λ _ same. cc only (up, same);
+            never_shuts = λ same. cc only (up, same);
+          }
+
+  shown_append : (early late : List (Label (count_of setup)))
+      → shown_along (early ++ late) ≡ shown_along early ++ shown_along late
+  shown_append [] _ = refl
+  shown_append (label ∷ early) late =
+      ap (shown_in run.cores run.seat label ++◌) (shown_append early late)
+      ∙ sym
+          (append_assoc (shown_in run.cores run.seat label) (shown_along early) (shown_along late))
+
+  quiet_append : (early late : List (Label (count_of setup)))
+      → never_traps early
+      → never_traps late
+      → never_traps (early ++ late)
+  quiet_append [] _ _ quiet label listed = quiet label listed
+  quiet_append (_ ∷ _) _ quiet _ label ◌∈◌.head = quiet label ◌∈◌.head
+  quiet_append (_ ∷ early) late quiet more label (◌∈◌.tail listed) =
+      quiet_append early late (λ it there. quiet it (◌∈◌.tail there)) more label listed
+
+  both :
+      {machine there after : X86Machine (count_of setup)} {old : Stage run machine}
+      {early late : List (Label (count_of setup))} (first : Reaches old early there)
+      → Reaches first.new late after
+      → Reaches old (early ++ late) after
+  both {old} {early} {late} first more = record {
+    new = more.new;
+    shows =
+        more.shows
+        ∙ ap (◌++ shown_along late) first.shows
+        ∙ append_assoc old.now.trace (shown_along early) (shown_along late)
+        ∙ ap (old.now.trace ++◌) (sym (shown_append early late));
+    is_quiet = quiet_append early late first.is_quiet more.is_quiet;
+  }
+
+  joined :
+      {machine there after : X86Machine (count_of setup)} {old : Stage run machine}
+      {early late : List (Label (count_of setup))} (first : Reaches old early there)
+      → Goes first.new late after
+      → Goes old (early ++ late) after
+  unfolding both
+  joined first (Goes.runs_on reaches still up) = Goes.runs_on (both first reaches) still up
+  joined {machine} {after} {old} {early} first
+        (Goes.ended {early = more} {late} reaches over left rest) =
+      subst (λ labels. Goes {machine = machine} old labels after) (append_assoc early more late)
+        (Goes.ended (both first reaches) over left rest)
+
+  only_one :
+      (one : Label (count_of setup)) → is_trap run.cores run.seat one ≡ false → never_traps [ one ]
+  only_one _ quiet _ ◌∈◌.head = quiet
+  only_one _ _ _ (◌∈◌.tail never) = elim never [ ]
+
+  pub goes :
+      {machine after : X86Machine (count_of setup)} {labels : List (Label (count_of setup))}
+      (old : Stage run machine)
+      → old.now.ended ≡ none
+      → Lts.Steps (Step setup) machine labels after
+      → Goes old labels after
+  goes old goes_on Lts.Steps.nil =
+      Goes.runs_on
+        (record {
+          new = old;
+          shows = sym (append-nil old.now.trace);
+          is_quiet = λ _ never. elim never [ ];
+        })
+        goes_on (all_up old goes_on)
+  goes {machine} {after} old goes_on (Lts.Steps.cons {t} {l} {ls} step rest) =
+      let went = next run step old in
+      let (it, _, is_later, _) = went.if_running goes_on in
+      let first : Reaches old [ l ] t = record {
+        new = went.new;
+        shows =
+            ap (λ now. now.trace) is_later
+            ∙ it.shows
+            ∙ ap (old.now.trace ++◌) (sym (append-nil (shown_in run.cores run.seat l)));
+        is_quiet = only_one l it.never_traps;
+      } in
+      by_option went.new.now.ended (λ still. joined first (goes went.new still rest))
+        λ how over.
+          Goes.ended first over
+            (subst⁻¹ (λ now. HasEnded run.cores run.seat t now how) is_later
+              (it.when_ended how (ap (λ now. now.ended) (sym is_later) ∙ over)))
+            rest
