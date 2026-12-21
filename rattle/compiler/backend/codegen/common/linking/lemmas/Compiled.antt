@@ -30,7 +30,6 @@ use Rattle.x86_processor.specs.Instruction as Processor
 use RattleBehavior.Behavior
 from RattleLanguage.Options use only_if
 from RattleLanguage.Value use fits
-from RattleLinux.SystemCalls use linux_calls
 from RattleMemory.Result use ◌>>=◌
 from RattleTables.Recipe use Recipe
 from std.Bool use ◌&&◌, ◌||◌
@@ -40,7 +39,6 @@ from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 abbrev pub is_compiled : (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
     → FitsBackend source
-    → source.program.system_calls ≡ linux_calls
     → HoldsCode source.program choices (items mapped)
     → (statics : HoldsStatics source.program (items mapped)) (ids : List ℕ)
     → HoldsFills source.program choices.tables.needs choices.tables.has_globals statics.compiled ids
@@ -52,8 +50,8 @@ abbrev pub is_compiled : (source : Behavior.Source) (choices : Choices) (mapped 
     → HoldsForeign host.uses_avx512 source.program.foreign (items mapped)
     → Follows (x86_chip host)
     → IsCompiled source host mapped ids (holes_of (items mapped))
-is_compiled source choices mapped fits has_calls code statics _ fills growth serves host
-      is_version_3 foreign follows =
+is_compiled source choices mapped fits code statics _ fills growth serves host is_version_3 foreign
+      follows =
     record {
       linkings = record {
         declared = choices.declared;
@@ -64,7 +62,6 @@ is_compiled source choices mapped fits has_calls code statics _ fills growth ser
         has_thunk = choices.tables.has_thunk;
       };
       is_for_x86 = fits.is_for_x86;
-      has_calls = has_calls;
       names_calls = λ _. refl;
       growth = growth;
       starts_zeroed = λ space is_space. (serves space is_space).starts_zeroed;

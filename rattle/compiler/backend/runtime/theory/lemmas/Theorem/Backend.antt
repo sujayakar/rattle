@@ -41,7 +41,6 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Provenance, Value
 from RattleLemmas.Text use codes
-from RattleLinux.SystemCalls use linux_calls
 from RattleMachine.Statics use Placement
 from RattleThreads.Build use Build, Region, setting_of
 from RattleThreads.Start use no_pages
@@ -99,7 +98,6 @@ mod _ (source : Behavior.Source) (host : Processor.Host) (mapped : Mapped) where
     pub interface : Interface
     pub cache : (space : Space) → IsSpace mapped space → Cache interface.Tables
     pub is_for_x86 : source.program.declarations.target ≡ x86_64
-    pub has_calls : source.program.system_calls ≡ linux_calls
     -- Compiled code names its system calls as the runtime does.
     pub names_calls : (name : String) → interface.system_call_id name ≡ item_id [ codes name ]
     pub main_way : ℕ

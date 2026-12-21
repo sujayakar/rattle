@@ -40,6 +40,7 @@ from RattleInstances.Proofs.Calls use reaches_only
 from RattleLanguage.Syntax use FunctionId
 from RattleLemmas.Quantifiers use All
 from RattleLemmas.Text use codes
+from RattleLinux.SystemCalls use linux_calls
 from RattleThreads.Build use setting_of
 from X86User.Linux.Execve.Loaded use Launch
 use X86User.Linux.Host as Linux
@@ -84,7 +85,6 @@ mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids 
     cache = λ space is_space.
         cache_of (linking_at mapped compiled.linkings space (compiled.growth space is_space));
     is_for_x86 = compiled.is_for_x86;
-    has_calls = compiled.has_calls;
     names_calls = compiled.names_calls;
     main_way = cond by_thunk 1 0;
     has_entry = has_entry by_thunk has_thunk;
@@ -116,6 +116,7 @@ pub compiled_is_executable :
     (given : Behavior.Source) (objects : List Object) (bytes : List ℕ) (can_link : CanLink objects)
     → Loading.IsStaticPie bytes
     → Loading.WhenLoaded bytes (HasProgram objects)
+    → given.program.system_calls ≡ linux_calls
     → (runtime : HasRuntime given objects)
     → All (FitsRoom given.program.declarations) (definitions_of objects)
     → (instances : Instances)
@@ -130,12 +131,12 @@ pub compiled_is_executable :
             mapped runtime.is_runtime.ids runtime.is_runtime.holes)
           × (runtime.by_thunk ≡ true → compiled.linkings.has_thunk runtime.main ≡ true))
     → IsExecutableOf (declaring given instances) (Loading.file_of bytes)
-compiled_is_executable given objects bytes can_link is_pie when_loaded runtime fit instances
-      is_compiled =
+compiled_is_executable given objects bytes can_link is_pie when_loaded has_calls runtime fit
+      instances is_compiled =
     backed_is_executable given objects bytes can_link is_pie (λ _ _. Unit)
       (λ boot launch process valid formed.
         (when_loaded.by_linux boot launch process valid formed, λ _ _. tt))
-      (is_served runtime) fit instances
+      has_calls (is_served runtime) fit instances
       λ host launch size is_host follows mapped same has_instances _.
         let (compiled, has_thunk) =
           is_compiled host launch size is_host follows mapped same has_instances in

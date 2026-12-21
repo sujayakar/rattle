@@ -44,7 +44,7 @@ linked_run_with_copies :
         (declaring source holds.choices.tables.copies)
         (Loading.file_of bytes)
 linked_run_with_copies source objects bytes holds can_link is_static loads =
-    compiled_is_executable source objects bytes can_link is_static loads
+    compiled_is_executable source objects bytes can_link is_static loads holds.has_calls
       (record {
         main = holds.main;
         has_main = holds.has_main;
@@ -81,7 +81,7 @@ linked_run_with_copies source objects bytes holds can_link is_static loads =
             (it : IsCompiled run (chip_of is_host) mapped ids holes) × (holds.by_thunk ≡ true
               → it.linkings.has_thunk holds.main ≡ true))
           (holds.has_holes ∙ ap holes_of defined)
-          (is_compiled run holds.choices mapped fits holds.has_calls code statics ids fills
+          (is_compiled run holds.choices mapped fits code statics ids fills
               (λ space is_space.
                 growth_for run holds.choices mapped space is_space fits code (sym has_copies))
               (λ space is_space.

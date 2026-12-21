@@ -33,7 +33,6 @@ from RattleLanguage.Syntax use FunctionId
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Provenance
 from RattleLemmas.Text use codes
-from RattleLinux.SystemCalls use linux_calls
 from RattleTables.Executable use Executable
 from RattleTables.Stored use Tables
 from RattleTables.Table use IsIn as IsListed
@@ -94,7 +93,6 @@ mod _ (source : Behavior.Source) (host : Processor.Host) (mapped : Mapped) where
     pub linkings : Linkings
     pub growth : (space : Space) → IsSpace mapped space → Backend.Growth
     pub is_for_x86 : source.program.declarations.target ≡ x86_64
-    pub has_calls : source.program.system_calls ≡ linux_calls
     -- Compiled code names its system calls as the runtime does.
     pub names_calls : (name : String) → linkings.system_call_id name ≡ item_id [ codes name ]
     -- The table cache starts as zeros, and a new thread can read its function's descriptor.

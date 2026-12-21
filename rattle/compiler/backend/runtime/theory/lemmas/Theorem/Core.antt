@@ -102,6 +102,7 @@ from RattleLanguage.Value use Provenance
 from RattleLemmas.Quantifiers use All, Any
 from RattleLemmas.Text use codes
 from RattleLinux.Proofs use rows
+from RattleLinux.SystemCalls use linux_calls
 use RattleMachine.Machine
 from RattleMachine.Machine use State, faulted, halted
 from RattleMachine.Statics use Placement, initial_memory
@@ -126,7 +127,8 @@ from std.Option use Option, bind, some, some-injective
 from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
-    (follows : Follows (x86_chip host)) (runtime : IsServed given by_linux.objects) (size : ℕ)
+    (follows : Follows (x86_chip host)) (has_calls : given.program.system_calls ≡ linux_calls)
+    (runtime : IsServed given by_linux.objects) (size : ℕ)
     (has_room : locals_size (linked_of (mapped_of by_linux)) ≤ bytes_for size)
     (compiled : IsBacked
       (launched by_linux.launch size given)
@@ -233,7 +235,7 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
     unfolding bind
     is_built holds =
         let it = runtime.is_runtime in
-        let has_calls = provides_calls runtime.wanted runtime.object it.calls in
+        let has_code = provides_calls runtime.wanted runtime.object it.calls in
         let has_call = λ (name : String). runtime.wanted (item_id [ codes name ]) in
         let locals = locals_bounds mapped in
         let in_image = settings_are_in_image mapped space symbol_for in
@@ -241,7 +243,7 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
           follows = follows;
           is_linux = model_is_linux host (abi_at space cache_at) clock build_in.host.image;
           is_for_x86 = compiled.is_for_x86;
-          has_calls = compiled.has_calls;
+          has_calls = has_calls;
           has_code = image_has_code mapped space symbol_for;
           has_bytes = image_has_bytes mapped space symbol_for;
           entry = λ _ has_symbol. rw has_symbol;
@@ -256,8 +258,8 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
             wake = provides it.wake;
             has_call = has_call;
             calls = λ {row} member has.
-                rw (compiled.names_calls row.name) (provides (has_calls.0 row member has));
-            exit_group = λ has. rw (compiled.names_calls "exit_group") (provides (has_calls.1 has));
+                rw (compiled.names_calls row.name) (provides (has_code.0 row member has));
+            exit_group = λ has. rw (compiled.names_calls "exit_group") (provides (has_code.1 has));
             report = λ has. rw (compiled.names_calls "report") (provides (it.report has));
           };
           has_enough = runtime.has_enough mapped.instances by_linux.launch size;
@@ -365,7 +367,7 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
       kernel.Resumes =
           same_resuming clock loading.image (image_of mapped place.0 symbol_for)
             (code_stays mapped no_space symbol_for place.0) i;
-      system_calls = compiled.has_calls i;
+      system_calls = has_calls i;
     };
     has_same_code = λ place.
         has_same_code host abi loading.image (image_of mapped place.0 symbol_for)
@@ -394,7 +396,7 @@ mod _ (given : Behavior.Source) {host : Processor.Host} (by_linux : ByLinux)
         is_x86 = compiled.is_for_x86;
         same_calls = λ _. refl;
         ignores_refusals = λ name row _ it is_row.
-            rows_ignore_trace name row _ _ it ((λ i. sym compiled.has_calls i name) ∙ is_row);
+            rows_ignore_trace name row _ _ it ((λ i. sym has_calls i name) ∙ is_row);
       }
 
   can_start :
@@ -703,6 +705,7 @@ pub backed_is_executable :
     → (Known : Symbol → (offset : ℕ) → Type 0)
     → Loading.WhenLinuxLoads bytes
         (λ process. (it : HasProgram objects process) × HasOffsets Known it.offset)
+    → given.program.system_calls ≡ linux_calls
     → (runtime : IsServed given objects)
     → All (FitsRoom given.program.declarations) (definitions_of objects)
     → (instances : Instances)
@@ -718,8 +721,8 @@ pub backed_is_executable :
             mapped runtime.main runtime.entry runtime.is_runtime.ids runtime.is_runtime.holes)
     → IsExecutableOf (declaring given instances) (Loading.file_of bytes)
 unfolding boot
-backed_is_executable given objects bytes can_link is_pie Known when_loaded runtime fit instances
-      is_backed =
+backed_is_executable given objects bytes can_link is_pie Known when_loaded has_calls runtime fit
+      instances is_backed =
     let (size, needed, is_at_most, is_enough) =
       needed_size given.program.declarations _ can_link.can_lay_out.are_distinct fit in
     linked_is_executable (declaring given instances) (Loading.file_of bytes)
@@ -763,7 +766,7 @@ backed_is_executable given objects bytes can_link is_pie Known when_loaded runti
           instances = instances;
         } in
         let mapped = mapped_of by_linux in
-        compiled_is_linked given by_linux follows runtime size
+        compiled_is_linked given by_linux follows has_calls runtime size
           (let bounds = mapped.program.has_bounds in
             grind_qf only (is_at_most, is_enough, mapped.program.locals_are_tight,
               bounds.is_above_null, bounds.in_user_space))

@@ -374,7 +374,6 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints)
         interface = interface;
         cache = λ _ _. interface.cache;
         is_for_x86 = is_given.is_for_x86;
-        has_calls = λ i. (same_program i).system_calls;
         names_calls = λ _. refl;
         main_way = 1;
         has_entry = has_entry;
@@ -394,7 +393,7 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints)
     pub is_executable : IsExecutableOf (declaring given no_instances) (file_of bytes)
     is_executable =
         backed_is_executable given [ object ] bytes linked.can_link linked.is_pie
-          (λ symbol offset. offset ≡ offset_of hints symbol) linked.loads served.it locals_fit
+          (λ symbol offset. offset ≡ offset_of hints symbol) linked.loads refl served.it locals_fit
           no_instances
           λ _ launch size is_host follows mapped same_objects same_instances offsets.
             rw (served.is_main, served.is_plain.0, served.is_plain.1)
