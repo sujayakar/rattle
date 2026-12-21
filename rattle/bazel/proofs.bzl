@@ -72,6 +72,10 @@ def is_library(ctx):
     library = Label("//library")
     return ctx.label.repo_name == library.repo_name and ctx.label.package == "%s/%s" % (library.package, crate_name(ctx))
 
+def _acts_as_library(ctx):
+    """Whether it may declare intrinsics, system calls and lang items."""
+    return is_library(ctx) or getattr(ctx.attr, "stands_in", False)
+
 def _library_below(ctx):
     return {name: it for dep in ctx.attr.deps for name, it in dep[ProofInfo].library.items()}
 
@@ -86,7 +90,7 @@ def contracts_below(ctx):
 def crate_words(ctx, library_below = []):
     """The options that name a crate and its conditions."""
     name = crate_name(ctx)
-    library = library_below + ([name] if is_library(ctx) else [])
+    library = library_below + ([name] if _acts_as_library(ctx) else [])
     words = ["--crate-name", name] + (["--library-crates", ",".join(library)] if library else [])
     for feature in getattr(ctx.attr, "crate_features", []):
         words += ["--feature", "%s/%s" % (name, feature)]
@@ -268,7 +272,7 @@ def prove_crate(ctx, interfaces, codegen_interfaces, is_shared):
         # A verdict type checks its own slice, so it needn't wait for the whole crate's check.
         linked = untyped if ctx.attr.sliced else theorem
 
-    if is_library(ctx):
+    if _acts_as_library(ctx):
         library[crate_name(ctx)] = struct(contracts = contracts, passed_on = passed_on)
     tests = [ctx.attr.with_tests[ProofInfo]] if ctx.attr.with_tests else []
     return ProofInfo(
@@ -299,6 +303,7 @@ PROOF_ATTRIBUTES = CHECKED_ATTRIBUTES | {
     "processor": attr.string(values = ["", "x86-64-v3", "x86-64-v4+vbmi2+vnni+vpopcntdq"], doc = "With `x86-64-v4+vbmi2+vnni+vpopcntdq`, its `asm fn`s for that processor run their code. A program and the crates below it that have such functions have to agree, and a verdict with such code holds only there. An unproved build ignores this."),
     "sliced": attr.bool(doc = "Whether each verdict takes only the items that the program's unsliced crates reach, and links and type checks those again. That is faster for a large library of which programs use little."),
     "specs": attr.label_list(doc = "The files of its specs/ and lemmas/.", allow_files = [".antt"]),
+    "stands_in": attr.bool(doc = "Whether it takes the place of the standard library's crate of that name, on a machine without Linux. So it may declare system calls, and no crate can depend on both."),
     "unproved": attr.string_list(doc = "Modules, like `io-error`, that its theorem leaves out, but for what the others use. A program that needs the rest gets no verdict."),
     "_linux_logic": attr.label(default = "//bazel:checked_linux_logic"),
 }

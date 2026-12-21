@@ -73,6 +73,7 @@ These are the common ones. [`rules.bzl`](../bazel/rules.bzl) and [`proofs.bzl`](
 | `axioms` | [The axioms](#axioms) that its specs and proofs may use |
 | `logic` | A `rattle_logic`, if its specs or proofs import other AnTT libraries |
 | `sliced` | Each verdict takes only the items that the program reaches, which is faster for a large library |
+| `stands_in` | The crate takes the place of the standard library's crate of that name, as `os` on a machine without Linux, and may declare system calls |
 | `large`, `proof_megabytes` | Its steps of proving reserve more memory |
 | `threads` | Threads for each step. Raise it for a large crate. |
 
