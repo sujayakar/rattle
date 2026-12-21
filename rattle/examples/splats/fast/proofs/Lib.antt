@@ -23,6 +23,9 @@ pub mod Start
 -- `sort`'s digits.
 pub mod Sort
 
+-- `sort`'s histograms count no more than `visible` keys.
+pub mod Histogram
+
 -- The frame between the stages.
 pub mod Frame
 

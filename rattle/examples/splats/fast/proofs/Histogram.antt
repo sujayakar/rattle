@@ -1,0 +1,1227 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `sort`'s histogram closure counts no more keys than it reads: an entry is at most the keys read
+-- so far, which in the first pass are the shown keys of the chunks below j, and in later passes
+-- the k of its run. Both stay below `visible`, below 2³² (`Sortable`), so no u32 entry overflows.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Histogram ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, bit_and
+from native.List use drop, get_elem?, length, length-append, length-set, length-drop, length-take, length-take_of_le, set, take, take-append-drop, take-length
+from native.Bits use bit_and-le_left, bit_and_comm
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, has_some
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.fast.specs.Stages use chunk, chunk_at, count_chunks, count_digit, digit_of, shown, summed
+from Rattle.fast.crate.invariants use Digits, olds, pend
+from Rattle.fast.types use Worker
+from Rattle.fast.crate.invariants use Scatter-Value
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Bool use cond
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_or, get_elem?-eq-get_or
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- `shown` over the first j chunks
+
+-- Chunk j, inside the keys, adds its count to the shown keys of the chunks before it.
+pub shown_take_suc : (i : ℕ) (counts keys : List ℕ) (j c : ℕ) → get_elem? counts j ≡ some c
+    → (i + j) * 2048 + c ≤ length keys
+    → length (shown i (take (suc j) counts) keys) ≡ length (shown i (take j counts) keys) + c
+shown_take_suc i [] keys j c e _ = absurd (grind only e)
+shown_take_suc i (c0 ∷ rest) keys zero c e fits =
+    let same : c0 ≡ c = grind only e in
+    let a : length (shown i (take (suc zero) (c0 ∷ rest)) keys)
+        ≡ length (take c0 (drop (i * chunk) keys)) + length (shown (suc i) (take zero rest) keys) =
+      length-append _ _ in
+    let b : length (shown (suc i) (take zero rest) keys) ≡ 0 = refl in
+    let z : length (shown i (take zero (c0 ∷ rest)) keys) ≡ 0 = refl in
+    let ck : i * chunk ≡ i * 2048 = refl in
+    let t = length-take_of_le c0 (drop (i * chunk) keys)
+      (omega (length-drop (i * chunk) keys, ck, fits, same)) in
+    omega (a, b, z, t, same)
+shown_take_suc i (c0 ∷ rest) keys (suc j) c e fits =
+    let ih = shown_take_suc (suc i) rest keys j c e (omega (fits)) in
+    let a : length (shown i (take (suc (suc j)) (c0 ∷ rest)) keys)
+        ≡ length (take c0 (drop (i * chunk) keys)) + length (shown (suc i) (take (suc j) rest) keys) =
+      length-append _ _ in
+    let b : length (shown i (take (suc j) (c0 ∷ rest)) keys)
+        ≡ length (take c0 (drop (i * chunk) keys)) + length (shown (suc i) (take j rest) keys) =
+      length-append _ _ in
+    omega (a, b, ih)
+
+-- The first j chunks show no more keys than all of them.
+pub shown_take_le : (i : ℕ) (counts keys : List ℕ) (j : ℕ)
+    → length (shown i (take j counts) keys) ≤ length (shown i counts keys)
+shown_take_le i counts keys zero =
+    let z : length (shown i (take zero counts) keys) ≡ 0 = refl in omega (z)
+shown_take_le i [] keys (suc j) =
+    let z : length (shown i (take (suc j) []) keys) ≡ 0 = refl in omega (z)
+shown_take_le i (c0 ∷ rest) keys (suc j) =
+    let ih = shown_take_le (suc i) rest keys j in
+    let a : length (shown i (take (suc j) (c0 ∷ rest)) keys)
+        ≡ length (take c0 (drop (i * chunk) keys)) + length (shown (suc i) (take j rest) keys) =
+      length-append _ _ in
+    let b : length (shown i (c0 ∷ rest) keys)
+        ≡ length (take c0 (drop (i * chunk) keys)) + length (shown (suc i) rest keys) =
+      length-append _ _ in
+    omega (a, b, ih)
+
+-- A sub-slice from s to e, inside its whole, has e − s elements.
+pub inner_len : (whole part : List ℕ) (s e : ℕ) → part ≡ between whole s e → e ≤ length whole
+    → length part ≡ e - s
+inner_len whole part s e h le =
+    let a : length part ≡ length (drop s (take e whole)) = ap length h in
+    omega (a, length-drop s (take e whole), length-take_of_le e whole le)
+
+-- A digit, masked, is at most the mask.
+pub digit_le : (x mask d : ℕ) → d ≡ bit_and x mask → d ≤ mask
+digit_le x mask d h = omega (h, bit_and_comm x mask, bit_and-le_left mask x)
+
+-- ---- `summed`: a histogram's sum
+
+-- A number is 0 or not.
+pub decide_zero : (n : ℕ) → (n ≡ 0) ⊎ ¬ (n ≡ 0)
+decide_zero zero = inl refl
+decide_zero (suc n) = inr (λ e. absurd (omega (e)))
+
+
+-- Entries 0 below n sum to 0.
+pub total_zeros : (n : ℕ) (h : List ℕ) → ((e v : ℕ) → e < n → get_elem? h e ≡ some v → v ≡ 0)
+    → summed (take n h) ≡ 0
+total_zeros zero h z = refl
+total_zeros (suc n) [] z = refl
+total_zeros (suc n) (x ∷ xs) z =
+    let x0 : x ≡ 0 = z 0 x (omega) refl in
+    let r = total_zeros n xs (λ e v lt hv. z (suc e) v (omega (lt)) hv) in
+    let t : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (x0, r, t)
+
+-- One more at d, below n: the sum is one more.
+pub total_set : (n : ℕ) (h : List ℕ) (d v : ℕ) → d < n → get_elem? h d ≡ some v
+    → summed (take n (set h d (v + 1))) ≡ summed (take n h) + 1
+total_set zero h d v lt _ = absurd (omega (lt))
+total_set (suc n) [] d v _ hv = absurd (grind only hv)
+total_set (suc n) (x ∷ xs) zero v _ hv =
+    let xv : x ≡ v = grind only hv in
+    let t1 : summed (take (suc n) (set (x ∷ xs) zero (v + 1))) ≡ (v + 1) + summed (take n xs) = refl in
+    let t2 : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (xv, t1, t2)
+total_set (suc n) (x ∷ xs) (suc d) v lt hv =
+    let r = total_set n xs d v (omega (lt)) hv in
+    let t1 : summed (take (suc n) (set (x ∷ xs) (suc d) (v + 1))) ≡ x + summed (take n (set xs d (v + 1))) = refl in
+    let t2 : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (r, t1, t2)
+
+-- An entry below n is at most the sum.
+pub entry_le_total : (n : ℕ) (h : List ℕ) (e v : ℕ) → e < n → get_elem? h e ≡ some v
+    → v ≤ summed (take n h)
+entry_le_total zero h e v lt _ = absurd (omega (lt))
+entry_le_total (suc n) [] e v _ hv = absurd (grind only hv)
+entry_le_total (suc n) (x ∷ xs) zero v _ hv =
+    let xv : x ≡ v = grind only hv in
+    let t : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (xv, t)
+entry_le_total (suc n) (x ∷ xs) (suc e) v lt hv =
+    let r = entry_le_total n xs e v (omega (lt)) hv in
+    let t : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (r, t)
+
+-- The sum of the first d + 1 is that of the first d and entry d.
+pub total_take_suc : (h : List ℕ) (d v : ℕ) → get_elem? h d ≡ some v
+    → summed (take (suc d) h) ≡ summed (take d h) + v
+total_take_suc [] d v hv = absurd (grind only hv)
+total_take_suc (x ∷ xs) zero v hv =
+    let xv : x ≡ v = grind only hv in
+    let t1 : summed (take (suc zero) (x ∷ xs)) ≡ x + 0 = refl in
+    let t2 : summed (take zero (x ∷ xs)) ≡ 0 = refl in
+    omega (xv, t1, t2)
+total_take_suc (x ∷ xs) (suc d) v hv =
+    let r = total_take_suc xs d v hv in
+    let t1 : summed (take (suc (suc d)) (x ∷ xs)) ≡ x + summed (take (suc d) xs) = refl in
+    let t2 : summed (take (suc d) (x ∷ xs)) ≡ x + summed (take d xs) = refl in
+    omega (r, t1, t2)
+
+-- The sum of the first a is at most that of the first b ≥ a.
+pub total_take_le : (h : List ℕ) (a b : ℕ) → a ≤ b → summed (take a h) ≤ summed (take b h)
+total_take_le h zero b _ = let z : summed (take zero h) ≡ 0 = refl in omega (z)
+total_take_le [] (suc a) b _ = let z : summed (take (suc a) []) ≡ 0 = refl in omega (z)
+total_take_le (x ∷ xs) (suc a) zero le = absurd (omega (le))
+total_take_le (x ∷ xs) (suc a) (suc b) le =
+    let r = total_take_le xs a b (omega (le)) in
+    let t1 : summed (take (suc a) (x ∷ xs)) ≡ x + summed (take a xs) = refl in
+    let t2 : summed (take (suc b) (x ∷ xs)) ≡ x + summed (take b xs) = refl in
+    omega (r, t1, t2)
+
+-- ---- `pend`: what the workers' histograms count, added up
+
+-- Entry d of a histogram set to 0, below n: the sum loses the entry.
+pub summed_set0 : (n : ℕ) (h : List ℕ) (d c : ℕ) → d < n → get_elem? h d ≡ some c
+    → summed (take n (set h d 0)) + c ≡ summed (take n h)
+summed_set0 zero h d c lt _ = absurd (omega (lt))
+summed_set0 (suc n) [] d c _ hc = absurd (grind only hc)
+summed_set0 (suc n) (x ∷ xs) zero c _ hc =
+    let xc : x ≡ c = grind only hc in
+    let t1 : summed (take (suc n) (set (x ∷ xs) zero 0)) ≡ 0 + summed (take n xs) = refl in
+    let t2 : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (xc, t1, t2)
+summed_set0 (suc n) (x ∷ xs) (suc d) c lt hc =
+    let r = summed_set0 n xs d c (omega (lt)) hc in
+    let t1 : summed (take (suc n) (set (x ∷ xs) (suc d) 0)) ≡ x + summed (take n (set xs d 0)) = refl in
+    let t2 : summed (take (suc n) (x ∷ xs)) ≡ x + summed (take n xs) = refl in
+    omega (r, t1, t2)
+
+-- Worker i's entry d taken out: `pend` loses it.
+pub pend_set0 : (mask : ℕ) (ws : List Worker) (i d c : ℕ) (w w' : Worker) → get_elem? ws i ≡ some w
+    → w'.histogram ≡ set w.histogram d 0 → d < mask + 1 → get_elem? w.histogram d ≡ some c
+    → pend mask (set ws i w') + c ≡ pend mask ws
+pend_set0 mask [] i d c w w' hw _ _ _ = absurd (grind only hw)
+pend_set0 mask (x ∷ xs) zero d c w w' hw e lt hc =
+    let xw : x ≡ w = grind only hw in
+    let t1 : pend mask (set (x ∷ xs) zero w') ≡ summed (take (mask + 1) w'.histogram) + pend mask xs = refl in
+    let t2 : pend mask (x ∷ xs) ≡ summed (take (mask + 1) x.histogram) + pend mask xs = refl in
+    let s0 = summed_set0 (mask + 1) w.histogram d c lt hc in
+    let e1 : summed (take (mask + 1) w'.histogram) ≡ summed (take (mask + 1) (set w.histogram d 0)) =
+      ap (λ h. summed (take (mask + 1) h)) e in
+    let e2 : summed (take (mask + 1) x.histogram) ≡ summed (take (mask + 1) w.histogram) =
+      ap (λ v. summed (take (mask + 1) v.histogram)) xw in
+    omega (t1, t2, s0, e1, e2)
+pend_set0 mask (x ∷ xs) (suc i) d c w w' hw e lt hc =
+    let r = pend_set0 mask xs i d c w w' hw e lt hc in
+    let t1 : pend mask (set (x ∷ xs) (suc i) w') ≡ summed (take (mask + 1) x.histogram) + pend mask (set xs i w') = refl in
+    let t2 : pend mask (x ∷ xs) ≡ summed (take (mask + 1) x.histogram) + pend mask xs = refl in
+    omega (r, t1, t2)
+
+-- Worker i set to one with the same histogram: `pend` is the same.
+pub pend_same : (mask : ℕ) (ws : List Worker) (i : ℕ) (w w' : Worker) → get_elem? ws i ≡ some w
+    → w'.histogram ≡ w.histogram → pend mask (set ws i w') ≡ pend mask ws
+pend_same mask [] i w w' hw _ = absurd (grind only hw)
+pend_same mask (x ∷ xs) zero w w' hw e =
+    let xw : x ≡ w = grind only hw in
+    let t1 : pend mask (set (x ∷ xs) zero w') ≡ summed (take (mask + 1) w'.histogram) + pend mask xs = refl in
+    let t2 : pend mask (x ∷ xs) ≡ summed (take (mask + 1) x.histogram) + pend mask xs = refl in
+    let e1 : summed (take (mask + 1) w'.histogram) ≡ summed (take (mask + 1) x.histogram) =
+      ap (λ h. summed (take (mask + 1) h)) (e ∙ ap (λ v. v.histogram) (sym xw)) in
+    omega (t1, t2, e1)
+pend_same mask (x ∷ xs) (suc i) w w' hw e =
+    let r = pend_same mask xs i w w' hw e in
+    let t1 : pend mask (set (x ∷ xs) (suc i) w') ≡ summed (take (mask + 1) x.histogram) + pend mask (set xs i w') = refl in
+    let t2 : pend mask (x ∷ xs) ≡ summed (take (mask + 1) x.histogram) + pend mask xs = refl in
+    omega (r, t1, t2)
+
+-- One worker's sum is at most `pend`.
+pub entry_le_pend : (mask : ℕ) (ws : List Worker) (i : ℕ) (w : Worker) → get_elem? ws i ≡ some w
+    → summed (take (mask + 1) w.histogram) ≤ pend mask ws
+entry_le_pend mask [] i w hw = absurd (grind only hw)
+entry_le_pend mask (x ∷ xs) zero w hw =
+    let xw : x ≡ w = grind only hw in
+    let t : pend mask (x ∷ xs) ≡ summed (take (mask + 1) x.histogram) + pend mask xs = refl in
+    let e : summed (take (mask + 1) x.histogram) ≡ summed (take (mask + 1) w.histogram) =
+      ap (λ v. summed (take (mask + 1) v.histogram)) xw in
+    omega (t, e)
+entry_le_pend mask (x ∷ xs) (suc i) w hw =
+    let r = entry_le_pend mask xs i w hw in
+    let t : pend mask (x ∷ xs) ≡ summed (take (mask + 1) x.histogram) + pend mask xs = refl in
+    omega (r, t)
+
+-- Workers whose sums each fit between g j and g (j + 1): together they fit between g 0 and
+-- g (their number).
+pub tele : (mask : ℕ) (g : ℕ → ℕ) (ws : List Worker)
+    → ((j : ℕ) (w : Worker) → get_elem? ws j ≡ some w → summed (take (mask + 1) w.histogram) + g j ≤ g (suc j))
+    → pend mask ws + g 0 ≤ g (length ws)
+tele mask g [] h =
+    let t : pend mask [] ≡ 0 = refl in
+    let r : pend mask [] + g 0 ≤ g 0 = omega (t) in r
+tele mask g (w ∷ ws) h =
+    let h0 : summed (take (mask + 1) w.histogram) + g 0 ≤ g (suc 0) = h 0 w refl in
+    let ih : pend mask ws + g (suc 0) ≤ g (suc (length ws)) =
+      tele mask (λ x. g (suc x)) ws (λ j v hv. h (suc j) v hv) in
+    let t : pend mask (w ∷ ws) ≡ summed (take (mask + 1) w.histogram) + pend mask ws = refl in
+    let r : pend mask (w ∷ ws) + g 0 ≤ g (suc (length ws)) = omega (t, h0, ih) in r
+
+-- `olds` keeps the length.
+pub olds_length : (l : List Scatter-Value) → length (olds l) ≡ length l
+olds_length [] = refl
+olds_length (x ∷ l) = ap suc (olds_length l)
+
+-- What the histogram closure ensures of worker j, in `Read`'s terms.
+pub read_one : (pass mask L V P j : ℕ) (C F : List ℕ) (w : Worker)
+    → (pass ≡ 0 → summed (take (mask + 1) w.histogram) + length (shown 0 (take w.at C) F)
+        ≤ length (shown 0 (take (w.at + w.count) C) F))
+    → (¬ (pass ≡ 0) → summed (take (mask + 1) w.histogram) ≤ w.count)
+    → (pass ≡ 0 → (w.at ≡ L * j / P) × (w.at + w.count ≡ L * (j + 1) / P))
+    → (¬ (pass ≡ 0) → (w.at ≡ V * j / P) × (w.at + w.count ≡ V * (j + 1) / P))
+    → (pass ≡ 0 → summed (take (mask + 1) w.histogram) + length (shown 0 (take (L * j / P) C) F)
+        ≤ length (shown 0 (take (L * suc j / P) C) F))
+      × (¬ (pass ≡ 0) → summed (take (mask + 1) w.histogram) + V * j / P ≤ V * suc j / P)
+read_one pass mask L V P j C F w t0 t1 t2 t3 =
+    let q : j + 1 ≡ suc j = omega in
+    ( λ z.
+        let at = t2 z in
+        let e0 : length (shown 0 (take w.at C) F) ≡ length (shown 0 (take (L * j / P) C) F) =
+          ap (λ x. length (shown 0 (take x C) F)) at.0 in
+        let e1 : length (shown 0 (take (w.at + w.count) C) F) ≡ length (shown 0 (take (L * suc j / P) C) F) =
+          ap (λ x. length (shown 0 (take x C) F)) (at.1 ∙ ap (λ y. L * y / P) q) in
+        omega (t0 z, e0, e1)
+    , λ nz.
+        let at = t3 nz in
+        let e1 : V * (j + 1) / P ≡ V * suc j / P = ap (λ y. V * y / P) q in
+        omega (t1 nz, at.0, at.1, e1) )
+
+-- ---- Counting keys by digit
+
+pub cond_one : (a e : ℕ) → a ≡ e → ◌≡◌ {A = ℕ} (cond (eqb a e) 1 0) 1
+cond_one a e h = ap (λ t. cond t 1 0) ((eqb-eq-true_iff a e).1 h)
+
+pub cond_zero : (a e : ℕ) → ¬ (a ≡ e) → ◌≡◌ {A = ℕ} (cond (eqb a e) 1 0) 0
+cond_zero a e h = ap (λ t. cond t 1 0) ((eqb-eq-false_iff a e).1 h)
+
+-- No keys, no count.
+pub count_nil : (b s m e : ℕ) (l : List ℕ) → length l ≡ 0 → count_digit b s m e l ≡ 0
+count_nil b s m e [] _ = refl
+count_nil b s m e (x ∷ xs) h = absurd (omega (h))
+
+-- One more key read: its digit counts once more.
+pub count_take_suc : (b s m e : ℕ) (l : List ℕ) (k x : ℕ) → get_elem? l k ≡ some x
+    → count_digit b s m e (take (suc k) l) ≡ count_digit b s m e (take k l) + cond (eqb (digit_of b s m x) e) 1 0
+count_take_suc b s m e [] k x hx = absurd (grind only hx)
+count_take_suc b s m e (y ∷ ys) zero x hx =
+    let yx : y ≡ x = grind only hx in
+    let t1 : count_digit b s m e (take (suc zero) (y ∷ ys)) ≡ cond (eqb (digit_of b s m y) e) 1 0 + 0 = refl in
+    let t2 : count_digit b s m e (take zero (y ∷ ys)) ≡ 0 = refl in
+    let t3 : ◌≡◌ {A = ℕ} (cond (eqb (digit_of b s m y) e) 1 0) (cond (eqb (digit_of b s m x) e) 1 0) =
+      ap (λ z. cond (eqb (digit_of b s m z) e) 1 0) yx in
+    omega (t1, t2, t3)
+count_take_suc b s m e (y ∷ ys) (suc k) x hx =
+    let r = count_take_suc b s m e ys k x hx in
+    let t1 : count_digit b s m e (take (suc (suc k)) (y ∷ ys))
+        ≡ cond (eqb (digit_of b s m y) e) 1 0 + count_digit b s m e (take (suc k) ys) = refl in
+    let t2 : count_digit b s m e (take (suc k) (y ∷ ys))
+        ≡ cond (eqb (digit_of b s m y) e) 1 0 + count_digit b s m e (take k ys) = refl in
+    omega (r, t1, t2)
+
+-- Counts add over a join.
+pub count_append : (b s m e : ℕ) (xs ys : List ℕ)
+    → count_digit b s m e (xs ++ ys) ≡ count_digit b s m e xs + count_digit b s m e ys
+count_append b s m e [] ys = omega
+count_append b s m e (x ∷ xs) ys =
+    let r = count_append b s m e xs ys in
+    let t1 : count_digit b s m e ((x ∷ xs) ++ ys) ≡ cond (eqb (digit_of b s m x) e) 1 0 + count_digit b s m e (xs ++ ys) = refl in
+    let t2 : count_digit b s m e (x ∷ xs) ≡ cond (eqb (digit_of b s m x) e) 1 0 + count_digit b s m e xs = refl in
+    omega (r, t1, t2)
+
+-- The keys before k and from k.
+pub count_split : (b s m e : ℕ) (l : List ℕ) (k : ℕ)
+    → count_digit b s m e (take k l) + count_digit b s m e (drop k l) ≡ count_digit b s m e l
+count_split b s m e l k =
+    sym (count_append b s m e (take k l) (drop k l)) ∙ ap (count_digit b s m e) (take-append-drop k l)
+
+-- The keys from k: key k, then those after it.
+pub count_drop_at : (b s m e : ℕ) (l : List ℕ) (k x : ℕ) → get_elem? l k ≡ some x
+    → count_digit b s m e (drop k l) ≡ cond (eqb (digit_of b s m x) e) 1 0 + count_digit b s m e (drop (suc k) l)
+count_drop_at b s m e [] k x hx = absurd (grind only hx)
+count_drop_at b s m e (y ∷ ys) zero x hx =
+    let yx : y ≡ x = grind only hx in
+    let t1 : count_digit b s m e (drop zero (y ∷ ys)) ≡ cond (eqb (digit_of b s m y) e) 1 0 + count_digit b s m e ys = refl in
+    let t2 : count_digit b s m e (drop (suc zero) (y ∷ ys)) ≡ count_digit b s m e ys = refl in
+    let t3 : ◌≡◌ {A = ℕ} (cond (eqb (digit_of b s m y) e) 1 0) (cond (eqb (digit_of b s m x) e) 1 0) =
+      ap (λ z. cond (eqb (digit_of b s m z) e) 1 0) yx in
+    omega (t1, t2, t3)
+count_drop_at b s m e (y ∷ ys) (suc k) x hx = count_drop_at b s m e ys k x hx
+
+-- ---- The goals
+
+-- `0` stored at d: the entries below d + 1 are 0.
+pub bins-sort-closure-1-Fn-call-loop-d-preserved {𝓁} : needs.bins-sort-closure-1-Fn-call-loop-d-preserved-goal {𝓁}
+bins-sort-closure-1-Fn-call-loop-d-preserved known e v lt hv =
+    elim (at_set known.loop-d.worker-histogram known.loop-d.d e 0 hv) [
+      | inl same ↦ same.1
+      | inr other ↦ known.loop-d.invariant e v (omega (lt, known.d.is, other.0)) other.1 ]
+
+
+-- After the zeros: nothing counted yet, at the part's start.
+pub bins-sort-closure-1-Fn-call-loop-j-init {𝓁} : needs.bins-sort-closure-1-Fn-call-loop-j-init-goal {𝓁}
+bins-sort-closure-1-Fn-call-loop-j-init known =
+    let h = known.loop-d.worker-histogram in
+    let z = total_zeros (known.args.self.now.mask.now + 1) h
+      (λ e v lt hv. known.loop-d.invariant e v (omega (lt, known.loop-d-test.is)) hv) in
+    let b = known.args.self.now.base.now in
+    let sh = known.args.self.now.shift.now in
+    let M = known.args.self.now.mask.now in
+    let C = known.args.self.now.counts.now in
+    let F = known.args.self.now.from.now in
+    let start = known.part-start.result.0 in
+    let q : start - start ≡ 0 = omega in
+    let P = known.args.self.now.pass.now in
+    let digits : Digits P b sh M C F start (start - start) [] h = λ e v le hv.
+      let zv : v ≡ 0 = known.loop-d.invariant e v (omega (le, known.loop-d-test.is)) hv in
+      let c1 : count_digit b sh M e [] ≡ 0 = refl in
+      let c0 : count_chunks b sh M e C F start (start - start) ≡ 0 =
+        ap (λ n. count_chunks b sh M e C F start n) q in
+      let l0 : length (drop start (take (start + (start - start)) F)) ≡ 0 =
+        omega (length-drop start (take (start + (start - start)) F), length-take (start + (start - start)) F) in
+      let d0 = count_nil b sh M e _ l0 in
+      ( λ _. omega (zv, c0, c1)
+      , λ _. omega (zv, d0, c1) ) in
+    (omega, omega, λ _. omega (z), λ _. (inl refl, omega (z)), digits)
+
+-- The entry of a key's digit is at most the keys read before it, so one more stays below
+-- `visible`, below 2³².
+pub bins-sort-closure-1-Fn-call-overflow_add-histogram {𝓁} : needs.bins-sort-closure-1-Fn-call-overflow_add-histogram-goal {𝓁}
+bins-sort-closure-1-Fn-call-overflow_add-histogram known =
+    let F = known.args.self.now.from.now in
+    let C = known.args.self.now.counts.now in
+    let M = known.args.self.now.mask.now in
+    let j = known.loop-j.j in
+    let start = known.part-start.result.0 in
+    let count = known.part-start.result.1 in
+    let inner = known.if-pass-eq0-2.from.now in
+    let dm = digit_le _ M _ known.digit.is in
+    let v = known.element-worker-histogram.value in
+    let entry = entry_le_total (M + 1) known.loop-k.worker-histogram known.digit.result v (omega (dm))
+      known.element-worker-histogram.is in
+    let few = known.requires.lower.few in
+    let kt : known.loop-k.k < length inner = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    elim known.if-pass-eq0-2.branch [
+      inl way ↦
+        let first = way.if-pass-eq0-2.is in
+        let c = way.element-value-counts.value in
+        let fits = known.requires.lower.chunked first j c way.element-value-counts.is in
+        let src : inner ≡ between F (j * 2048) (j * 2048 + c) =
+          ap (λ s. s.now) way.from-is ∙ way.index-from.ensures.value in
+        let len = inner_len F inner _ _ src fits in
+        let step = shown_take_suc 0 C F j c way.element-value-counts.is (omega (fits)) in
+        let le = shown_take_le 0 C F (suc j) in
+        let bound = known.loop-k.invariant.1 first in
+        omega (entry, bound, kt, len, step, le, few.0, few.1 first)
+    | inr way ↦
+        let nz = way.if-pass-eq0-2.is in
+        let within : start + count ≤ known.args.self.now.visible.now =
+          elim known.if-pass-eq0.branch [
+            inl w ↦ absurd (nz w.if-pass-eq0.is)
+          | inr w ↦ omega (known.part-start.ensures.within, w.value-is) ] in
+        let src : inner ≡ between F start (start + count) =
+          ap (λ s. s.now) way.from-is ∙ way.index-from-else-pass-eq0.ensures.value in
+        let len = inner_len F inner start (start + count) src (omega (within, known.requires.lower.room)) in
+        let jstart : j ≡ start = elim (known.loop-j.invariant.3 nz).0 [
+            inl a ↦ a
+          | inr b ↦ absurd (omega (b, known.loop-j-test.is)) ] in
+        let bound = known.loop-k.invariant.2 nz in
+        omega (entry, bound, kt, len, jstart, within, few.0)
+    ]
+
+-- One more key read, and its digit's entry one more.
+pub bins-sort-closure-1-Fn-call-loop-k-preserved {𝓁} : needs.bins-sort-closure-1-Fn-call-loop-k-preserved-goal {𝓁}
+bins-sort-closure-1-Fn-call-loop-k-preserved known =
+    let M = known.args.self.now.mask.now in
+    let h = known.loop-k.worker-histogram in
+    let inner = known.if-pass-eq0-2.from.now in
+    let dm = digit_le _ M _ known.digit.is in
+    let ts = total_set (M + 1) h known.digit.result known.element-worker-histogram.value (omega (dm))
+      known.element-worker-histogram.is in
+    let kt : known.loop-k.k < length inner = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    let b = known.args.self.now.base.now in
+    let sh = known.args.self.now.shift.now in
+    let C = known.args.self.now.counts.now in
+    let F = known.args.self.now.from.now in
+    let start = known.part-start.result.0 in
+    let n = known.loop-j.j - start in
+    let dg = known.digit.result in
+    let x = known.element-from.value in
+    let dd : dg ≡ digit_of b sh M x = known.digit.is in
+    let qk : known.k.result ≡ suc known.loop-k.k = omega (known.k.is) in
+    let old = known.loop-k.invariant.3 in
+    let P = known.args.self.now.pass.now in
+    let digits : Digits P b sh M C F start n (take known.k.result inner) (set h dg (known.element-worker-histogram.value + 1)) =
+      λ e w le hw.
+      let ct = count_take_suc b sh M e inner known.loop-k.k x known.element-from.is in
+      let ck : count_digit b sh M e (take known.k.result inner) ≡ count_digit b sh M e (take (suc known.loop-k.k) inner) =
+        ap (λ m. count_digit b sh M e (take m inner)) qk in
+      elim (at_set h dg e (known.element-worker-histogram.value + 1) hw) [
+        inl same ↦
+          let ed : dg ≡ e = omega (same.0) in
+          let hv' : get_elem? h e ≡ some known.element-worker-histogram.value =
+            subst (λ t. get_elem? h t ≡ some known.element-worker-histogram.value) ed known.element-worker-histogram.is in
+          let prev = old e known.element-worker-histogram.value le hv' in
+          let one = cond_one (digit_of b sh M x) e (sym dd ∙ ed) in
+          ( λ z. omega (prev.0 z, same.1, ct, ck, one)
+          , λ nz. omega (prev.1 nz, same.1, ct, ck, one) )
+      | inr other ↦
+          let prev = old e w le other.1 in
+          let zero = cond_zero (digit_of b sh M x) e (λ he. other.0 (omega (he, dd))) in
+          ( λ z. omega (prev.0 z, ct, ck, zero)
+          , λ nz. omega (prev.1 nz, ct, ck, zero) ) ] in
+    ( omega (known.k.is, kt)
+    , λ z. omega (ts, known.loop-k.invariant.1 z, known.k.is)
+    , λ nz. omega (ts, known.loop-k.invariant.2 nz, known.k.is)
+    , digits )
+
+-- A chunk (or the run) read whole: the bound moves on to the next chunk (or the run's end).
+pub bins-sort-closure-1-Fn-call-loop-j-preserved {𝓁} : needs.bins-sort-closure-1-Fn-call-loop-j-preserved-goal {𝓁}
+bins-sort-closure-1-Fn-call-loop-j-preserved known =
+    let F = known.args.self.now.from.now in
+    let C = known.args.self.now.counts.now in
+    let j = known.loop-j.j in
+    let j' = known.if-pass-eq0-3.value in
+    let start = known.part-start.result.0 in
+    let count = known.part-start.result.1 in
+    let inner = known.if-pass-eq0-2.from.now in
+    let kend : known.loop-k.k ≤ length inner = known.loop-k.invariant.0 in
+    let up : (start ≤ j') × (j' ≤ start + count) = elim known.if-pass-eq0-3.branch [
+        inl w ↦ (omega (w.value-is, known.loop-j.invariant.0), omega (w.value-is, known.loop-j-test.is))
+      | inr w ↦ (omega (w.value-is), omega (w.value-is)) ] in
+    let h = known.loop-k.worker-histogram in
+    let M = known.args.self.now.mask.now in
+    let firsts : known.args.self.now.pass.now ≡ 0
+        → summed (take (M + 1) h) + length (shown 0 (take start C) F) ≤ length (shown 0 (take j' C) F) =
+      λ z. elim known.if-pass-eq0-2.branch [
+        inl way ↦
+          let c = way.element-value-counts.value in
+          let fits = known.requires.lower.chunked z j c way.element-value-counts.is in
+          let src : inner ≡ between F (j * 2048) (j * 2048 + c) =
+            ap (λ s. s.now) way.from-is ∙ way.index-from.ensures.value in
+          let len = inner_len F inner _ _ src fits in
+          let step = shown_take_suc 0 C F j c way.element-value-counts.is (omega (fits)) in
+          let jj : j' ≡ suc j = elim known.if-pass-eq0-3.branch [
+              inl w ↦ omega (w.value-is)
+            | inr w ↦ absurd (w.if-pass-eq0-3.is z) ] in
+          let st : length (shown 0 (take j' C) F) ≡ length (shown 0 (take (suc j) C) F) =
+            ap (λ x. length (shown 0 (take x C) F)) jj in
+          omega (known.loop-k.invariant.1 z, kend, len, step, st)
+      | inr way ↦ absurd (way.if-pass-eq0-2.is z) ] in
+    let laters : ¬ (known.args.self.now.pass.now ≡ 0)
+        → ((j' ≡ start) ⊎ (j' ≡ start + count)) × (summed (take (M + 1) h) ≤ j' - start) =
+      λ nz. elim known.if-pass-eq0-2.branch [
+        inl way ↦ absurd (nz way.if-pass-eq0-2.is)
+      | inr way ↦
+          let within : start + count ≤ known.args.self.now.visible.now =
+            elim known.if-pass-eq0.branch [
+              inl w ↦ absurd (nz w.if-pass-eq0.is)
+            | inr w ↦ omega (known.part-start.ensures.within, w.value-is) ] in
+          let src : inner ≡ between F start (start + count) =
+            ap (λ s. s.now) way.from-is ∙ way.index-from-else-pass-eq0.ensures.value in
+          let len = inner_len F inner start (start + count) src (omega (within, known.requires.lower.room)) in
+          let jstart : j ≡ start = elim (known.loop-j.invariant.3 nz).0 [
+              inl a ↦ a
+            | inr b ↦ absurd (omega (b, known.loop-j-test.is)) ] in
+          let jj : j' ≡ start + count = elim known.if-pass-eq0-3.branch [
+              inl w ↦ absurd (nz w.if-pass-eq0-3.is)
+            | inr w ↦ w.value-is ] in
+          (inr jj, omega (known.loop-k.invariant.2 nz, jstart, kend, len, jj)) ] in
+    let b = known.args.self.now.base.now in
+    let sh = known.args.self.now.shift.now in
+    let kk : take known.loop-k.k inner ≡ inner =
+      ap (λ m. take m inner) (omega (kend, known.loop-k-test.is, known.len-2.ensures.value)) ∙ take-length inner in
+    let P = known.args.self.now.pass.now in
+    let digits : Digits P b sh M C F start (j' - start) [] h = λ e v le hv.
+      let prev = known.loop-k.invariant.3 e v le hv in
+      let cI : count_digit b sh M e (take known.loop-k.k inner) ≡ count_digit b sh M e inner =
+        ap (count_digit b sh M e) kk in
+      let c1 : count_digit b sh M e [] ≡ 0 = refl in
+      ( λ z. elim known.if-pass-eq0-2.branch [
+          inl way ↦
+            let c = way.element-value-counts.value in
+            let src : inner ≡ between F (j * 2048) (j * 2048 + c) =
+              ap (λ s. s.now) way.from-is ∙ way.index-from.ensures.value in
+            let jj : j' ≡ suc j = elim known.if-pass-eq0-3.branch [
+                inl w ↦ omega (w.value-is)
+              | inr w ↦ absurd (w.if-pass-eq0-3.is z) ] in
+            let nn : j' - start ≡ suc (j - start) = omega (jj, known.loop-j.invariant.0) in
+            let cc : count_chunks b sh M e C F start (j' - start)
+                ≡ count_chunks b sh M e C F start (j - start) + count_digit b sh M e (chunk_at C F (start + (j - start))) =
+              ap (λ m. count_chunks b sh M e C F start m) nn in
+            let sj : start + (j - start) ≡ j = omega (known.loop-j.invariant.0) in
+            let jl : j < length C = at_bound C j way.element-value-counts.is in
+            let gc : get_or C j 0 ≡ c = grind only (get_elem?-eq-get_or C 0 jl, way.element-value-counts.is) in
+            let chunk : chunk_at C F (start + (j - start)) ≡ inner =
+              ap (chunk_at C F) sj ∙ ap (λ y. drop (j * chunk) (take (j * chunk + y) F)) gc ∙ sym src in
+            let cD : count_digit b sh M e (chunk_at C F (start + (j - start))) ≡ count_digit b sh M e inner =
+              ap (count_digit b sh M e) chunk in
+            omega (prev.0 z, cI, cc, cD, c1)
+        | inr way ↦ absurd (way.if-pass-eq0-2.is z) ]
+      , λ nz. elim known.if-pass-eq0-2.branch [
+          inl way ↦ absurd (nz way.if-pass-eq0-2.is)
+        | inr way ↦
+            let src : inner ≡ between F start (start + count) =
+              ap (λ s. s.now) way.from-is ∙ way.index-from-else-pass-eq0.ensures.value in
+            let jstart : j ≡ start = elim (known.loop-j.invariant.3 nz).0 [
+                inl a ↦ a
+              | inr bb ↦ absurd (omega (bb, known.loop-j-test.is)) ] in
+            let jj : j' ≡ start + count = elim known.if-pass-eq0-3.branch [
+                inl w ↦ absurd (nz w.if-pass-eq0-3.is)
+              | inr w ↦ w.value-is ] in
+            let l0 : length (drop start (take (start + (j - start)) F)) ≡ 0 =
+              omega (length-drop start (take (start + (j - start)) F), length-take (start + (j - start)) F, jstart) in
+            let c0 = count_nil b sh M e _ l0 in
+            let nn : j' - start ≡ count = omega (jj) in
+            let whole : drop start (take (start + (j' - start)) F) ≡ inner =
+              ap (λ m. drop start (take (start + m) F)) nn ∙ sym src in
+            let cn : count_digit b sh M e (drop start (take (start + (j' - start)) F)) ≡ count_digit b sh M e inner =
+              ap (count_digit b sh M e) whole in
+            omega (prev.1 nz, cI, c0, cn, c1) ] ) in
+    (up.0, up.1, firsts, laters, digits)
+
+-- ---- Chunks of the first pass
+
+-- An entry read by index is the entry `get_or` gives.
+pub get_or_of : (l : List ℕ) (j c : ℕ) → get_elem? l j ≡ some c → get_or l j 0 ≡ c
+get_or_of [] j c h = absurd (grind only h)
+get_or_of (x ∷ xs) zero c h = grind only h
+get_or_of (x ∷ xs) (suc j) c h = get_or_of xs j c h
+
+-- `sort`'s slice of chunk j is `chunk_at`'s.
+pub chunk_is : (C F inner : List ℕ) (j c : ℕ) → get_elem? C j ≡ some c
+    → inner ≡ between F (j * 2048) (j * 2048 + c) → inner ≡ chunk_at C F (0 + j)
+chunk_is C F inner j c hc h =
+    let zj : 0 + j ≡ j = omega in
+    let g : get_or C (0 + j) 0 ≡ c = ap (λ x. get_or C x 0) zj ∙ get_or_of C j c hc in
+    let y0 : (0 + j) * chunk ≡ j * chunk = ap (λ x. x * chunk) zj in
+    let y1 : j * chunk ≡ j * 2048 = refl in
+    let e1 : chunk_at C F (0 + j) ≡ drop ((0 + j) * chunk) (take ((0 + j) * chunk + c) F) =
+      ap (λ x. drop ((0 + j) * chunk) (take ((0 + j) * chunk + x) F)) g in
+    let e2 : drop ((0 + j) * chunk) (take ((0 + j) * chunk + c) F) ≡ between F (j * 2048) (j * 2048 + c) =
+      ap (λ x. drop x (take (x + c) F)) (y0 ∙ y1) in
+    h ∙ sym (e1 ∙ e2)
+
+-- More chunks count at least as many keys.
+pub chunks_mono : (b s m e : ℕ) (C F : List ℕ) (a n k : ℕ)
+    → count_chunks b s m e C F a n ≤ count_chunks b s m e C F a (n + k)
+chunks_mono b s m e C F a n zero =
+    let nz : n + zero ≡ n = omega in
+    let q : count_chunks b s m e C F a (n + zero) ≡ count_chunks b s m e C F a n =
+      ap (count_chunks b s m e C F a) nz in
+    omega (q)
+chunks_mono b s m e C F a n (suc k) =
+    let r = chunks_mono b s m e C F a n k in
+    let ns : n + suc k ≡ suc (n + k) = omega in
+    let q : count_chunks b s m e C F a (n + suc k) ≡ count_chunks b s m e C F a (suc (n + k)) =
+      ap (count_chunks b s m e C F a) ns in
+    let t : count_chunks b s m e C F a (suc (n + k))
+        ≡ count_chunks b s m e C F a (n + k) + count_digit b s m e (chunk_at C F (a + (n + k))) = refl in
+    omega (r, q, t)
+
+-- ---- `sort`'s prefix sums, one worker
+
+-- Before the sums: the one worker's histogram counts at most `visible` keys (its part is all of
+-- them).
+pub bins-sort-loop-d-init {𝓁} : needs.bins-sort-loop-d-init-goal {𝓁}
+bins-sort-loop-d-init known =
+    let F = known.if-pass-eq0.value-field-0.now in
+    let C = known.args.counts.now in
+    let b = known.element-workers.value in
+    let pos : 0 < length known.loop-pass.workers =
+      omega (known.loop-pass.workers-keeps_length, known.requires.parts) in
+    let a = has_some known.loop-pass.workers 0 pos in
+    let t = (known.each.ensures.done 0 a.0 b a.1 known.element-workers.is).lower.tallied in
+    let one = t.4 known.if-parts-eq1.is in
+    let all : known.loop-pass.pass ≡ 0 → length (shown 0 C F) ≡ known.args.visible =
+      λ z. elim known.if-pass-eq0.branch [
+        inl way ↦
+          let src : F ≡ known.args.keys.old =
+            ap (λ v. v.now) way.value-field-0-is ∙ known.loop-pass.invariant.7 z in
+          subst (λ ks. length (shown 0 C ks) ≡ known.args.visible) (sym src) known.requires.visible
+      | inr way ↦ absurd (way.if-pass-eq0.is (omega (z))) ] in
+    let bound : summed (take (known.mask.result + 1) b.histogram) ≤ known.args.visible =
+      elim (decide_zero known.loop-pass.pass) [
+        inl z ↦
+          let s0 : length (shown 0 (take b.at C) F) ≡ 0 =
+            ap (λ x. length (shown 0 (take x C) F)) one.0 in
+          let e1 : b.at + b.count ≡ length C = omega (one.0, one.1 z) in
+          let s1 : length (shown 0 (take (b.at + b.count) C) F) ≡ length (shown 0 C F) =
+            ap (λ x. length (shown 0 (take x C) F)) e1 ∙ ap (λ l. length (shown 0 l F)) (take-length C) in
+          omega (t.0 z, s0, s1, all z)
+      | inr nz ↦ omega (t.1 nz, one.2 nz) ] in
+    let cn = (known.each.ensures.done 0 a.0 b a.1 known.element-workers.is).lower.counted in
+    let bs = known.loop-i.low in
+    let sh = known.shift.result in
+    let M = known.mask.result in
+    let V = known.args.visible in
+    let counts : (e v : ℕ) → e ≤ M → get_elem? b.histogram e ≡ some v
+        → (known.loop-pass.pass ≡ 0 → v ≡ count_chunks bs sh M e C F 0 (length C))
+          × (¬ (known.loop-pass.pass ≡ 0) → v ≡ count_digit bs sh M e (take V F)) =
+      λ e v le hv.
+        let c = cn e v le hv in
+        ( λ z.
+            let q : count_chunks bs sh M e C F b.at b.count ≡ count_chunks bs sh M e C F 0 (length C) =
+              ap (λ x. count_chunks bs sh M e C F x b.count) one.0
+              ∙ ap (λ y. count_chunks bs sh M e C F 0 y) (one.1 z) in
+            c.0 z ∙ q
+        , λ nz.
+            let q1 : drop b.at (take (b.at + b.count) F) ≡ take (0 + b.count) F =
+              ap (λ x. drop x (take (x + b.count) F)) one.0 in
+            let q2 : 0 + b.count ≡ V = omega (one.2 nz) in
+            c.1 nz ∙ ap (count_digit bs sh M e) (q1 ∙ ap (λ y. take y F) q2) ) in
+    ( omega, refl, λ e v _ hv. hv, bound
+    , λ e v lt _. absurd (omega (lt))
+    , counts
+    , known.ranges-worker.worker-histogram-length )
+
+-- Entry d, still as the histogram pass left it, joins the sum.
+pub bins-sort-loop-d-preserved {𝓁} : needs.bins-sort-loop-d-preserved-goal {𝓁}
+bins-sort-loop-d-preserved known =
+    let inv = known.loop-d.invariant in
+    let h0 = known.element-workers.value.histogram in
+    let d = known.loop-d.d in
+    let c = known.element-worker-histogram.value in
+    let at0 : get_elem? h0 d ≡ some c = inv.2 d c (omega) known.element-worker-histogram.is in
+    let ts = total_take_suc h0 d c at0 in
+    let dd : known.d.result ≡ suc d = omega (known.d.is) in
+    let st : summed (take known.d.result h0) ≡ summed (take (suc d) h0) = ap (λ x. summed (take x h0)) dd in
+    ( omega (known.d.is, known.loop-d-test.is)
+    , known.sum.is ∙ omega (inv.1, ts, st)
+    , λ e v le hv. elim (at_set known.loop-d.worker-histogram d e known.loop-d.sum hv) [
+        | inl same ↦ absurd (omega (le, same.0, known.d.is))
+        | inr other ↦ inv.2 e v (omega (le, known.d.is)) other.1 ]
+    , inv.3
+    , λ e v lt hv. elim (at_set known.loop-d.worker-histogram d e known.loop-d.sum hv) [
+        | inl same ↦
+            let ed : e ≡ d = omega (same.0) in
+            same.1 ∙ inv.1 ∙ ap (λ x. summed (take x h0)) (sym ed)
+        | inr other ↦ inv.4 e v (omega (lt, known.d.is, other.0)) other.1 ]
+    , inv.5
+    , inv.6 )
+
+-- The sum so far and entry d are the first d + 1 entries, at most `visible`, below 2³².
+pub bins-sort-overflow_add-sum {𝓁} : needs.bins-sort-overflow_add-sum-goal {𝓁}
+bins-sort-overflow_add-sum known =
+    let inv = known.loop-d.invariant in
+    let h0 = known.element-workers.value.histogram in
+    let d = known.loop-d.d in
+    let c = known.element-worker-histogram.value in
+    let at0 : get_elem? h0 d ≡ some c = inv.2 d c (omega) known.element-worker-histogram.is in
+    let ts = total_take_suc h0 d c at0 in
+    let le = total_take_le h0 (suc d) (known.mask.result + 1) (omega (known.loop-d-test.is)) in
+    omega (inv.1, ts, le, inv.3, known.requires.few)
+
+-- ---- `scatter`
+
+-- Key k's digit still has room: its `next` has moved on by the keys of that digit before k, and
+-- key k is one more of them.
+pub bins-scatter-in_bounds-to {𝓁} : needs.bins-scatter-in_bounds-to-goal {𝓁}
+bins-scatter-in_bounds-to known =
+    let b = known.args.base in
+    let sh = known.args.shift in
+    let M = known.args.mask in
+    let F = known.args.from.now in
+    let k = known.loop-k.k in
+    let dg = known.digit.result in
+    let dm = digit_le _ M dg known.digit.is in
+    let nl : dg < length known.args.next.old = omega (dm, known.requires.unnamed-1.1, known.ranges.next-length) in
+    let n = has_some known.args.next.old dg nl in
+    let mq = known.loop-k.invariant.1 dg n.0 known.element-next.value dm n.1 known.element-next.is in
+    let room = known.requires.room dg n.0 dm n.1 in
+    let sp = count_split b sh M dg F k in
+    let x = known.element-from.value in
+    let dr = count_drop_at b sh M dg F k x known.element-from.is in
+    let one = cond_one (digit_of b sh M x) dg (sym known.digit.is) in
+    omega (mq, room.0, sp, dr, one, known.loop-k.to-keeps_length)
+
+pub bins-scatter-overflow_add-next {𝓁} : needs.bins-scatter-overflow_add-next-goal {𝓁}
+bins-scatter-overflow_add-next known =
+    let b = known.args.base in
+    let sh = known.args.shift in
+    let M = known.args.mask in
+    let F = known.args.from.now in
+    let k = known.loop-k.k in
+    let dg = known.digit.result in
+    let dm = digit_le _ M dg known.digit.is in
+    let nl : dg < length known.args.next.old = omega (dm, known.requires.unnamed-1.1, known.ranges.next-length) in
+    let n = has_some known.args.next.old dg nl in
+    let mq = known.loop-k.invariant.1 dg n.0 known.element-next.value dm n.1 known.element-next.is in
+    let room = known.requires.room dg n.0 dm n.1 in
+    let sp = count_split b sh M dg F k in
+    let x = known.element-from.value in
+    let dr = count_drop_at b sh M dg F k x known.element-from.is in
+    let one = cond_one (digit_of b sh M x) dg (sym known.digit.is) in
+    omega (mq, room.1, sp, dr, one)
+
+-- One key more: its digit's `next` one more, and the others as they were.
+pub bins-scatter-loop-k-preserved {𝓁} : needs.bins-scatter-loop-k-preserved-goal {𝓁}
+bins-scatter-loop-k-preserved known =
+    let b = known.args.base in
+    let sh = known.args.shift in
+    let M = known.args.mask in
+    let F = known.args.from.now in
+    let k = known.loop-k.k in
+    let dg = known.digit.result in
+    let x = known.element-from.value in
+    let h = known.loop-k.next in
+    let v = known.element-next.value in
+    let dd : dg ≡ digit_of b sh M x = known.digit.is in
+    let qk : known.k.result ≡ suc k = omega (known.k.is) in
+    let old = known.loop-k.invariant.1 in
+    ( omega (known.k.is, known.loop-k-test.is, known.len.ensures.value)
+    , λ e n w le hn hw.
+        let ct = count_take_suc b sh M e F k x known.element-from.is in
+        let ck : count_digit b sh M e (take known.k.result F) ≡ count_digit b sh M e (take (suc k) F) =
+          ap (λ m. count_digit b sh M e (take m F)) qk in
+        elim (at_set h dg e (v + 1) hw) [
+          inl same ↦
+            let ed : dg ≡ e = omega (same.0) in
+            let hv' : get_elem? h e ≡ some v = subst (λ t. get_elem? h t ≡ some v) ed known.element-next.is in
+            let prev = old e n v le hn hv' in
+            let one = cond_one (digit_of b sh M x) e (sym dd ∙ ed) in
+            omega (prev, same.1, ct, ck, one)
+        | inr other ↦
+            let prev = old e n w le hn other.1 in
+            let zero = cond_zero (digit_of b sh M x) e (λ he. other.0 (omega (he, dd))) in
+            omega (prev, ct, ck, zero) ] )
+
+-- At the end every key is read.
+pub bins-scatter-returns-clause-counted {𝓁} : needs.bins-scatter-returns-clause-counted-goal {𝓁}
+bins-scatter-returns-clause-counted known d n m le hn hm =
+    let F = known.args.from.now in
+    let hm' : get_elem? known.loop-k.next d ≡ some m = subst (λ l. get_elem? l d ≡ some m) known.end-next hm in
+    let prev = known.loop-k.invariant.1 d n m le hn hm' in
+    let kk : take known.loop-k.k F ≡ F =
+      ap (λ j. take j F) (omega (known.loop-k.invariant.0, known.loop-k-test.is, known.len.ensures.value)) ∙ take-length F in
+    let c : count_digit known.args.base known.args.shift known.args.mask d (take known.loop-k.k F)
+        ≡ count_digit known.args.base known.args.shift known.args.mask d F =
+      ap (count_digit known.args.base known.args.shift known.args.mask d) kk in
+    omega (prev, c)
+
+-- After the sums, before the chunks: entry e is the sum of those below it, and with digit e's
+-- keys of all chunks it is at most the sum through e, at most `visible`.
+pub bins-sort-loop-j-init {𝓁} : needs.bins-sort-loop-j-init-goal {𝓁}
+bins-sort-loop-j-init known =
+    let inv = known.loop-d.invariant in
+    let h0 = known.element-workers.value.histogram in
+    let M = known.mask.result in
+    let z = known.if-pass-eq0-then-parts-eq1.is in
+    let mk : M < 4096 = known.loop-pass.invariant.3 in
+    ( omega
+    , known.ranges-loop-d.worker-histogram-length
+    , λ e p le hp.
+        let pe : p ≡ summed (take e h0) = inv.4 e p (omega (le, known.loop-d-test.is)) hp in
+        let a = has_some h0 e (omega (le, mk, inv.6)) in
+        let ce = (inv.5 e a.0 le a.1).0 z in
+        let ts = total_take_suc h0 e a.0 a.1 in
+        let tl = total_take_le h0 (suc e) (M + 1) (omega (le)) in
+        omega (pe, ce, ts, tl, inv.3)
+    , λ e v p le hv hp.
+        let vp : v ≡ p = some-injective v p (sym hv ∙ hp) in
+        let c0 : count_chunks known.loop-i.low known.shift.result M e known.args.counts.now
+            known.if-pass-eq0.value-field-0.now 0 0 ≡ 0 = refl in
+        omega (vp, c0) )
+
+-- Chunk j scattered: each entry moves on by digit e's keys of chunk j.
+pub bins-sort-loop-j-preserved {𝓁} : needs.bins-sort-loop-j-preserved-goal {𝓁}
+bins-sort-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let M = known.mask.result in
+    let bs = known.loop-i.low in
+    let sh = known.shift.result in
+    let C = known.args.counts.now in
+    let F = known.if-pass-eq0.value-field-0.now in
+    let j = known.loop-j.j in
+    let mk : M < 4096 = known.loop-pass.invariant.3 in
+    let src = chunk_is C F known.index.result.now j known.element-counts.value known.element-counts.is
+      known.index.ensures.value in
+    ( omega (known.j.is, known.loop-j-test.is, known.len.ensures.value)
+    , inv.1
+    , inv.2
+    , λ e v p le hv hp.
+        let a = has_some known.loop-j.worker-histogram e
+          (omega (le, mk, known.ranges-loop-j.worker-histogram-length)) in
+        let np = inv.3 e a.0 p le a.1 hp in
+        let vn = known.scatter.ensures.counted e a.0 v le a.1 hv in
+        let cs : count_digit bs sh M e known.index.result.now ≡ count_digit bs sh M e (chunk_at C F (0 + j)) =
+          ap (count_digit bs sh M e) src in
+        let t : count_chunks bs sh M e C F 0 (suc j)
+            ≡ count_chunks bs sh M e C F 0 j + count_digit bs sh M e (chunk_at C F (0 + j)) = refl in
+        let js : known.j.result ≡ suc j = omega (known.j.is) in
+        let q : count_chunks bs sh M e C F 0 known.j.result ≡ count_chunks bs sh M e C F 0 (suc j) =
+          ap (count_chunks bs sh M e C F 0) js in
+        omega (np, vn, cs, t, q) )
+
+-- Chunk j's keys of digit d go from entry d on, and all chunks' end by `visible`.
+pub bins-sort-scatter-requires-clause-room {𝓁} : needs.bins-sort-scatter-requires-clause-room-goal {𝓁}
+bins-sort-scatter-requires-clause-room known d n le hn =
+    let inv = known.loop-j.invariant in
+    let M = known.mask.result in
+    let bs = known.loop-i.low in
+    let sh = known.shift.result in
+    let C = known.args.counts.now in
+    let F = known.if-pass-eq0.value-field-0.now in
+    let j = known.loop-j.j in
+    let V = known.args.visible in
+    let wi = known.loop-d.worker-histogram in
+    let mk : M < 4096 = known.loop-pass.invariant.3 in
+    let src = chunk_is C F known.index.result.now j known.element-counts.value known.element-counts.is
+      known.index.ensures.value in
+    let a = has_some wi d (omega (le, mk, known.ranges-loop-d.worker-histogram-length)) in
+    let np = inv.3 d n a.0 le hn a.1 in
+    let bound = inv.2 d a.0 le a.1 in
+    let cs : count_digit bs sh M d known.index.result.now ≡ count_digit bs sh M d (chunk_at C F (0 + j)) =
+      ap (count_digit bs sh M d) src in
+    let t : count_chunks bs sh M d C F 0 (suc j)
+        ≡ count_chunks bs sh M d C F 0 j + count_digit bs sh M d (chunk_at C F (0 + j)) = refl in
+    let lenC : length C ≡ suc j + (length C - suc j) =
+      omega (known.loop-j-test.is, known.len.ensures.value) in
+    let mono = chunks_mono bs sh M d C F 0 (suc j) (length C - suc j) in
+    let q : count_chunks bs sh M d C F 0 (suc j + (length C - suc j)) ≡ count_chunks bs sh M d C F 0 (length C) =
+      ap (count_chunks bs sh M d C F 0) (sym lenC) in
+    let tov : V ≤ length known.if-pass-eq0.value-field-1.old = elim known.if-pass-eq0.branch [
+        inl way ↦ omega (ap (λ t. length t.old) way.value-field-1-is, known.loop-pass.spare-keeps_length,
+          known.loop-pass.invariant.5, known.requires.room)
+      | inr way ↦ omega (ap (λ t. length t.old) way.value-field-1-is, known.loop-pass.keys-keeps_length,
+          known.loop-pass.invariant.4, known.requires.room) ] in
+    omega (np, cs, t, mono, q, bound, tov, known.loop-j.to-keeps_length, known.requires.few)
+
+-- Later passes, one worker: digit d's keys go from the sum below d, which with them is at most
+-- the sum through d, at most `visible`.
+pub bins-sort-scatter-else-pass-eq0-requires-clause-room {𝓁} : needs.bins-sort-scatter-else-pass-eq0-requires-clause-room-goal {𝓁}
+bins-sort-scatter-else-pass-eq0-requires-clause-room known d n le hn =
+    let inv = known.loop-d.invariant in
+    let h0 = known.element-workers.value.histogram in
+    let M = known.mask.result in
+    let bs = known.loop-i.low in
+    let sh = known.shift.result in
+    let F = known.if-pass-eq0.value-field-0.now in
+    let V = known.args.visible in
+    let nz = known.if-pass-eq0-then-parts-eq1.is in
+    let mk : M < 4096 = known.loop-pass.invariant.3 in
+    let nd : n ≡ summed (take d h0) = inv.4 d n (omega (le, known.loop-d-test.is)) hn in
+    let a = has_some h0 d (omega (le, mk, inv.6)) in
+    let cd = (inv.5 d a.0 le a.1).1 nz in
+    let src : known.index-else-pass-eq0.result.now ≡ take V F = known.index-else-pass-eq0.ensures.value in
+    let cs : count_digit bs sh M d known.index-else-pass-eq0.result.now ≡ count_digit bs sh M d (take V F) =
+      ap (count_digit bs sh M d) src in
+    let ts = total_take_suc h0 d a.0 a.1 in
+    let tl = total_take_le h0 (suc d) (M + 1) (omega (le)) in
+    let tov : V ≤ length known.if-pass-eq0.value-field-1.old = elim known.if-pass-eq0.branch [
+        inl way ↦ omega (ap (λ t. length t.old) way.value-field-1-is, known.loop-pass.spare-keeps_length,
+          known.loop-pass.invariant.5, known.requires.room)
+      | inr way ↦ omega (ap (λ t. length t.old) way.value-field-1-is, known.loop-pass.keys-keeps_length,
+          known.loop-pass.invariant.4, known.requires.room) ] in
+    omega (nd, cd, cs, ts, tl, inv.3, tov, known.requires.few)
+
+-- ---- `scatter_runs`: as `scatter`, with digit d's keys going to run d
+
+-- Key k's slot is inside its run: the run is as long as it was, and digit d's keys from `next`
+-- on fit in it.
+pub bins-scatter_runs-in_bounds-runs-2 {𝓁} : needs.bins-scatter_runs-in_bounds-runs-2-goal {𝓁}
+bins-scatter_runs-in_bounds-runs-2 known =
+    let b = known.args.base in
+    let sh = known.args.shift in
+    let M = known.args.mask in
+    let F = known.args.from.now in
+    let k = known.loop-k.k in
+    let dg = known.digit.result in
+    let dm = digit_le _ M dg known.digit.is in
+    let nl : dg < length known.args.next.old = omega (dm, known.requires.unnamed-1.1, known.ranges.next-length) in
+    let n = has_some known.args.next.old dg nl in
+    let r = has_some known.args.runs.old dg (omega (dm, known.requires.digits)) in
+    let mq = known.loop-k.invariant.1 dg n.0 known.element-next.value dm n.1 known.element-next.is in
+    let same = known.loop-k.invariant.2 dg r.0 known.element-runs.value r.1 known.element-runs.is in
+    let room = known.requires.room dg n.0 r.0 dm n.1 r.1 in
+    let sp = count_split b sh M dg F k in
+    let x = known.element-from.value in
+    let dr = count_drop_at b sh M dg F k x known.element-from.is in
+    let one = cond_one (digit_of b sh M x) dg (sym known.digit.is) in
+    omega (mq, room.0, sp, dr, one, same)
+
+pub bins-scatter_runs-overflow_add-next {𝓁} : needs.bins-scatter_runs-overflow_add-next-goal {𝓁}
+bins-scatter_runs-overflow_add-next known =
+    let b = known.args.base in
+    let sh = known.args.shift in
+    let M = known.args.mask in
+    let F = known.args.from.now in
+    let k = known.loop-k.k in
+    let dg = known.digit.result in
+    let dm = digit_le _ M dg known.digit.is in
+    let nl : dg < length known.args.next.old = omega (dm, known.requires.unnamed-1.1, known.ranges.next-length) in
+    let n = has_some known.args.next.old dg nl in
+    let r = has_some known.args.runs.old dg (omega (dm, known.requires.digits)) in
+    let mq = known.loop-k.invariant.1 dg n.0 known.element-next.value dm n.1 known.element-next.is in
+    let room = known.requires.room dg n.0 r.0 dm n.1 r.1 in
+    let sp = count_split b sh M dg F k in
+    let x = known.element-from.value in
+    let dr = count_drop_at b sh M dg F k x known.element-from.is in
+    let one = cond_one (digit_of b sh M x) dg (sym known.digit.is) in
+    omega (mq, room.1, sp, dr, one)
+
+-- One key more: its digit's `next` one more, the others as they were, and the run written keeps
+-- its length.
+pub bins-scatter_runs-loop-k-preserved {𝓁} : needs.bins-scatter_runs-loop-k-preserved-goal {𝓁}
+bins-scatter_runs-loop-k-preserved known =
+    let b = known.args.base in
+    let sh = known.args.shift in
+    let M = known.args.mask in
+    let F = known.args.from.now in
+    let k = known.loop-k.k in
+    let dg = known.digit.result in
+    let x = known.element-from.value in
+    let h = known.loop-k.next in
+    let v = known.element-next.value in
+    let dd : dg ≡ digit_of b sh M x = known.digit.is in
+    let qk : known.k.result ≡ suc k = omega (known.k.is) in
+    let old = known.loop-k.invariant.1 in
+    let rv = known.element-runs.value in
+    ( omega (known.k.is, known.loop-k-test.is, known.len.ensures.value)
+    , λ e n w le hn hw.
+        let ct = count_take_suc b sh M e F k x known.element-from.is in
+        let ck : count_digit b sh M e (take known.k.result F) ≡ count_digit b sh M e (take (suc k) F) =
+          ap (λ m. count_digit b sh M e (take m F)) qk in
+        elim (at_set h dg e (v + 1) hw) [
+          inl same ↦
+            let ed : dg ≡ e = omega (same.0) in
+            let hv' : get_elem? h e ≡ some v = subst (λ t. get_elem? h t ≡ some v) ed known.element-next.is in
+            let prev = old e n v le hn hv' in
+            let one = cond_one (digit_of b sh M x) e (sym dd ∙ ed) in
+            omega (prev, same.1, ct, ck, one)
+        | inr other ↦
+            let prev = old e n w le hn other.1 in
+            let zero = cond_zero (digit_of b sh M x) e (λ he. other.0 (omega (he, dd))) in
+            omega (prev, ct, ck, zero) ]
+    , λ e r s hr hs.
+        elim (at_set known.loop-k.runs dg e _ hs) [
+          inl same ↦
+            let ed : dg ≡ e = omega (same.0) in
+            let hv' = subst (λ t. get_elem? known.loop-k.runs t ≡ some rv) ed known.element-runs.is in
+            let prev = known.loop-k.invariant.2 e r rv hr hv' in
+            let ls : length s.old ≡ length (set rv.old v x) = ap (λ t. length t.old) same.1 in
+            omega (prev, ls, length-set rv.old v x)
+        | inr other ↦ known.loop-k.invariant.2 e r s hr other.1 ] )
+
+-- At the end every key is read.
+pub bins-scatter_runs-returns-clause-counted {𝓁} : needs.bins-scatter_runs-returns-clause-counted-goal {𝓁}
+bins-scatter_runs-returns-clause-counted known d n m le hn hm =
+    let F = known.args.from.now in
+    let hm' : get_elem? known.loop-k.next d ≡ some m = subst (λ l. get_elem? l d ≡ some m) known.end-next hm in
+    let prev = known.loop-k.invariant.1 d n m le hn hm' in
+    let kk : take known.loop-k.k F ≡ F =
+      ap (λ j. take j F) (omega (known.loop-k.invariant.0, known.loop-k-test.is, known.len.ensures.value)) ∙ take-length F in
+    let c : count_digit known.args.base known.args.shift known.args.mask d (take known.loop-k.k F)
+        ≡ count_digit known.args.base known.args.shift known.args.mask d F =
+      ap (count_digit known.args.base known.args.shift known.args.mask d) kk in
+    omega (prev, c)
+
+-- ---- `sort`'s scatter closure, first pass: chunk by chunk into the runs
+
+-- Before the chunks: every entry is 0 (`filled`), the count of no chunks.
+pub bins-sort-closure-2-Fn-call-loop-j-init {𝓁} : needs.bins-sort-closure-2-Fn-call-loop-j-init-goal {𝓁}
+bins-sort-closure-2-Fn-call-loop-j-init known =
+    let P = known.args.parameter-1.1 in
+    let S = known.args.self.now in
+    let at = P.old.worker.old.at in
+    let filled = known.requires.lower.filled in
+    let digits = known.requires.lower.digits in
+    ( digits
+    , omega
+    , omega
+    , λ e v le hv.
+        let r = has_some P.old.runs e (omega (le, digits)) in
+        let f = filled e r.0 le r.1 in
+        let v0 : v ≡ 0 = some-injective v 0 (sym hv ∙ f.0) in
+        let q : at - at ≡ 0 = omega in
+        let c0 : count_chunks S.base.now S.shift.now S.mask.now e S.counts.now S.from.now at (at - at) ≡ 0 =
+          ap (count_chunks S.base.now S.shift.now S.mask.now e S.counts.now S.from.now at) q in
+        omega (v0, c0)
+    , λ e r s hr hs. sym (ap (λ t. length t.old) (some-injective r s (sym hr ∙ hs)))
+    , refl
+    , refl )
+
+-- Chunk j's keys of digit d go from entry d on, inside run d, which holds all the part's.
+pub bins-sort-closure-2-Fn-call-scatter_runs-requires-clause-room {𝓁} : needs.bins-sort-closure-2-Fn-call-scatter_runs-requires-clause-room-goal {𝓁}
+bins-sort-closure-2-Fn-call-scatter_runs-requires-clause-room known d n r le hn hr =
+    let P = known.args.parameter-1.1 in
+    let S = known.args.self.now in
+    let bs = S.base.now in
+    let sh = S.shift.now in
+    let M = S.mask.now in
+    let C = S.counts.now in
+    let F = S.from.now in
+    let at = P.old.worker.old.at in
+    let cnt = P.old.worker.old.count in
+    let j = known.loop-j.j in
+    let inv = known.loop-j.invariant in
+    let z = known.if-pass-eq0.is in
+    let np = inv.3 d n le hn in
+    let hr' : get_elem? known.loop-j.part-runs d ≡ some r =
+      ap (λ l. get_elem? l d) (sym known.deref_mut.ensures.before) ∙ hr in
+    let r0 = has_some P.old.runs d (omega (le, known.requires.lower.digits)) in
+    let ls = inv.4 d r0.0 r r0.1 hr' in
+    let f = known.requires.lower.filled d r0.0 le r0.1 in
+    let full = f.2 z in
+    let src = chunk_is C F known.index.result.now j known.element-value-counts.value
+      known.element-value-counts.is known.index.ensures.value in
+    let q : 0 + j ≡ at + (j - at) = omega (inv.1) in
+    let cs : count_digit bs sh M d known.index.result.now ≡ count_digit bs sh M d (chunk_at C F (at + (j - at))) =
+      ap (count_digit bs sh M d) (src ∙ ap (chunk_at C F) q) in
+    let t : count_chunks bs sh M d C F at (suc (j - at))
+        ≡ count_chunks bs sh M d C F at (j - at) + count_digit bs sh M d (chunk_at C F (at + (j - at))) = refl in
+    let mono = chunks_mono bs sh M d C F at (suc (j - at)) (cnt - suc (j - at)) in
+    let ce : suc (j - at) + (cnt - suc (j - at)) ≡ cnt = omega (inv.1, known.loop-j-test.is) in
+    let qc : count_chunks bs sh M d C F at (suc (j - at) + (cnt - suc (j - at))) ≡ count_chunks bs sh M d C F at cnt =
+      ap (count_chunks bs sh M d C F at) ce in
+    let up : n + count_digit bs sh M d known.index.result.now ≤ length r.old =
+      omega (np, cs, t, mono, qc, ls, full) in
+    (up, omega (up, ls, f.1))
+
+-- Chunk j scattered: each entry moves on by digit e's keys of chunk j, and the runs keep their
+-- lengths.
+pub bins-sort-closure-2-Fn-call-loop-j-preserved {𝓁} : needs.bins-sort-closure-2-Fn-call-loop-j-preserved-goal {𝓁}
+bins-sort-closure-2-Fn-call-loop-j-preserved known =
+    let S = known.args.self.now in
+    let bs = S.base.now in
+    let sh = S.shift.now in
+    let M = S.mask.now in
+    let C = S.counts.now in
+    let F = S.from.now in
+    let at = known.args.parameter-1.1.old.worker.old.at in
+    let j = known.loop-j.j in
+    let inv = known.loop-j.invariant in
+    let before = known.deref_mut.ensures.before in
+    let after = known.deref_mut.ensures.after in
+    let src = chunk_is C F known.index.result.now j known.element-value-counts.value
+      known.element-value-counts.is known.index.ensures.value in
+    let q : 0 + j ≡ at + (j - at) = omega (inv.1) in
+    ( omega (ap length after, known.deref_mut.range-last_length, ap length before, inv.0)
+    , omega (known.j.is, inv.1)
+    , omega (known.j.is, known.loop-j-test.is)
+    , λ e v le hv.
+        let a = has_some known.loop-j.part-worker-histogram e
+          (omega (le, known.requires.lower.unnamed-1.0, known.ranges-loop-j.part-worker-histogram-length)) in
+        let np = inv.3 e a.0 le a.1 in
+        let vn = known.scatter_runs.ensures.counted e a.0 v le a.1 hv in
+        let cs : count_digit bs sh M e known.index.result.now ≡ count_digit bs sh M e (chunk_at C F (at + (j - at))) =
+          ap (count_digit bs sh M e) (src ∙ ap (chunk_at C F) q) in
+        let t : count_chunks bs sh M e C F at (suc (j - at))
+            ≡ count_chunks bs sh M e C F at (j - at) + count_digit bs sh M e (chunk_at C F (at + (j - at))) = refl in
+        let js : known.j.result - at ≡ suc (j - at) = omega (known.j.is, inv.1) in
+        let qj : count_chunks bs sh M e C F at (known.j.result - at) ≡ count_chunks bs sh M e C F at (suc (j - at)) =
+          ap (count_chunks bs sh M e C F at) js in
+        omega (np, vn, cs, t, qj)
+    , λ e r s hr hs.
+        let hs' : get_elem? known.deref_mut.result.new e ≡ some s = ap (λ l. get_elem? l e) after ∙ hs in
+        let lt : e < length known.deref_mut.result.old =
+          omega (at_bound known.deref_mut.result.new e hs', known.deref_mut.range-last_length) in
+        let x = has_some known.deref_mut.result.old e lt in
+        let kept = known.scatter_runs.ensures.kept e x.0 s x.1 hs' in
+        let hx : get_elem? known.loop-j.part-runs e ≡ some x.0 = ap (λ l. get_elem? l e) (sym before) ∙ x.1 in
+        let prev = inv.4 e r x.0 hr hx in
+        omega (kept, prev)
+    , refl
+    , refl )
+
+-- ---- Groundwork for the covering: the counts of all digits add up to the keys
+
+-- f 0 + … + f (n − 1).
+abbrev pub upto : (ℕ → ℕ) → ℕ → ℕ
+upto f zero = 0
+upto f (suc n) = upto f n + f n
+
+-- A histogram whose first n entries are f's sums to f's first n.
+pub summed_upto : (h : List ℕ) (f : ℕ → ℕ) (n : ℕ) → n ≤ length h
+    → ((e v : ℕ) → e < n → get_elem? h e ≡ some v → v ≡ f e)
+    → summed (take n h) ≡ upto f n
+summed_upto h f zero _ _ = refl
+summed_upto h f (suc n) le hf =
+    let a = has_some h n (omega (le)) in
+    let r = summed_upto h f n (omega (le)) (λ e v lt hv. hf e v (omega (lt)) hv) in
+    let ts = total_take_suc h n a.0 a.1 in
+    let an : a.0 ≡ f n = hf n a.0 (omega) a.1 in
+    let u : upto f (suc n) ≡ upto f n + f n = refl in
+    omega (r, ts, an, u)
+
+-- How many of the digits below n a digit d is: none from d on.
+hits_ge : (d n : ℕ) → n ≤ d → upto (λ e. cond (eqb d e) 1 0) n ≡ 0
+hits_ge d zero _ = refl
+hits_ge d (suc n) le =
+    let r = hits_ge d n (omega (le)) in
+    let z = cond_zero d n (λ h. absurd (omega (h, le))) in
+    let u : upto (λ e. cond (eqb d e) 1 0) (suc n) ≡ upto (λ e. cond (eqb d e) 1 0) n + cond (eqb d n) 1 0 = refl in
+    omega (r, z, u)
+
+-- d < n or not.
+pub decide_lt : (d n : ℕ) → (d < n) ⊎ (n ≤ d)
+decide_lt d n = elim (decide_zero (n - d)) [
+    inl z ↦ inr (omega (z))
+  | inr nz ↦ inl (omega (nz)) ]
+
+-- … and one below n when d < n.
+hits_lt : (d n : ℕ) → d < n → upto (λ e. cond (eqb d e) 1 0) n ≡ 1
+hits_lt d zero lt = absurd (omega (lt))
+hits_lt d (suc n) lt =
+    let u : upto (λ e. cond (eqb d e) 1 0) (suc n) ≡ upto (λ e. cond (eqb d e) 1 0) n + cond (eqb d n) 1 0 = refl in
+    elim (decide_lt d n) [
+      inl l ↦
+        let r = hits_lt d n l in
+        let z = cond_zero d n (λ h. absurd (omega (h, l))) in
+        omega (r, z, u)
+    | inr g ↦
+        let dn : d ≡ n = omega (g, lt) in
+        let r = hits_ge d n (omega (dn)) in
+        let o = cond_one d n dn in
+        omega (r, o, u) ]
+
+-- One key more: each digit's count, summed over the digits below n, gains the key's hits.
+upto_cons : (b s m : ℕ) (x : ℕ) (l : List ℕ) (n : ℕ)
+    → upto (λ e. count_digit b s m e (x ∷ l)) n
+      ≡ upto (λ e. count_digit b s m e l) n + upto (λ e. cond (eqb (digit_of b s m x) e) 1 0) n
+upto_cons b s m x l zero =
+    let a : upto (λ e. count_digit b s m e (x ∷ l)) zero ≡ 0 = refl in
+    let c : upto (λ e. count_digit b s m e l) zero ≡ 0 = refl in
+    let d : upto (λ e. cond (eqb (digit_of b s m x) e) 1 0) zero ≡ 0 = refl in
+    omega (a, c, d)
+upto_cons b s m x l (suc n) =
+    let r = upto_cons b s m x l n in
+    let u1 : upto (λ e. count_digit b s m e (x ∷ l)) (suc n)
+        ≡ upto (λ e. count_digit b s m e (x ∷ l)) n + (cond (eqb (digit_of b s m x) n) 1 0 + count_digit b s m n l) = refl in
+    let u2 : upto (λ e. count_digit b s m e l) (suc n) ≡ upto (λ e. count_digit b s m e l) n + count_digit b s m n l = refl in
+    let u3 : upto (λ e. cond (eqb (digit_of b s m x) e) 1 0) (suc n)
+        ≡ upto (λ e. cond (eqb (digit_of b s m x) e) 1 0) n + cond (eqb (digit_of b s m x) n) 1 0 = refl in
+    omega (r, u1, u2, u3)
+
+-- No keys, no counts.
+upto_nil : (b s m : ℕ) (n : ℕ) → upto (λ e. count_digit b s m e []) n ≡ 0
+upto_nil b s m zero = refl
+upto_nil b s m (suc n) =
+    let r = upto_nil b s m n in
+    let u : upto (λ e. count_digit b s m e []) (suc n) ≡ upto (λ e. count_digit b s m e []) n + 0 = refl in
+    omega (r, u)
+
+-- Every key has one digit up to the mask, so the counts of digits 0 to mask add up to the keys.
+pub digits_total : (b s m : ℕ) (l : List ℕ) → upto (λ e. count_digit b s m e l) (m + 1) ≡ length l
+digits_total b s m [] =
+    let z : (n : ℕ) → upto (λ e. count_digit b s m e []) n ≡ 0 = upto_nil b s m in
+    z (m + 1)
+digits_total b s m (x ∷ l) =
+    let r = digits_total b s m l in
+    let c = upto_cons b s m x l (m + 1) in
+    let dl : digit_of b s m x ≤ m = digit_le _ m (digit_of b s m x) refl in
+    let one = hits_lt (digit_of b s m x) (m + 1) (omega (dl)) in
+    let len : length (x ∷ l) ≡ length l + 1 = omega in
+    omega (r, c, one, len)
+
+
+-- In a later pass a worker's histogram, to the mask, adds up to exactly its part's keys: each
+-- key has one digit up to the mask (`digits_total`).
+pub bins-sort-closure-1-Fn-call-returns {𝓁} : needs.bins-sort-closure-1-Fn-call-returns-goal {𝓁}
+bins-sort-closure-1-Fn-call-returns known =
+    let S = known.args.self.now in
+    let W = known.args.parameter-1.1.new in
+    let H = W.histogram in
+    let L = drop W.at (take (W.at + W.count) S.from.now) in
+    let cn : (e v : ℕ) → e ≤ S.mask.now → get_elem? H e ≡ some v → ¬ (S.pass.now ≡ 0)
+        → v ≡ count_digit S.base.now S.shift.now S.mask.now e L = grind_qf in
+    let fits : 0 < S.pass.now → W.at + W.count ≤ length S.from.now = grind_qf in
+    let hl : length H ≡ 4096 = grind_qf in
+    let fewer : S.mask.now < 4096 = grind_qf in
+    let eq : ¬ (S.pass.now ≡ 0) → summed (take (S.mask.now + 1) H) ≡ W.count = λ np.
+      let f : ℕ → ℕ = λ e. count_digit S.base.now S.shift.now S.mask.now e L in
+      let len : length L ≡ W.count =
+        omega (length-drop W.at (take (W.at + W.count) S.from.now), length-take (W.at + W.count) S.from.now,
+          fits (omega (np))) in
+      summed_upto H f (S.mask.now + 1) (omega (hl, fewer)) (λ e v lt hv. cn e v (omega (lt)) hv np)
+      ∙ digits_total S.base.now S.shift.now S.mask.now L ∙ len in
+    record { lower = record {
+      counts = grind_qf;
+      tallied = (grind_qf, eq, grind_qf, grind_qf, grind_qf);
+      counted = grind_qf;
+      parted = grind_qf } }

@@ -50,7 +50,7 @@ from Rattle.fast.specs.Tiles use Bounded, ChannelB, Channelled, Developed, Lane,
 from Rattle.fast.crate.invariants use Written
 from std.Logic use inl, inr, ◌⊎◌
 from reals.Field.FieldLaws use <_irrefl, <_of_<_of_≤
-from Rattle.fast.specs.Tiles use Channel, Ends, Faint, Fresh, Light, Thins, TileInput
+from Rattle.fast.specs.Tiles use ChannelB, Ends, Faint, Fresh, LightB, Seen, Thins, TileInput
 from Rattle.model.specs.Space use near
 from reals.Field.Size use abs-≤
 from Rattle.model.specs.Picture use Order, Rules
@@ -272,7 +272,7 @@ raster-levels-returns known k x r hv hr =
 
 -- ---- From `Light` to a byte, where the light is at most 2 (the pixel does not saturate)
 
--- A lane whose weight is within 1/16384 of T (from 0 to 1), whose colour is within 1/1024 of a
+-- A lane whose weight is within 1/16384 of T (from 0 to 1), whose colour is within 1/400 of a
 -- light L from −1 to 2, against a background from 0 to 4: the byte `develop` makes is one the
 -- spec allows for L + b·T. (These are the bounds that a repaired `Light` would give; NOTES.md,
 -- seventh part.)
@@ -280,7 +280,7 @@ pub lane_light : {w b x f m p q : Float} (T L : ℝ)
     → IsFinite w → IsFinite b → IsFinite x
     → real w - T ≤± 𝟙 / 16384 → 𝟘 ≤ T → T ≤ 𝟙
     → 𝟘 ≤ real b → real b ≤ whole 4
-    → real x - L ≤± 𝟙 / 1024 → 𝟘 - 𝟙 ≤ L → L ≤ whole 2
+    → real x - L ≤± 𝟙 / 400 → 𝟘 - 𝟙 ≤ L → L ≤ whole 2
     → canonicalize f ≡ Ieee.mul_add binary32 w b x
     → m ≡ least (greatest f (of_bits binary32 0)) (of_bits binary32 1065353216)
     → canonicalize p ≡ Ieee.mul binary32 (of_bits binary32 1132396544) m
@@ -343,12 +343,12 @@ lane_saturated {w} {b} {x} {f} {m} {p} {q} T L fw fb fx wT T0 T1 b0 b4 L2 x0 xs 
 -- ---- A channel of `develop`: either side of light 2, by cases
 
 -- The bounds a repaired `Light` would give a channel lane (NOTES.md, seventh part): finite, within
--- 1/1024 of a light from −1 to 2, or above 3/2 (and below 2¹⁵) where the light is 2 or more.
+-- 1/400 of a light from −1 to 2, or above 3/2 (and below 2¹⁵) where the light is 2 or more.
 pub channel_develop : {w b x f m p q : Float} (T L : ℝ)
     → IsFinite w → IsFinite b → IsFinite x
     → real w - T ≤± 𝟙 / 16384 → 𝟘 ≤ T → T ≤ 𝟙
     → 𝟘 ≤ real b → real b ≤ whole 4
-    → (L ≤ whole 2 → (𝟘 - 𝟙 ≤ L) × (real x - L ≤± 𝟙 / 1024))
+    → (L ≤ whole 2 → (𝟘 - 𝟙 ≤ L) × (real x - L ≤± 𝟙 / 400))
     → (whole 2 ≤ L → (𝟙 + 𝟙 / 2 ≤ real x) × (real x ≤± whole 32768))
     → canonicalize f ≡ Ieee.mul_add binary32 w b x
     → m ≡ least (greatest f (of_bits binary32 0)) (of_bits binary32 1065353216)
@@ -467,32 +467,8 @@ pub no_ends : (scene : Scene) (camera : Camera) (px py : ℕ) (T : ℝ) (L : Vec
 no_ends scene camera px py T L none (rest, shown, stop) =
     unlit scene camera px py none _ (shown _ (lit_end scene camera px py T rest stop))
 
--- So `draw_all` with an empty list cannot meet `pixels` for the order [0] of a scene with no
--- Gaussians: its `TileInput` holds (nothing listed, and the missing Gaussian is "faint"), and no
--- tile is `Light`.
-pub empty_list_false : (scene : Scene) (camera : Camera) (index : ℕ → ℕ) (splats : List project-Splat)
-    (x0 y0 columns rows : ℕ) (left red green blue : List (List Float))
-    → scene.gaussians ≡ [] → 0 Nat.< columns → 0 Nat.< rows
-    → (TileInput scene camera (0 ∷ []) index splats [] x0 y0 columns rows
-        → Light scene camera (0 ∷ []) x0 y0 columns rows left red green blue)
-    → ⊥
-empty_list_false scene camera index splats x0 y0 columns rows left red green blue none wide tall pixels =
-    let faint : (px py : ℕ) → Faint scene camera 0 px py =
-      λ px py sp member. let (g, found, _) = member in
-        absurd (grind only (ap (λ l. get_elem? l 0) (sym none) ∙ found)) in
-    let input : TileInput scene camera (0 ∷ []) index splats [] x0 y0 columns rows =
-      (λ k id h. absurd (grind only h), λ c r _ _. (faint (x0 Nat.+ c) (y0 Nat.+ r), tt)) in
-    let (T, L, ends, _, _, _, _) = pixels input 0 0 wide tall in
-    no_ends scene camera (x0 Nat.+ 0) (y0 Nat.+ 0) T L none ends
-
 -- ---- Toward `draw_all`'s `pixels`, under the repair: a pixel that the list leaves no splat
 -- of ends black with all of T to come, once each Gaussian of the order has a splat.
-
--- Each Gaussian of the list has a splat (`projects` gives it for an `Order` of a tame scene).
-abbrev pub Seen : Scene → Camera → List ℕ → Type 1
-Seen _ _ [] = Unit {1}
-Seen scene camera (i ∷ rest) =
-    ((sp : Splat) × sp ∈ (gaussian scene i >>= project camera scene.sh_degree)) × Seen scene camera rest
 
 -- Faint Gaussians are skipped, one by one.
 pub skips : (scene : Scene) (camera : Camera) (px py : ℕ) (order : List ℕ) {T : ℝ} {L : Vec}
@@ -581,26 +557,28 @@ lane_number (suc (suc (suc (suc (suc (suc zero)))))) x h = lit_is 1086324736 6 x
 lane_number (suc (suc (suc (suc (suc (suc (suc zero))))))) x h = lit_is 1088421888 7 x (grind only h) (tt, refl)
 lane_number (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) x h = absurd (grind only h)
 
--- `draw_all`'s early return (an empty list), under the repair: with `start`'s `Fresh` tile and
--- every Gaussian of the order seen, the tile is `Light` with T = 1 and no light yet.
+-- `draw_all`'s early return (an empty list): with `start`'s `Fresh` tile, the tile is `LightB`
+-- with T = 1 and no light yet (every Gaussian of the order is faint and `Seen`).
 pub quiet_light : (scene : Scene) (camera : Camera) (order : List ℕ) (index : ℕ → ℕ)
     (splats : List project-Splat) (x0 y0 columns rows : ℕ) (left red green blue : List (List Float))
     → Fresh columns rows left red green blue → rows Nat.≤ 64
     → TileInput scene camera order index splats [] x0 y0 columns rows
-    → Seen scene camera order
-    → Light scene camera order x0 y0 columns rows left red green blue
+    → LightB scene camera order x0 y0 columns rows left red green blue
 unfolding follows
-quiet_light scene camera order index splats x0 y0 columns rows left red green blue fresh small input seen
+quiet_light scene camera order index splats x0 y0 columns rows left red green blue fresh small input
     c r hc hr =
+    let (_, thins, seen) = input in
     let one : (x : Float) → x ≡ of_bits binary32 1065353216
-        → near (𝟙 / 4096 + 𝟙 / 1099511627776) 𝟙 (real x) =
-      λ x e. subst (λ y. near (𝟙 / 4096 + 𝟙 / 1099511627776) 𝟙 (real y)) (sym e)
-        (abs-≤ _ _ (linear (of_≡ one32_value) (reify atom))) in
-    let dark : (x : Float) → x ≡ of_bits binary32 0 → Channel 𝟘 x =
-      λ x e. ( λ _. subst (λ y. near (𝟙 / 1024) 𝟘 (real y)) (sym e)
-                 (abs-≤ _ _ (linear (of_≡ zero32_value) (reify atom)))
-             , λ h. absurd (<_irrefl _ (<_of_<_of_≤ _ _ _ h (linear tt (reify atom)))) ) in
-    ( 𝟙, black, quiet_ends scene camera (x0 Nat.+ c) (y0 Nat.+ r) order (input.1 c r hc hr) seen
+        → IsFinite x × (real x - 𝟙 ≤± 𝟙 / 16384) =
+      λ x e. subst (λ y. IsFinite y × (real y - 𝟙 ≤± 𝟙 / 16384)) (sym e)
+        (tt, linear (of_≡ one32_value) (reify atom)) in
+    let dark : (x : Float) → x ≡ of_bits binary32 0 → ChannelB 𝟘 x =
+      λ x e. subst (λ y. ChannelB 𝟘 y) (sym e)
+        ( tt
+        , λ _. (linear tt (reify atom), linear (of_≡ zero32_value) (reify atom))
+        , λ h. absurd (<_irrefl _ (<_of_<_of_≤ _ _ _ (by_margin 1 (linear tt (reify atom))) h)) ) in
+    ( 𝟙, black, quiet_ends scene camera (x0 Nat.+ c) (y0 Nat.+ r) order (thins c r hc hr) seen
+    , linear tt (reify atom), linear tt (reify atom)
     , λ x l. one x (fresh.0 c r hc hr (omega only (hr, small)) x l)
     , λ x l. dark x (fresh.1 _ _ x l)
     , λ x l. dark x (fresh.2 _ _ x l)

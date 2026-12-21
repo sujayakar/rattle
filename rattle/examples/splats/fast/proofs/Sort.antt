@@ -10,7 +10,7 @@ from native.List use length
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from native.Nat use div-lt_iff_lt-mul, div-one, mod-eq_of_lt
 from native.Bits use two-pow-le-two-pow, two-pow-pos
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr
 from Rattle.fast.specs.Stages use shown
 from std.List use List, Perm, [], ◌∷◌
@@ -47,7 +47,7 @@ bins-sort-loop-pass-init known =
     let p : 2 ^ w.result ≤ 2 ^ 12 = two-pow-le-two-pow w.result 12 wide.0 in
     let r : 2 ^ w.result % 4294967296 ≡ 2 ^ w.result = mod-eq_of_lt (omega p) in
     let q : 1 * 2 ^ w.result ≡ 2 ^ w.result = omega in
-    (omega, wide.1, wide.0, omega (m.is, r, p, q), refl, refl, same_refl known.args.workers.old)
+    (omega, wide.1, wide.0, omega (m.is, r, p, q), refl, refl, same_refl known.args.workers.old, λ _. refl)
 
 pub bins-sort-overflow_sub-mask {𝓁} : needs.bins-sort-overflow_sub-mask-goal {𝓁}
 bins-sort-overflow_sub-mask known =
@@ -138,13 +138,24 @@ bins-sort-overflow_mul-j-then-pass-eq0 known =
     omega (fits, known.ranges.keys-length)
 
 
--- Worker i of `sort`'s workers, which are as many as `parts` (they keep their length).
+-- Worker i of `sort`'s workers, which are as many as `parts` (they keep their length). In the
+-- first pass the source is `keys` as `sort` got them, whose shown keys are the `visible`.
 pub bins-sort-each-requires {𝓁} : needs.bins-sort-each-requires-goal {𝓁}
 bins-sort-each-requires known i a h w e =
     let lt : i < known.len-parts.result =
       omega (at_bound known.loop-pass.workers i h, known.loop-pass.workers-keeps_length,
         known.len-parts.ensures.value) in
-    grind (lt)
+    let few0 : known.loop-pass.pass ≡ 0
+        → length (shown 0 known.args.counts.now known.if-pass-eq0.value-field-0.now) ≡ known.args.visible =
+      λ z. elim known.if-pass-eq0.branch [
+        inl way ↦
+          let src : known.if-pass-eq0.value-field-0.now ≡ known.args.keys.old =
+            ap (λ v. v.now) way.value-field-0-is ∙ known.loop-pass.invariant.7 z in
+          subst (λ ks. length (shown 0 known.args.counts.now ks) ≡ known.args.visible) (sym src)
+            known.requires.visible
+      | inr way ↦ absurd (way.if-pass-eq0.is (omega (z)))
+      ] in
+    grind (lt, few0)
 
 -- A part's scatter of the first pass reads whole chunks, which are inside its source.
 pub bins-sort-closure-2-Fn-call-overflow_mul-j {𝓁} : needs.bins-sort-closure-2-Fn-call-overflow_mul-j-goal {𝓁}

@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Binnable ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
-from native.Nat use suc-ne-zero, suc_inj, zero-lt-suc
+from native.Nat use suc-ne-zero, suc_inj, zero-lt-suc, suc-mul
 from native.Bool use eqb
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr, ∥∥₁_elim
@@ -19,7 +19,7 @@ from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Option use Option, none, some
 from Rattle.fast.types use Worker, project-Place
-from Rattle.fast.specs.Stages use BoxedOne, Counted, SameCounts, at_one, at_slots, listed, shown, slot, tally
+from Rattle.fast.specs.Stages use BoxedOne, Counted, SameCounts, at_one, at_slots, listed, meets, shown, slot, tally
 from Rattle.fast.crate.proofs.Frame use listed_length
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_take, has_some
 
@@ -325,3 +325,61 @@ impl-Frame-sort-returns-clause-binnable known =
             (subst (λ b. Counted known.borrow-deref_mut-2.new ranges g b known.args.self.new.rows) (sym n_columns)
               (subst (λ c. Counted known.borrow-deref_mut-2.new ranges g columns c) (sym n_rows) counted_g))))
     )
+
+-- ---- Groundwork for the bin closure's counts (NOTES.md, ninth part)
+
+app_nil_listed : (l : List ℕ) → l ++ [] ≡ l
+app_nil_listed [] = refl
+app_nil_listed (x ∷ l) = ap (λ r. x ∷ r) (app_nil_listed l)
+
+app_assoc_listed : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+app_assoc_listed [] b c = refl
+app_assoc_listed (x ∷ a) b c = ap (λ r. x ∷ r) (app_assoc_listed a b c)
+
+-- Place k more: a tile's list gains place k's id if it meets the tile.
+pub listed_take_suc : (ranges : List (List ℕ)) (places : List project-Place) (k : ℕ) (p : project-Place)
+    (tx ty : ℕ) → get_elem? places k ≡ some p
+    → listed ranges (take (suc k) places) tx ty
+      ≡ listed ranges (take k places) tx ty ++ cond (meets ranges p tx ty) [ p.id ] []
+listed_take_suc ranges [] k p tx ty h = absurd (grind only h)
+listed_take_suc ranges (q ∷ rest) zero p tx ty h =
+    let qp : q ≡ p = grind only h in
+    let a : listed ranges (take (suc zero) (q ∷ rest)) tx ty ≡ cond (meets ranges q tx ty) [ q.id ] [] ++ [] = refl in
+    let b : listed ranges (take zero (q ∷ rest)) tx ty ++ cond (meets ranges p tx ty) [ p.id ] []
+        ≡ cond (meets ranges p tx ty) [ p.id ] [] = refl in
+    a ∙ app_nil_listed _ ∙ ap (λ x. cond (meets ranges x tx ty) [ x.id ] []) qp ∙ sym b
+listed_take_suc ranges (q ∷ rest) (suc k) p tx ty h =
+    let r = listed_take_suc ranges rest k p tx ty h in
+    let c = cond (meets ranges q tx ty) [ q.id ] [] in
+    let a : listed ranges (take (suc (suc k)) (q ∷ rest)) tx ty ≡ c ++ listed ranges (take (suc k) rest) tx ty = refl in
+    let b : listed ranges (take (suc k) (q ∷ rest)) tx ty ≡ c ++ listed ranges (take k rest) tx ty = refl in
+    a ∙ ap (λ l. c ++ l) r ∙ sym (app_assoc_listed c _ _) ∙ ap (λ l. l ++ cond (meets ranges p tx ty) [ p.id ] []) (sym b)
+
+-- The first k places list no more than all of them.
+pub listed_take_le : (ranges : List (List ℕ)) (places : List project-Place) (k tx ty : ℕ)
+    → length (listed ranges (take k places) tx ty) ≤ length (listed ranges places tx ty)
+listed_take_le ranges places zero tx ty =
+    let z : length (listed ranges (take zero places) tx ty) ≡ 0 = refl in omega (z)
+listed_take_le ranges [] (suc k) tx ty =
+    let z : length (listed ranges (take (suc k) []) tx ty) ≡ 0 = refl in omega (z)
+listed_take_le ranges (q ∷ rest) (suc k) tx ty =
+    let r = listed_take_le ranges rest k tx ty in
+    let c = cond (meets ranges q tx ty) [ q.id ] [] in
+    let a : length (listed ranges (take (suc k) (q ∷ rest)) tx ty) ≡ length c + length (listed ranges (take k rest) tx ty) =
+      length-append c _ in
+    let b : length (listed ranges (q ∷ rest) tx ty) ≡ length c + length (listed ranges rest tx ty) =
+      length-append c _ in
+    omega (r, a, b)
+
+-- A tile's index ty·columns + tx names one tile, tx below the columns.
+pub tile_index : (cols ty tx ty' tx' : ℕ) → tx < cols → tx' < cols → ty * cols + tx ≡ ty' * cols + tx'
+    → (ty ≡ ty') × (tx ≡ tx')
+tile_index cols zero tx zero tx' lt lt' e =
+    let a : zero * cols ≡ 0 = omega in (refl, omega (a, e))
+tile_index cols zero tx (suc ty') tx' lt lt' e =
+    let a : zero * cols ≡ 0 = omega in absurd (omega (a, e, suc-mul ty' cols, lt))
+tile_index cols (suc ty) tx zero tx' lt lt' e =
+    let a : zero * cols ≡ 0 = omega in absurd (omega (a, e, suc-mul ty cols, lt'))
+tile_index cols (suc ty) tx (suc ty') tx' lt lt' e =
+    let r = tile_index cols ty tx ty' tx' lt lt' (omega (e, suc-mul ty cols, suc-mul ty' cols)) in
+    (ap suc r.0, r.1)

@@ -11,8 +11,8 @@ use crate::{CHUNK, Worker};
 use crate::project::{Place, TILE};
 use crate::threads::{self, take};
 
-ghost { from native.List use get_elem?, length };
-ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, SameCounts, Sorts, Spans, shown };
+ghost { from native.List use drop, get_elem?, length, take };
+ghost { from Rattle.fast.specs.Stages use Bins, Boxed, Counted, RisingSlots, SameCounts, Sorts, Spans, count_chunks, count_digit, listed, shown, summed };
 
 /// Sorts the visible splats by depth, stably, by the keys' upper halves (the bits of the f32 of
 /// the depth, FACT order in NOTES.md), in passes of up to 12 bits over the bits in which the
@@ -25,6 +25,8 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
     requires room { visible ≤ length keys.old × visible ≤ length spare.old }
     requires spans { Spans workers.old (shown 0 counts.now keys.old) }
     requires chunked { (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length keys.old }
+    requires slots { RisingSlots (shown 0 counts.now keys.old) }
+    requires few { visible < 2 ^ 32 }
     ensures stage { Sorts counts.now keys.old (take visible (cond result spare.new keys.new)) }
     ensures counts { SameCounts workers.old workers.new }
 {
@@ -57,7 +59,31 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
                 pass.now ≡ 0 → (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length from.now
             }
             requires room { visible.now ≤ length from.now }
+            requires few { visible.now < 2 ^ 32 × (pass.now ≡ 0 → length (shown 0 counts.now from.now) ≡ visible.now) }
             ensures counts { worker.new.counts ≡ worker.old.counts }
+            // It counts no more keys than its part holds; one worker's part is all of them.
+            ensures tallied {
+                (pass.now ≡ 0 → summed (take (mask.now + 1) worker.new.histogram)
+                    + length (shown 0 (take worker.new.at counts.now) from.now)
+                    ≤ length (shown 0 (take (worker.new.at + worker.new.count) counts.now) from.now))
+                × (¬ (pass.now ≡ 0) → summed (take (mask.now + 1) worker.new.histogram) ≡ worker.new.count)
+                × (pass.now ≡ 0 → worker.new.at ≡ length counts.now * i / parts.now
+                    × worker.new.at + worker.new.count ≡ length counts.now * (i + 1) / parts.now)
+                × (¬ (pass.now ≡ 0) → worker.new.at ≡ visible.now * i / parts.now
+                    × worker.new.at + worker.new.count ≡ visible.now * (i + 1) / parts.now)
+                × (parts.now ≡ 1 → (worker.new.at ≡ 0)
+                    × (pass.now ≡ 0 → worker.new.count ≡ length counts.now)
+                    × (¬ (pass.now ≡ 0) → worker.new.count ≡ visible.now))
+            }
+            // Each entry up to `mask` is the number of its part's keys with that digit.
+            ensures counted {
+                (e v : ℕ) → e ≤ mask.now → get_elem? worker.new.histogram e ≡ Some v
+                → (pass.now ≡ 0
+                    → v ≡ count_chunks base.now shift.now mask.now e counts.now from.now worker.new.at worker.new.count)
+                  × (¬ (pass.now ≡ 0)
+                    → v ≡ count_digit base.now shift.now mask.now e
+                        (drop worker.new.at (take (worker.new.at + worker.new.count) from.now)))
+            }
             ensures parted {
                 (pass.now ≡ 0 → worker.new.at + worker.new.count ≤ length counts.now)
                 × (0 < pass.now → worker.new.at + worker.new.count ≤ visible.now)
@@ -112,7 +138,7 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
         }
         // Digit by digit, and within a digit worker by worker, which keeps the sort stable: each
         // (digit, worker) gets the next run of `to`, which only that worker writes.
-        let mut runs: Vec<Scatter> = Vec::with_capacity(parts);
+        let mut runs: Vec<Scatter<&mut [u64]>> = Vec::with_capacity(parts);
         {
             let mut ws = &mut workers[..];
             while ws.len() > 0 {
@@ -132,7 +158,7 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
                 d += 1;
             }
         }
-        threads::each(&mut runs, &|_i: usize, part: &mut Scatter|
+        threads::each(&mut runs, &|_i: usize, part: &mut Scatter<&mut [u64]>|
             requires { mask.now < 4096 × shift.now < 32 }
             requires chunked {
                 pass.now ≡ 0 → (j c : ℕ) → get_elem? counts.now j ≡ Some c → j * 2048 + c ≤ length from.now
@@ -142,6 +168,14 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
                 × (0 < pass.now → part.old.worker.old.at + part.old.worker.old.count ≤ length from.now)
             }
             requires digits { mask.now < length part.old.runs }
+            requires filled {
+                (e : ℕ) (r : _) → e ≤ mask.now → get_elem? part.old.runs e ≡ Some r
+                → (get_elem? part.old.worker.old.histogram e ≡ Some 0) × (length r.old < 2 ^ 32)
+                  × (pass.now ≡ 0 → length r.old ≡ count_chunks base.now shift.now mask.now e counts.now from.now
+                        part.old.worker.old.at part.old.worker.old.count)
+                  × (¬ (pass.now ≡ 0) → length r.old ≡ count_digit base.now shift.now mask.now e
+                        (drop part.old.worker.old.at (take (part.old.worker.old.at + part.old.worker.old.count) from.now)))
+            }
             ensures counts {
                 part.new.worker.new ≡ part.old.worker.new
                 × part.new.worker.old.counts ≡ part.old.worker.old.counts
@@ -164,16 +198,27 @@ pub fn sort(workers: &mut [Worker], counts: &[u32], keys: &mut [u64], spare: &mu
     passes % 2 == 1
 }
 
-/// One thread's scatter: its runs of the output, one for each digit.
+/// One thread's scatter: its runs of the output, one for each digit. The runs' type is a
+/// parameter (always `&mut [u64]`) only so that the proof sees, on dropping it, the runs' `&mut`s
+/// end, as with `Projecting` (NOTES.md, Proof).
 #[derive(Drop)]
-struct Scatter<'a> {
+struct Scatter<'a, R> {
     worker: &'a mut Worker,
-    runs: Vec<&'a mut [u64]>,
+    runs: Vec<R>,
 }
 
 /// Puts each key of `from` at `to[next[digit]]`, and moves that on.
 fn scatter(from: &[u64], to: &mut [u64], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32)
     requires { shift < 32 × mask < 4096 }
+    requires room {
+        (d n : ℕ) → d ≤ mask → get_elem? next.old d ≡ Some n
+        → (n + count_digit base shift mask d from.now ≤ length to.old)
+          × (n + count_digit base shift mask d from.now < 2 ^ 32)
+    }
+    ensures counted {
+        (d n m : ℕ) → d ≤ mask → get_elem? next.old d ≡ Some n → get_elem? next.new d ≡ Some m
+        → m ≡ n + count_digit base shift mask d from.now
+    }
 {
     let mut k = 0;
     while k < from.len() {
@@ -189,6 +234,19 @@ fn scatter(from: &[u64], to: &mut [u64], next: &mut [u32; 4096], base: u32, shif
 fn scatter_runs(from: &[u64], runs: &mut [&mut [u64]], next: &mut [u32; 4096], base: u32, shift: u32, mask: u32)
     requires { shift < 32 × mask < 4096 }
     requires digits { mask < length runs.old }
+    requires room {
+        (d n : ℕ) (r : _) → d ≤ mask → get_elem? next.old d ≡ Some n → get_elem? runs.old d ≡ Some r
+        → (n + count_digit base shift mask d from.now ≤ length r.old)
+          × (n + count_digit base shift mask d from.now < 2 ^ 32)
+    }
+    ensures counted {
+        (d n m : ℕ) → d ≤ mask → get_elem? next.old d ≡ Some n → get_elem? next.new d ≡ Some m
+        → m ≡ n + count_digit base shift mask d from.now
+    }
+    ensures kept {
+        (d : ℕ) (r s : _) → get_elem? runs.old d ≡ Some r → get_elem? runs.new d ≡ Some s
+        → length s.old ≡ length r.old
+    }
 {
     let mut k = 0;
     while k < from.len() {
@@ -201,11 +259,12 @@ fn scatter_runs(from: &[u64], runs: &mut [&mut [u64]], next: &mut [u32; 4096], b
 }
 
 /// One thread's band of rows of tiles, and the run of `list` that holds their lists, which starts
-/// at `first`.
+/// at `first`. The run's type is a parameter (always `&mut [u32]`) only so that the proof sees,
+/// on dropping it, the run's `&mut` end, as with `Projecting` (NOTES.md, Proof).
 #[derive(Drop)]
-struct Binning<'a> {
+struct Binning<'a, O> {
     worker: &'a mut Worker,
-    out: &'a mut [u32],
+    out: O,
     first: u32,
 }
 
@@ -291,7 +350,7 @@ pub fn bin(
     }
     // Each band's lists are one run of `list`, from the start of its first tile to the start
     // of the tile after its last, which only its thread writes.
-    let mut bands: Vec<Binning> = Vec::with_capacity(parts);
+    let mut bands: Vec<Binning<&mut [u32]>> = Vec::with_capacity(parts);
     {
         let mut rest = &mut list[..total];
         let mut ws = &mut workers[..];
@@ -304,7 +363,7 @@ pub fn bin(
         }
     }
     let starts = &starts[..];
-    threads::each(&mut bands, &|_i: usize, band: &mut Binning|
+    threads::each(&mut bands, &|_i: usize, band: &mut Binning<&mut [u32]>|
         requires fits {
             band.old.worker.old.at < 2 ^ 32 × band.old.worker.old.count < 2 ^ 32
             × band.old.worker.old.count * columns_count.now ≤ length band.old.worker.old.counts
@@ -315,7 +374,32 @@ pub fn bin(
             (t x : ℕ) → band.old.worker.old.at * columns_count.now ≤ t → t < band.old.worker.old.count * columns_count.now
             → get_elem? starts.now t ≡ Some x → band.old.first ≤ x
         }
+        requires rising {
+            (t u x y : ℕ) → t ≤ u → u ≤ band.old.worker.old.count * columns_count.now
+            → get_elem? starts.now t ≡ Some x → get_elem? starts.now u ≡ Some y → x ≤ y
+        }
         requires boxed { (rows : ℕ) × Boxed ranges.now places.now columns_count.now rows }
+        requires counted {
+            ((tx ty a b : ℕ) → tx < columns_count.now → band.old.worker.old.at ≤ ty → ty < band.old.worker.old.count
+                → get_elem? starts.now (ty * columns_count.now + tx) ≡ Some a
+                → get_elem? starts.now (ty * columns_count.now + tx + 1) ≡ Some b
+                → a + length (listed ranges.now places.now tx ty) ≡ b)
+            × ((t x : ℕ) → band.old.worker.old.at * columns_count.now ≤ t
+                → t < band.old.worker.old.count * columns_count.now
+                → get_elem? starts.now (t + 1) ≡ Some x → x ≤ band.old.first + length band.old.out.old)
+        }
+        // Each tile of the band has its ids in `out`, in the places' order, from its start less
+        // `first`; the run itself, and `first`, are the band's.
+        ensures wrote {
+            (tx ty a j x : ℕ) → tx < columns_count.now → band.old.worker.old.at ≤ ty → ty < band.old.worker.old.count
+            → get_elem? starts.now (ty * columns_count.now + tx) ≡ Some a
+            → get_elem? (listed ranges.now places.now tx ty) j ≡ Some x
+            → get_elem? band.new.out.old (a - band.old.first + j) ≡ Some x
+        }
+        ensures kept {
+            (band.new.out.new ≡ band.old.out.new) × (band.new.first ≡ band.old.first)
+            × (length band.new.out.old ≡ length band.old.out.old)
+        }
     {
         let (starts, places, ranges, columns_count) = (starts, places, ranges, columns_count);
         let worker = &mut *band.worker;

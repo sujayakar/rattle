@@ -7,14 +7,14 @@
 -- fast's own bounds) is not stated yet.
 
 use Prim.Native.Nat as Nat
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌, bit_and
 from Rattle.fast.types use Chunk, Projecting, Worker, project-Place, project-Splat
 from Rattle.model.types use Camera
 from RattleFloats.Value use IsFinite
 from Rattle.model.specs.Tame use Within
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
-from native.Bool use leb, ltb
+from native.Bool use eqb, leb, ltb
 from std.List use List, Perm, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -83,6 +83,13 @@ abbrev pub shown : (j : ℕ) → List ℕ → List ℕ → List ℕ
 shown _ [] _ = []
 shown j (c ∷ rest) keys = take c (drop (j * chunk) keys) ++ shown (suc j) rest keys
 
+-- Keys whose slots rise strictly, as `project_all` leaves them (`Projected`: the k-th key of a
+-- chunk is in slot first + k): the radix sort orders by the top bits only and keeps this order
+-- among equal tops.
+abbrev pub RisingSlots : List ℕ → Type 0
+RisingSlots keys = (k : ℕ) → (a b : ℕ) → get_elem? keys k ≡ some a → get_elem? keys (suc k) ≡ some b
+    → slot a < slot b
+
 -- A list in rising order.
 abbrev pub Rising : List ℕ → Type 0
 Rising keys = (k : ℕ) → (a b : ℕ) → get_elem? keys k ≡ some a → get_elem? keys (suc k) ≡ some b
@@ -140,21 +147,48 @@ abbrev pub SameCounts : List Worker → List Worker → Type 0
 SameCounts a b = (length a ≡ length b)
     × ((i : ℕ) (w v : Worker) → get_elem? a i ≡ some w → get_elem? b i ≡ some v → w.counts ≡ v.counts)
 
+-- `sort`'s digit of a key: the top half less `base`, shifted and masked.
+abbrev pub digit_of : (base shift mask key : ℕ) → ℕ
+digit_of base shift mask key = bit_and (((key / 2 ^ 32) - base) / 2 ^ shift) mask
+
+-- How many keys of a list have digit e.
+abbrev pub count_digit : (base shift mask e : ℕ) → List ℕ → ℕ
+count_digit _ _ _ _ [] = 0
+count_digit base shift mask e (key ∷ rest) =
+    cond (eqb (digit_of base shift mask key) e) 1 0 + count_digit base shift mask e rest
+
+-- Chunk j's visible keys: the first `counts[j]` of its slots.
+abbrev pub chunk_at : (counts keys : List ℕ) → ℕ → List ℕ
+chunk_at counts keys j = drop (j * chunk) (take (j * chunk + get_or counts j 0) keys)
+
+-- How many keys of digit e the n chunks from a hold.
+abbrev pub count_chunks : (base shift mask e : ℕ) (counts keys : List ℕ) (a : ℕ) → ℕ → ℕ
+count_chunks _ _ _ _ _ _ _ zero = 0
+count_chunks base shift mask e counts keys a (suc n) =
+    count_chunks base shift mask e counts keys a n + count_digit base shift mask e (chunk_at counts keys (a + n))
+
+-- The sum of a list's entries (a histogram's, cut to its digits by `take`).
+abbrev pub summed : List ℕ → ℕ
+summed [] = 0
+summed (x ∷ rest) = x + summed rest
+
 -- The workers' counts of the splats that meet tile t, summed.
 abbrev pub tally : List Worker → ℕ → ℕ
 tally [] _ = 0
 tally (w ∷ rest) t = get_or w.counts t 0 + tally rest t
 
 -- What `bin` needs of `project` (FACT counts, bins): every box inside the picture's tiles, a
--- wide box's columns stored for each of its rows of tiles inside the box, and each tile's count
--- exactly the places that meet it.
+-- wide box's columns stored for each of its rows of tiles, inside the box unless the row has
+-- none (`columns` returns 1, first 1 and last 0, for a row where the region misses the box's
+-- columns, as a tilted region past the picture's right edge may), and each tile's count exactly
+-- the places that meet it.
 abbrev pub BoxedOne : List (List ℕ) → (columns rows : ℕ) → project-Place → Type 0
 BoxedOne ranges columns rows p =
     (p.x0 ≤ p.x1) × (p.x1 < columns) × (p.y0 ≤ p.y1) × (p.y1 < rows)
     × (p.x0 < p.x1 → p.y0 < p.y1 → (ty : ℕ) → p.y0 ≤ ty → ty ≤ p.y1
         → (row : List ℕ) × (range : ℕ) × (get_elem? ranges (p.at / 2 ^ 28) ≡ some row)
           × (get_elem? row (p.at % 2 ^ 28 + (ty - p.y0)) ≡ some range)
-          × (range / 2 ^ 16 ≤ p.x1))
+          × (range % 2 ^ 16 ≤ range / 2 ^ 16 → (p.x0 ≤ range % 2 ^ 16) × (range / 2 ^ 16 ≤ p.x1)))
 
 abbrev pub Boxed : List (List ℕ) → List project-Place → (columns rows : ℕ) → Type 0
 Boxed ranges places columns rows = (k : ℕ) (p : project-Place) → get_elem? places k ≡ some p
@@ -174,6 +208,12 @@ Counted workers ranges places columns rows =
     ((i : ℕ) (w : Worker) → get_elem? workers i ≡ some w → columns * rows ≤ length w.counts)
     × ((tx ty : ℕ) → tx < columns → ty < rows
         → tally workers (ty * columns + tx) ≡ length (listed ranges places tx ty))
+
+-- No worker is wild: no colour above 16384, and no worker's `ranges` past the 28 bits of a
+-- `Place`'s `at` (`project_all`'s last result). Only then do the places name their rows, and
+-- `render` goes on past `Frame::wild`.
+abbrev pub Mild : List Worker → Type 0
+Mild workers = (i : ℕ) (w : Worker) → get_elem? workers i ≡ some w → w.wild ≡ false
 
 -- What `Frame::project` leaves for `Frame::sort` (the frame's invariant between the two): the
 -- workers, at most 16 (a place has 4 bits for its worker); the visible keys, `visible` of them,
@@ -196,6 +236,7 @@ Sortable workers counts keys spare from places visible ranges columns rows =
     × ((k key : ℕ) → get_elem? (shown 0 counts keys) k ≡ some key → (p : project-Place)
         → get_elem? from (slot key) ≡ some p → BoxedOne ranges columns rows p)
     × Counted workers ranges (at_slots from (shown 0 counts keys)) columns rows
+    × RisingSlots (shown 0 counts keys) × (visible < 2 ^ 32)
 
 -- What `Frame::sort` leaves for `Frame::bin` (the frame's invariant between the two): 1 to 16
 -- workers, and the places' facts over the first `visible` places, which are now in depth order.

@@ -15,7 +15,7 @@ from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 from Rattle.fast.specs.Tiles use Channelled, Levels, Made
 from Rattle.model.types use Color
 from Rattle.fast.crate.invariants use Lined, Written
-from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip
+from Rattle.fast.crate.proofs.Bytes use at_map, at_rep, at_zip, developed_of
 from RattleIeee.Float use Float, binary32, canonicalize
 use RattleIeee.Arithmetic as Ieee
 from native.List use drop, get_elem?, length, length-append, length-take_of_le, replicate, set, take
@@ -174,3 +174,16 @@ raster-impl-Tile-develop-loop-r-preserved known =
               subst (λ z. Made tile.left tile.red tile.green tile.blue bg (64 * (c / 8) + z) (c % 8) color) (sym same) made
         ] in
     (omega (known.r.is, vinv.0), known.borrow-index.length ∙ known.loop-r.out-keeps_length, written)
+
+-- `develop`'s pixels: what its loops wrote (`Written`, all rows) is `Developed` under `LightB`.
+pub raster-impl-Tile-develop-returns-clause-pixels {𝓁} : needs.raster-impl-Tile-develop-returns-clause-pixels-goal {𝓁}
+raster-impl-Tile-develop-returns-clause-pixels known scene camera order top cw cb bounded light =
+    let inv = known.loop-r.invariant in
+    let rr : known.loop-r.r ≡ known.args.rows = omega only (inv.0, known.loop-r-test.is) in
+    let written = subst (λ n. Written known.args.self.now known.args.background known.loop-r.out known.args.width
+        known.args.x0 known.args.y0 known.args.columns n) rr inv.2 in
+    let written' = subst (λ o. Written known.args.self.now known.args.background o known.args.width
+        known.args.x0 known.args.y0 known.args.columns known.args.rows) (sym known.end-out) written in
+    developed_of scene camera order top known.args.self.now known.args.background known.args.out.new
+      known.args.width known.args.x0 known.args.y0 known.args.columns known.args.rows cw cb
+      (omega only (known.requires.fits)) known.requires.narrow bounded light written'

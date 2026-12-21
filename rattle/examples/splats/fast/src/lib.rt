@@ -24,7 +24,7 @@ ghost { from Rattle.model.specs.May use ◌∈◌ };
 ghost { from Rattle.model.specs.Picture use picture, standard, strict, ◌÷◌ };
 ghost { from Rattle.model.specs.Tame use Tame };
 ghost { from Rattle.fast.specs.Tiles use Gathered };
-ghost { from Rattle.fast.specs.Stages use Binnable, Dealt, Drawable, Finite, Sortable, Wrote };
+ghost { from Rattle.fast.specs.Stages use Binnable, Dealt, Drawable, Finite, Mild, Sortable, Wrote };
 ghost { from Prim.Native.Nat use min };
 ghost { from native.List use get_elem? };
 
@@ -82,13 +82,15 @@ where
 }
 
 /// Whether `render` gives the scene to `plain::render` before projecting it. The error budget
-/// needs every term of the sum at a pixel to be at least 0 (NOTES.md): colours are, but a
-/// background may not be, and then plain draws the picture. Plain's picture is strict at
-/// 1/1000000, so it is strict and standard at 1/1000 too. The other two hand-overs are
-/// `Frame::wild` after `project` and `Frame::crowded` after `bin`.
+/// needs every term of the sum at a pixel to be at least 0, and `develop` needs the background
+/// at most 4 (NOTES.md): colours are at least 0, but a background may be negative, above 4 or
+/// not a number, and then plain draws the picture. Plain's picture is strict at 1/1000000, so it
+/// is strict and standard at 1/1000 too. The other two hand-overs are `Frame::wild` after
+/// `project` and `Frame::crowded` after `bin`.
 pub fn declines(camera: &Camera) -> bool {
     let back = camera.background;
-    back.red < 0.0 || back.green < 0.0 || back.blue < 0.0
+    !(0.0 <= back.red && back.red <= 4.0 && 0.0 <= back.green && back.green <= 4.0
+        && 0.0 <= back.blue && back.blue <= 4.0)
 }
 
 /// `Frame::sort`'s gather: puts the places in the order of the sorted keys, `places[k]` being the
@@ -278,7 +280,9 @@ impl Frame {
 
     /// Whether some visible splat has a colour above 16384, which an f32 can't hold within the
     /// tolerance.
-    pub fn wild(&self) -> bool {
+    pub fn wild(&self) -> bool
+        ensures calm { result ≡ false → Mild self.now.workers }
+    {
         let mut i = 0;
         while i < self.workers.len() {
             if self.workers[i].wild {
@@ -307,7 +311,7 @@ impl Frame {
             × length self.old.ranges ≡ length self.old.workers
         }
         ensures ready {
-            Sortable self.new.workers self.new.found_counts self.new.keys self.new.spare
+            Mild self.new.workers → Sortable self.new.workers self.new.found_counts self.new.keys self.new.spare
                 self.new.found_places self.new.places self.new.visible self.new.ranges
                 self.new.columns self.new.rows
         }

@@ -7,17 +7,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Runs ⦃this_target : ThisTarget⦄ where
 use Rattle.fast.crate.needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from native.Nat use suc_inj
-from native.List use get_elem?, length, length-append, length-set, set, take, drop, take-append-drop
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Nat use suc_inj, mul-div_cancel, zero-div
+from native.List use get_elem?, length, length-append, length-set, length-take_of_le, set, take, drop, take-append-drop, take-length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from std.Logic use inl, inr
-from std.Option use some
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
 from Rattle.fast.types use Worker
-from Rattle.fast.contracts use bins-Scatter-Value
-from Rattle.fast.specs.Stages use SameCounts
-from Rattle.fast.crate.invariants use Parted, news, olds
+from Rattle.fast.crate.invariants use Scatter-Value
+from Rattle.fast.specs.Stages use SameCounts, count_chunks, count_digit, shown, summed
+from Rattle.fast.crate.invariants use Counts, Expect, Filled, Parted, Read, news, olds, pend
+from Rattle.fast.crate.proofs.Histogram use decide_zero, entry_le_pend, entry_le_total, olds_length, pend_same, pend_set0, read_one, tele
 from Rattle.fast.crate.proofs.Binnable use same_cons, same_refl, same_set, same_trans
 from Rattle.fast.crate.proofs.Project use in_snoc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
@@ -47,29 +48,61 @@ first_split : {A : Type 0} (l : List A) (x : A) → get_elem? l 0 ≡ some x →
 first_split [] _ h = absurd (grind only h)
 first_split (y ∷ l) x h = let yx : y ≡ x = grind only h in λ i. yx i ∷ l
 
+-- An entry read after a join with one more: from the front, or the new one at the end.
+snoc_at : {A : Type 0} (l : List A) (v : A) (p : ℕ) {a : A} → get_elem? (l ++ [ v ]) p ≡ some a
+    → (get_elem? l p ≡ some a) ⊎ ((p ≡ length l) × (a ≡ v))
+snoc_at [] v zero h = inr (refl, grind only h)
+snoc_at [] v (suc p) h = absurd (grind only h)
+snoc_at (x ∷ l) v zero h = inl h
+snoc_at (x ∷ l) v (suc p) h = elim (snoc_at l v p h) [
+    inl w ↦ inl w
+  | inr w ↦ inr (ap suc w.0, w.1) ]
+
+-- Setting entry d to 0 keeps entry e at 0, or makes it 0.
+set_zero : (h : List ℕ) (d e : ℕ) → e < length h → (e ≡ d) ⊎ (get_elem? h e ≡ some 0)
+    → get_elem? (set h d 0) e ≡ some 0
+set_zero h d e lt k =
+    let x = has_some (set h d 0) e (omega (lt, length-set h d 0)) in
+    let x0 : x.0 ≡ 0 = elim (at_set h d e 0 x.1) [
+        inl s ↦ s.1
+      | inr o ↦ elim k [
+          inl ed ↦ absurd (o.0 (omega (ed)))
+        | inr z ↦ some-injective x.0 0 (sym o.1 ∙ z) ] ] in
+    subst (λ y. get_elem? (set h d 0) e ≡ some y) x0 x.1
+
+-- What a worker's entry should hold depends only on its part.
+expect_move : (pass base shift mask : ℕ) (counts from : List ℕ) (w w' : Worker) (e v : ℕ)
+    → w.at ≡ w'.at → w.count ≡ w'.count
+    → Expect pass base shift mask counts from w e v → Expect pass base shift mask counts from w' e v
+expect_move pass base shift mask counts from w w' e v ea ec h =
+    ( λ z. h.0 z ∙ ap (λ x. count_chunks base shift mask e counts from x w.count) ea
+        ∙ ap (count_chunks base shift mask e counts from w'.at) ec
+    , λ nz. h.1 nz ∙ ap (λ x. count_digit base shift mask e (drop x (take (x + w.count) from))) ea
+        ∙ ap (λ y. count_digit base shift mask e (drop w'.at (take (w'.at + y) from))) ec )
+
 -- ---- The runs' workers.
 
-news_append : (a b : List bins-Scatter-Value) → news (a ++ b) ≡ news a ++ news b
+news_append : (a b : List Scatter-Value) → news (a ++ b) ≡ news a ++ news b
 news_append [] b = refl
 news_append (x ∷ a) b = ap (λ r. x.worker.new ∷ r) (news_append a b)
 
-olds_append : (a b : List bins-Scatter-Value) → olds (a ++ b) ≡ olds a ++ olds b
+olds_append : (a b : List Scatter-Value) → olds (a ++ b) ≡ olds a ++ olds b
 olds_append [] b = refl
 olds_append (x ∷ a) b = ap (λ r. x.worker.old ∷ r) (olds_append a b)
 
-olds_at : (l : List bins-Scatter-Value) (i : ℕ) (y : bins-Scatter-Value)
+olds_at : (l : List Scatter-Value) (i : ℕ) (y : Scatter-Value)
     → get_elem? l i ≡ some y → get_elem? (olds l) i ≡ some y.worker.old
 olds_at [] _ _ h = absurd (grind only h)
 olds_at (z ∷ l) zero y h = let zy : z ≡ y = grind only h in ap (λ s. some s.worker.old) zy
 olds_at (z ∷ l) (suc i) y h = olds_at l i y h
 
-olds_set : (l : List bins-Scatter-Value) (i : ℕ) (x : bins-Scatter-Value)
+olds_set : (l : List Scatter-Value) (i : ℕ) (x : Scatter-Value)
     → olds (set l i x) ≡ set (olds l) i x.worker.old
 olds_set [] _ _ = refl
 olds_set (z ∷ l) zero x = refl
 olds_set (z ∷ l) (suc i) x = ap (λ r. z.worker.old ∷ r) (olds_set l i x)
 
-news_set : (l : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter-Value)
+news_set : (l : List Scatter-Value) (i : ℕ) (x y : Scatter-Value)
     → get_elem? l i ≡ some y → x.worker.new ≡ y.worker.new → news (set l i x) ≡ news l
 news_set [] _ _ _ _ _ = refl
 news_set (z ∷ l) zero x y h e =
@@ -77,7 +110,7 @@ news_set (z ∷ l) zero x y h e =
     ap (λ n. n ∷ news l) (e ∙ ap (λ s. s.worker.new) (sym zy))
 news_set (z ∷ l) (suc i) x y h e = ap (λ r. z.worker.new ∷ r) (news_set l i x y h e)
 
-same_olds_set : (l : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter-Value)
+same_olds_set : (l : List Scatter-Value) (i : ℕ) (x y : Scatter-Value)
     → get_elem? l i ≡ some y → y.worker.old.counts ≡ x.worker.old.counts
     → SameCounts (olds l) (olds (set l i x))
 same_olds_set l i x y h c =
@@ -87,8 +120,8 @@ same_olds_set l i x y h c =
         ap (λ v. v.counts) (sym e) ∙ c))
 
 -- Runs that agree, place by place, on the workers they will give back.
-news_pointwise : (a b : List bins-Scatter-Value) → length a ≡ length b
-    → ((i : ℕ) (x y : bins-Scatter-Value) → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+news_pointwise : (a b : List Scatter-Value) → length a ≡ length b
+    → ((i : ℕ) (x y : Scatter-Value) → get_elem? a i ≡ some x → get_elem? b i ≡ some y
         → x.worker.new ≡ y.worker.new)
     → news a ≡ news b
 news_pointwise [] [] _ _ = refl
@@ -100,8 +133,8 @@ news_pointwise (x ∷ a) (y ∷ b) e h =
     λ k. head k ∷ tail k
 
 -- And on their workers' counts now.
-olds_pointwise : (a b : List bins-Scatter-Value) → length a ≡ length b
-    → ((i : ℕ) (x y : bins-Scatter-Value) → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+olds_pointwise : (a b : List Scatter-Value) → length a ≡ length b
+    → ((i : ℕ) (x y : Scatter-Value) → get_elem? a i ≡ some x → get_elem? b i ≡ some y
         → x.worker.old.counts ≡ y.worker.old.counts)
     → SameCounts (olds a) (olds b)
 olds_pointwise [] [] _ _ = same_refl []
@@ -112,8 +145,8 @@ olds_pointwise (x ∷ a) (y ∷ b) e h =
       (olds_pointwise a b (suc_inj e) (λ i. h (suc i)))
 
 -- Runs whose workers have all been given back.
-news_olds : (l : List bins-Scatter-Value)
-    → ((i : ℕ) (x : bins-Scatter-Value) → get_elem? l i ≡ some x → x.worker.new ≡ x.worker.old)
+news_olds : (l : List Scatter-Value)
+    → ((i : ℕ) (x : Scatter-Value) → get_elem? l i ≡ some x → x.worker.new ≡ x.worker.old)
     → news l ≡ olds l
 news_olds [] _ = refl
 news_olds (x ∷ l) h =
@@ -122,17 +155,17 @@ news_olds (x ∷ l) h =
     λ k. head k ∷ tail k
 
 -- The same, from an equation `m ≡ set l i x`, which names x.
-news_set_eq : (l m : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter-Value) → m ≡ set l i x
+news_set_eq : (l m : List Scatter-Value) (i : ℕ) (x y : Scatter-Value) → m ≡ set l i x
     → get_elem? l i ≡ some y → x.worker.new ≡ y.worker.new → news m ≡ news l
 news_set_eq l m i x y e h n = ap news e ∙ news_set l i x y h n
 
-same_olds_set_eq : (l m : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter-Value) → m ≡ set l i x
+same_olds_set_eq : (l m : List Scatter-Value) (i : ℕ) (x y : Scatter-Value) → m ≡ set l i x
     → get_elem? l i ≡ some y → y.worker.old.counts ≡ x.worker.old.counts
     → SameCounts (olds l) (olds m)
 same_olds_set_eq l m i x y e h c = subst (λ z. SameCounts (olds l) (olds z)) (sym e) (same_olds_set l i x y h c)
 
 -- A run set to one with the same worker's part keeps the parts within bounds.
-parted_set_eq : (pass n k : ℕ) (l m : List bins-Scatter-Value) (i : ℕ) (x y : bins-Scatter-Value)
+parted_set_eq : (pass n k : ℕ) (l m : List Scatter-Value) (i : ℕ) (x y : Scatter-Value)
     → m ≡ set l i x → get_elem? l i ≡ some y
     → x.worker.old.at ≡ y.worker.old.at → x.worker.old.count ≡ y.worker.old.count
     → Parted pass n k (olds l) → Parted pass n k (olds m)
@@ -170,7 +203,8 @@ bins-sort-loop-pass-preserved known =
     , inv.1, inv.2, inv.3
     , omega (known.if-pass-eq0.keys-keeps_length, known.loop-pass.keys-keeps_length)
     , omega (known.if-pass-eq0.spare-keeps_length, known.loop-pass.spare-keeps_length)
-    , same_trans _ _ _ inv.6 (same_trans _ _ _ hist first) )
+    , same_trans _ _ _ inv.6 (same_trans _ _ _ hist first)
+    , λ z. absurd (omega (known.pass.is, z)) )
 
 -- The runs start empty, with all the workers still to lend.
 pub bins-sort-loop-ws-init {𝓁} : needs.bins-sort-loop-ws-init-goal {𝓁}
@@ -196,7 +230,26 @@ bins-sort-loop-ws-init known =
             let lt : j < length known.loop-pass.workers = omega (at_bound known.borrow-each.new j hb, each.same_length) in
             let a = has_some known.loop-pass.workers j lt in
             (each.done j a.0 b a.1 hb).lower.parted))
-    , λ p a at. absurd (grind only (ap (λ r. get_elem? r p) (sym nil) ∙ at)) )
+    , λ p a at. absurd (grind only (ap (λ r. get_elem? r p) (sym nil) ∙ at))
+    , let R = Read known.loop-pass.pass known.mask.result known.args.counts.now known.if-pass-eq0.value-field-0.now
+          known.args.visible known.len-parts.result in
+      subst (λ r. R (olds r ++ known.index-ws.result.old)) (sym nil)
+        (subst R (sym w_old)
+          (λ j b hb.
+            let lt : j < length known.loop-pass.workers = omega (at_bound known.borrow-each.new j hb, each.same_length) in
+            let a = has_some known.loop-pass.workers j lt in
+            let t = (each.done j a.0 b a.1 hb).lower.tallied in
+            read_one known.loop-pass.pass known.mask.result (length known.args.counts.now) known.args.visible
+              known.len-parts.result j known.args.counts.now known.if-pass-eq0.value-field-0.now b t.0
+              (λ np. let e = t.1 np in omega (e)) t.2 t.3))
+    , let K = Counts known.loop-pass.pass known.loop-i.low known.shift.result known.mask.result known.args.counts.now
+          known.if-pass-eq0.value-field-0.now in
+      subst (λ r. K (olds r ++ known.index-ws.result.old)) (sym nil)
+        (subst K (sym w_old)
+          (λ j b hb.
+            let lt : j < length known.loop-pass.workers = omega (at_bound known.borrow-each.new j hb, each.same_length) in
+            let a = has_some known.loop-pass.workers j lt in
+            (each.done j a.0 b a.1 hb).lower.counted)) )
 
 -- Each worker lent is the next run's.
 pub bins-sort-loop-ws-preserved {𝓁} : needs.bins-sort-loop-ws-preserved-goal {𝓁}
@@ -235,7 +288,11 @@ bins-sort-loop-ws-preserved known =
     , λ p a at.
         elim (in_snoc runs _ p (ap (λ l. get_elem? l p) (sym push) ∙ at)) [
           inl was ↦ inv.4 p a was
-        | inr new ↦ ap (λ x. length x.runs) new ∙ ap length known.with_capacity.ensures.value ] )
+        | inr new ↦ ap (λ x. length x.runs) new ∙ ap length known.with_capacity.ensures.value ]
+    , subst (Read known.loop-pass.pass known.mask.result known.args.counts.now known.if-pass-eq0.value-field-0.now
+          known.args.visible known.len-parts.result) o_eq inv.5
+    , subst (Counts known.loop-pass.pass known.loop-i.low known.shift.result known.mask.result known.args.counts.now
+          known.if-pass-eq0.value-field-0.now) o_eq inv.6 )
 
 -- Once all are lent, nothing is left of the workers.
 pub bins-sort-loop-d-2-init {𝓁} : needs.bins-sort-loop-d-2-init-goal {𝓁}
@@ -251,7 +308,53 @@ bins-sort-loop-d-2-init known =
     , subst (SameCounts known.args.workers.old) (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.2
     , subst (Parted known.loop-pass.pass (length known.args.counts.now) known.args.visible)
         (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.3
-    , inv.4 )
+    , inv.4
+    , let M = known.mask.result in
+      let C = known.args.counts.now in
+      let F = known.if-pass-eq0.value-field-0.now in
+      let V = known.args.visible in
+      let P = known.len-parts.result in
+      let R = Read known.loop-pass.pass M C F V P in
+      let rd : R (olds runs) = subst R (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.5 in
+      let lr : length (olds runs) ≡ P = olds_length runs ∙ omega (inv.0, z) in
+      let pos : 0 < P = omega (known.len-parts.ensures.value, known.loop-pass.workers-keeps_length, known.requires.parts) in
+      let bound : pend M (olds runs) ≤ V = elim (decide_zero known.loop-pass.pass) [
+          inl zp ↦
+            let L = length C in
+            let tl = tele M (λ x. length (shown 0 (take (L * x / P) C) F)) (olds runs) (λ j w hw. (rd j w hw).0 zp) in
+            let m0 : L * 0 ≡ 0 = omega in
+            let e0 : L * 0 / P ≡ 0 = ap (λ y. y / P) m0 ∙ zero-div P in
+            let s0 : length (shown 0 (take (L * 0 / P) C) F) ≡ 0 = ap (λ x. length (shown 0 (take x C) F)) e0 in
+            let eP : L * length (olds runs) / P ≡ L = ap (λ y. L * y / P) lr ∙ mul-div_cancel L pos in
+            let sP : length (shown 0 (take (L * length (olds runs) / P) C) F) ≡ length (shown 0 C F) =
+              ap (λ x. length (shown 0 (take x C) F)) eP ∙ ap (λ l. length (shown 0 l F)) (take-length C) in
+            let vis : length (shown 0 C F) ≡ V = elim known.if-pass-eq0.branch [
+                inl way ↦
+                  let src : F ≡ known.args.keys.old =
+                    ap (λ v. v.now) way.value-field-0-is ∙ known.loop-pass.invariant.7 zp in
+                  subst (λ ks. length (shown 0 C ks) ≡ V) (sym src) known.requires.visible
+              | inr way ↦ absurd (way.if-pass-eq0.is (omega (zp))) ] in
+            omega (tl, s0, sP, vis)
+        | inr nz ↦
+            let tl = tele M (λ x. V * x / P) (olds runs) (λ j w hw. (rd j w hw).1 nz) in
+            let m0 : V * 0 ≡ 0 = omega in
+            let e0 : V * 0 / P ≡ 0 = ap (λ y. y / P) m0 ∙ zero-div P in
+            let eP : V * length (olds runs) / P ≡ V = ap (λ y. V * y / P) lr ∙ mul-div_cancel V pos in
+            omega (tl, e0, eP) ] in
+      let tov : V ≤ length known.if-pass-eq0.value-field-1.old = elim known.if-pass-eq0.branch [
+          inl way ↦ omega (ap (λ t. length t.old) way.value-field-1-is, known.loop-pass.spare-keeps_length,
+            known.requires.room)
+        | inr way ↦ omega (ap (λ t. length t.old) way.value-field-1-is, known.loop-pass.keys-keeps_length,
+            known.requires.room) ] in
+      let rl : length known.index-rest.result.old ≡ V =
+        ap length known.index-rest.ensures.value.0 ∙ length-take_of_le V _ tov in
+      omega (bound, rl)
+    , λ p a at.
+        let K = Counts known.loop-pass.pass known.loop-i.low known.shift.result known.mask.result known.args.counts.now
+          known.if-pass-eq0.value-field-0.now in
+        let cs : K (olds runs) = subst K (ap (λ l. olds runs ++ l) wo ∙ app_nil (olds runs)) inv.6 in
+        ( λ e v _ le hv. cs p a.worker.old (olds_at runs p a at) e v le hv
+        , λ e r lt _. absurd (omega (lt)) ) )
 
 -- Cutting the runs out of `to` changes only the histograms and the runs' lists.
 pub bins-sort-loop-i-2-preserved {𝓁} : needs.bins-sort-loop-i-2-preserved-goal {𝓁}
@@ -318,6 +421,114 @@ bins-sort-loop-i-2-preserved known =
             | inr o2 ↦
                 let was = inv.5 p a (ap (λ l. get_elem? l p) (sym d1b) ∙ o2.1) in
                 ( λ lt. was.0 (omega (lt, other.0, known.i.is))
+                , λ ge. was.1 (omega (ge, known.i.is)) ) ] ]
+    , let M = known.mask.result in
+      let d = known.loop-d-2.d in
+      let ev = known.element-value.value in
+      let ev2 = known.element-value-2.value in
+      let c = known.element-value-worker-histogram.value in
+      let c2 = known.element-value-worker-histogram-2.value in
+      let dc : known.deref-c.result.now ≡ r0 = known.deref-c.ensures.value in
+      let at1 : get_elem? r0 i ≡ some ev = ap (λ l. get_elem? l i) (sym dc) ∙ known.element-value.is in
+      let at2 : get_elem? r0 i ≡ some ev2 = ap (λ l. get_elem? l i) (sym d1b) ∙ known.element-value-2.is in
+      let same : ev ≡ ev2 = grind only (at1, at2) in
+      let h1 : get_elem? ev2.worker.old.histogram d ≡ some c =
+        subst (λ v. get_elem? v.worker.old.histogram d ≡ some c) same known.element-value-worker-histogram.is in
+      let cc : c ≡ c2 = grind only (h1, known.element-value-worker-histogram-2.is) in
+      let o1 = ap olds known.end-value ∙ olds_set d1.old i _ in
+      let p1 : pend M (olds d1.new) + c2 ≡ pend M (olds d1.old) =
+        subst (λ l. pend M l + c2 ≡ pend M (olds d1.old)) (sym o1)
+          (pend_set0 M (olds d1.old) i d c2 ev2.worker.old _ (olds_at d1.old i ev2 known.element-value-2.is) refl
+            (omega (known.loop-d-2-test.is)) known.element-value-worker-histogram-2.is) in
+      let o2 = ap olds known.end-value-2 ∙ olds_set d2.old i _ in
+      let p2 : pend M (olds d2.new) ≡ pend M (olds d2.old) =
+        subst (λ l. pend M l ≡ pend M (olds d2.old)) (sym o2)
+          (pend_same M (olds d2.old) i known.element-value-3.value.worker.old _
+            (olds_at d2.old i _ known.element-value-3.is) refl) in
+      let pm : pend M (olds d2.old) ≡ pend M (olds d1.new) = ap (λ l. pend M (olds l)) mid in
+      let p0 : pend M (olds d1.old) ≡ pend M (olds r0) = ap (λ l. pend M (olds l)) d1b in
+      let pf : pend M (olds known.borrow-deref_mut-2.new) ≡ pend M (olds d2.new) = ap (λ l. pend M (olds l)) (sym d2a) in
+      omega (inv.6, p1, p2, pm, p0, pf, cc, known.take.ensures.lengths.1)
+    , λ p a at.
+        let pass = known.loop-pass.pass in
+        let bs = known.loop-i.low in
+        let sh = known.shift.result in
+        let M = known.mask.result in
+        let C = known.args.counts.now in
+        let Fr = known.if-pass-eq0.value-field-0.now in
+        let d = known.loop-d-2.d in
+        let ev2 = known.element-value-2.value in
+        let ev3 = known.element-value-3.value in
+        let c = known.element-value-worker-histogram.value in
+        let at2 : get_elem? d2.new p ≡ some a = ap (λ l. get_elem? l p) d2a ∙ at in
+        let at_e2 : get_elem? r0 i ≡ some ev2 = ap (λ l. get_elem? l i) (sym d1b) ∙ known.element-value-2.is in
+        let at_e3 : get_elem? d1.new i ≡ some ev3 = ap (λ l. get_elem? l i) (sym mid) ∙ known.element-value-3.is in
+        let e3_set : get_elem? (set d1.old i _) i ≡ some ev3 = ap (λ l. get_elem? l i) (sym known.end-value) ∙ at_e3 in
+        let e3w : ev3.worker.old.histogram ≡ set ev2.worker.old.histogram d 0 = elim (at_set d1.old i i _ e3_set) [
+            inl same ↦ ap (λ x. x.worker.old.histogram) same.1
+          | inr other ↦ absurd (other.0 refl) ] in
+        let e3a : ev3.worker.old.at ≡ ev2.worker.old.at = elim (at_set d1.old i i _ e3_set) [
+            inl same ↦ ap (λ x. x.worker.old.at) same.1
+          | inr other ↦ absurd (other.0 refl) ] in
+        let e3c : ev3.worker.old.count ≡ ev2.worker.old.count = elim (at_set d1.old i i _ e3_set) [
+            inl same ↦ ap (λ x. x.worker.old.count) same.1
+          | inr other ↦ absurd (other.0 refl) ] in
+        let e3r : ev3.runs ≡ ev2.runs = elim (at_set d1.old i i _ e3_set) [
+            inl same ↦ ap (λ x. x.runs) same.1
+          | inr other ↦ absurd (other.0 refl) ] in
+        let f2 : Filled pass bs sh M C Fr d ev2 = (inv.7 i ev2 at_e2).1 (omega) in
+        let l2 : length ev2.runs ≡ d = (inv.5 i ev2 at_e2).1 (omega) in
+        let dc : known.deref-c.result.now ≡ r0 = known.deref-c.ensures.value in
+        let at1 : get_elem? r0 i ≡ some known.element-value.value = ap (λ l. get_elem? l i) (sym dc) ∙ known.element-value.is in
+        let same0 : known.element-value.value ≡ ev2 = grind only (at1, at_e2) in
+        let h1 : get_elem? ev2.worker.old.histogram d ≡ some c =
+          subst (λ v. get_elem? v.worker.old.histogram d ≡ some c) same0 known.element-value-worker-histogram.is in
+        elim (at_set d2.old i p _ (ap (λ l. get_elem? l p) (sym known.end-value-2) ∙ at2)) [
+          inl same ↦
+            let aw : a.worker ≡ ev3.worker = ap (λ x. x.worker) same.1 in
+            let ar = ap (λ x. x.runs) same.1 ∙ known.push-2.ensures.value in
+            let ah : a.worker.old.histogram ≡ set ev2.worker.old.histogram d 0 = ap (λ x. x.old.histogram) aw ∙ e3w in
+            let aat : ev2.worker.old.at ≡ a.worker.old.at = sym (ap (λ x. x.old.at) aw ∙ e3a) in
+            let acn : ev2.worker.old.count ≡ a.worker.old.count = sym (ap (λ x. x.old.count) aw ∙ e3c) in
+            let lenh : d < length ev2.worker.old.histogram = at_bound _ d h1 in
+            let fill : Filled pass bs sh M C Fr (d + 1) a =
+              ( λ e v ge le hv.
+                  let hv' : get_elem? (set ev2.worker.old.histogram d 0) e ≡ some v =
+                    subst (λ h. get_elem? h e ≡ some v) ah hv in
+                  elim (at_set ev2.worker.old.histogram d e 0 hv') [
+                    inl s ↦ absurd (omega (s.0, ge))
+                  | inr o ↦ expect_move pass bs sh M C Fr ev2.worker.old a.worker.old e v aat acn
+                      (f2.0 e v (omega (ge)) le o.1) ]
+              , λ e r lt hr.
+                  let hr' = subst (λ l. get_elem? l e ≡ some r) ar hr in
+                  elim (snoc_at ev3.runs _ e hr') [
+                    inl was ↦
+                      let w2 : get_elem? ev2.runs e ≡ some r = subst (λ l. get_elem? l e ≡ some r) e3r was in
+                      let el : e < d = omega (at_bound ev2.runs e w2, l2) in
+                      let g = f2.1 e r el w2 in
+                      ( subst (λ h. get_elem? h e ≡ some 0) (sym ah)
+                          (set_zero ev2.worker.old.histogram d e (at_bound _ e g.0) (inr g.0))
+                      , g.1
+                      , expect_move pass bs sh M C Fr ev2.worker.old a.worker.old e (length r.old) aat acn g.2 )
+                  | inr nw ↦
+                      let ed : e ≡ d = omega (nw.0, ap length e3r, l2) in
+                      let lr : length r.old ≡ c = ap (λ x. length x.old) nw.1 ∙ known.take.ensures.lengths.0 in
+                      let ex = expect_move pass bs sh M C Fr ev2.worker.old a.worker.old d c aat acn
+                        (f2.0 d c (omega) (omega (known.loop-d-2-test.is)) h1) in
+                      let t1 : Expect pass bs sh M C Fr a.worker.old d (length r.old) =
+                        subst (λ y. Expect pass bs sh M C Fr a.worker.old d y) (sym lr) ex in
+                      ( subst (λ h. get_elem? h e ≡ some 0) (sym ah)
+                          (set_zero ev2.worker.old.histogram d e (omega (lenh, ed)) (inl ed))
+                      , omega (lr, known.ranges-c.c)
+                      , subst (λ x. Expect pass bs sh M C Fr a.worker.old x (length r.old)) (sym ed) t1 ) ] ) in
+            ( λ lt. fill, λ ge. absurd (omega (ge, same.0, known.i.is)) )
+        | inr other ↦
+            let in1 : get_elem? d1.new p ≡ some a = ap (λ l. get_elem? l p) (sym mid) ∙ other.1 in
+            elim (at_set d1.old i p _ (ap (λ l. get_elem? l p) (sym known.end-value) ∙ in1)) [
+              inl same ↦ absurd (other.0 same.0)
+            | inr o2 ↦
+                let was = inv.7 p a (ap (λ l. get_elem? l p) (sym d1b) ∙ o2.1) in
+                ( λ lt. was.0 (omega (lt, other.0, known.i.is))
                 , λ ge. was.1 (omega (ge, known.i.is)) ) ] ] )
 
 -- The scatter keeps each run's worker and its counts (its closure's `counts`), and dropping the
@@ -336,7 +547,7 @@ bins-sort-loop-pass-preserved-2 known =
       news_pointwise d3.old d3.new (sym e2.same_length) (λ i x y hx hy. sym (e2.done i x y hx hy).lower.counts.0) in
     let so : SameCounts (olds d3.old) (olds d3.new) =
       olds_pointwise d3.old d3.new (sym e2.same_length) (λ i x y hx hy. sym (e2.done i x y hx hy).lower.counts.1) in
-    let back : news b3 ≡ olds b3 = news_olds b3 (λ i x h. (known.drop.ensures.value i x h).lower) in
+    let back : news b3 ≡ olds b3 = news_olds b3 (λ i x h. (known.drop.ensures.value i x h).0.lower) in
     let is_new : known.borrow-index.new ≡ olds b3 =
       inv.1 ∙ ap news (sym d3b) ∙ nn ∙ ap news d3a ∙ back in
     let same : SameCounts known.args.workers.old (olds b3) =
@@ -346,22 +557,69 @@ bins-sort-loop-pass-preserved-2 known =
     , pinv.1, pinv.2, pinv.3
     , omega (known.if-pass-eq0.keys-keeps_length, known.loop-pass.keys-keeps_length)
     , omega (known.if-pass-eq0.spare-keeps_length, known.loop-pass.spare-keeps_length)
-    , subst (SameCounts known.args.workers.old) (sym is_new) same )
+    , subst (SameCounts known.args.workers.old) (sym is_new) same
+    , λ z. absurd (omega (known.pass.is, z)) )
 
--- Each run's worker has its part of the pass, as the histogram pass left it (`parted`).
+-- Each run's worker has its part of the pass, as the histogram pass left it (`parted`), and a run
+-- of `to` for each digit as long as its count, from an entry of 0 (`filled`).
 pub bins-sort-each-2-requires {𝓁} : needs.bins-sort-each-2-requires-goal {𝓁}
-bins-sort-each-2-requires known i a h w e =
+bins-sort-each-2-requires known i a h w we =
     let at_runs : get_elem? known.loop-d-2.runs i ≡ some a =
       ap (λ l. get_elem? l i) (sym known.deref_mut-3.ensures.before) ∙ h in
     let p = known.loop-d-2.invariant.3 i a.worker.old (olds_at _ i a at_runs) in
     let n : length a.runs ≡ known.loop-d-2.d = known.loop-d-2.invariant.4 i a at_runs in
     let digits : known.mask.result < length w.old.runs =
-      omega (ap (λ y. length y.runs) e, n, known.loop-d-2-test.is) in
-    grind (p, e, digits)
+      omega (ap (λ y. length y.runs) we, n, known.loop-d-2-test.is) in
+    let pass = known.loop-pass.pass in
+    let bs = known.loop-i.low in
+    let sh = known.shift.result in
+    let M = known.mask.result in
+    let C = known.args.counts.now in
+    let Fr = known.if-pass-eq0.value-field-0.now in
+    let filled : (e : ℕ) (r : _) → e ≤ M → get_elem? w.old.runs e ≡ some r
+        → (get_elem? w.old.worker.old.histogram e ≡ some 0) × (length r.old < 2 ^ 32)
+          × Expect pass bs sh M C Fr w.old.worker.old e (length r.old) =
+      λ x r le hr.
+        let hr' : get_elem? a.runs x ≡ some r = subst (λ y. get_elem? y.runs x ≡ some r) we hr in
+        let g = (known.loop-d-2.invariant.6 i a at_runs).1 x r (omega (le, known.loop-d-2-test.is)) hr' in
+        subst (λ y. (get_elem? y.worker.old.histogram x ≡ some 0) × (length r.old < 2 ^ 32)
+            × Expect pass bs sh M C Fr y.worker.old x (length r.old)) (sym we) g in
+    grind (p, we, digits, filled)
 
 -- After a digit's round, every run has one more.
 pub bins-sort-loop-d-2-preserved {𝓁} : needs.bins-sort-loop-d-2-preserved-goal {𝓁}
 bins-sort-loop-d-2-preserved known =
     let inv = known.loop-i-2.invariant in
     ( inv.1, inv.2, inv.3, inv.4
-    , λ p a at. omega ((inv.5 p a at).0 (omega (at_bound _ p at, inv.1, known.loop-i-2-test.is)), known.d.is) )
+    , λ p a at. omega ((inv.5 p a at).0 (omega (at_bound _ p at, inv.1, known.loop-i-2-test.is)), known.d.is)
+    , inv.6
+    , λ p a at.
+        let F = Filled known.loop-pass.pass known.loop-i.low known.shift.result known.mask.result known.args.counts.now
+          known.if-pass-eq0.value-field-0.now in
+        let dq : known.loop-d-2.d + 1 ≡ known.d.result = omega (known.d.is) in
+        subst (λ x. F x a) dq ((inv.7 p a at).0 (omega (at_bound _ p at, inv.1, known.loop-i-2-test.is))) )
+
+-- Before a digit's round, no run has it yet.
+pub bins-sort-loop-i-2-init {𝓁} : needs.bins-sort-loop-i-2-init-goal {𝓁}
+bins-sort-loop-i-2-init known =
+    let inv = known.loop-d-2.invariant in
+    ( omega, inv.0, inv.1, inv.2, inv.3
+    , λ p a at. (λ lt. absurd (omega (lt)), λ _. inv.4 p a at)
+    , inv.5
+    , λ p a at. (λ lt. absurd (omega (lt)), λ _. inv.6 p a at) )
+
+-- The runs taken so far leave room for every count still in the histograms, and this one is one
+-- of them.
+pub bins-sort-take-requires {𝓁} : needs.bins-sort-take-requires-goal {𝓁}
+bins-sort-take-requires known =
+    let inv = known.loop-i-2.invariant in
+    let r0 = known.loop-i-2.runs in
+    let i = known.loop-i-2.i in
+    let M = known.mask.result in
+    let ev = known.element-value.value in
+    let dc : known.deref-c.result.now ≡ r0 = known.deref-c.ensures.value in
+    let at1 : get_elem? r0 i ≡ some ev = ap (λ l. get_elem? l i) (sym dc) ∙ known.element-value.is in
+    let ent = entry_le_total (M + 1) ev.worker.old.histogram known.loop-d-2.d known.element-value-worker-histogram.value
+      (omega (known.loop-d-2-test.is)) known.element-value-worker-histogram.is in
+    let le = entry_le_pend M (olds r0) i ev.worker.old (olds_at r0 i ev at1) in
+    omega (ent, le, inv.6)

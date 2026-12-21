@@ -16,15 +16,19 @@ use model::{Camera, Color, Gaussian, Quaternion, Rgb, Scene, Vector};
 use std::io::Write;
 use std::time::Instant;
 
-const USAGE: &str = "usage: demo MODE SCENE.splt CAMERAS.cams INDEX OUT.ppm [REPEAT]\n\
+const USAGE: &str = "usage: demo [--untamed] MODE SCENE.splt CAMERAS.cams INDEX OUT.ppm [REPEAT]\n\
     MODE is plain (plain::render), fast (fast::render, stage by stage, with its fallbacks to\n\
     plain), fast-capped (fast::render_capped, the same way; also fast with SPLAT_CAP=1), or\n\
     fast-render / fast-render-capped (a direct call of fast::render / render_capped, 8 threads,\n\
     timed as a whole). fast and fast-capped take their thread count from SPLAT_THREADS, by\n\
-    default every processor; the pictures are the same bytes at any count.";
+    default every processor; the pictures are the same bytes at any count. A scene or camera that\n\
+    fails plain::check (model/specs/Tame.antt) is refused, unless --untamed is given: then it is\n\
+    rendered anyway, outside every contract, as a robustness test only.";
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let all: Vec<String> = std::env::args().collect();
+    let untamed = all.iter().any(|arg| arg == "--untamed");
+    let args: Vec<String> = all.into_iter().filter(|arg| arg != "--untamed").collect();
     if args.len() < 6 || args.len() > 7 {
         fail(USAGE);
     }
@@ -42,7 +46,10 @@ fn main() {
     }
     let camera = cameras[index];
     if !plain::check(&scene, &camera) {
-        fail("the scene or the camera isn't tame (see model/specs/Tame.antt)");
+        if !untamed {
+            fail("the scene or the camera isn't tame (see model/specs/Tame.antt)");
+        }
+        eprintln!("--untamed: the scene or the camera isn't tame (see model/specs/Tame.antt); rendering it anyway, outside every contract");
     }
 
     let pixels = match mode {
@@ -125,7 +132,7 @@ fn fast_mode(scene: &Scene, camera: &Camera, repeat: usize, capped: bool) -> Vec
         if fast::declines(camera) {
             pixels = plain::render(scene, camera);
             fallback.push(t0.elapsed().as_secs_f64() * 1000.0);
-            why = "a negative background";
+            why = "a background outside [0, 4]";
             continue;
         }
         frame.project(scene, camera, threads);
