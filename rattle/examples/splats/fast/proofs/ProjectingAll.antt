@@ -34,6 +34,17 @@ from Rattle.fast.types use project-Splat
 from Rattle.model.specs.Tame use Within
 from RattleFloats.Value use IsFinite
 from RattleIeee.Float use Float, binary32
+from RattleIeee.Float use binary64
+from Rattle.fast.crate.proofs.Projecting use
+    within_mono, zero_within, half_within, half_fits, product_within, fma_within, sum_within, greatest_within
+from Rattle.facts.specs.Sums use widened_same
+from Rattle.core.specs.Numbers.F64.Operators use IsRounded, IsSum
+use Rattle.core.specs.Numbers.F64.Plain as Plain
+from RattleIeee.Bits use of_bits as float_of_bits
+from RattleSep.Proofs.Ieee.Class use fits
+from reals.Rational.Dec use T
+from Rattle.fast.crate.needs use
+    project-shade_with-loop-j-init-goal, project-shade_with-loop-j-preserved-goal, project-shade_with-returns-goal
 
 clear_below : (word bits i : ℕ) → word % 2 ^ bits ≡ 0 → i < bits → test_bit word i ≡ false
 clear_below word bits i e low = grind only (test_bit-mod-two-pow bits word i, e, zero-test_bit i, low)
@@ -238,3 +249,123 @@ project-project_all-shade_with-color-requires known =
     let mem = four_mem gs _ _ _ _ _ _ _ _ known.element-gaussians.is known.element-gaussians-2.is
       known.element-gaussians-3.is known.element-gaussians-4.is l _ known.element-g-5.is in
     (lane.9, (known.requires.unnamed-1.1 _ mem).12)
+
+-- ---- shade_with: the sum of j terms is within 32768 j (NOTES.md, Projection proof).
+
+widen : (c ca : Float) → Within 4096 c → T (fits binary32 c) → IsRounded binary64 c ca → Within 4096 ca
+widen c ca h f is = subst (Within 4096) (sym (widened_same c ca f h.0 is)) h
+
+between : (t k : ℕ) → t ≡ k → 1 ≤ k → k ≤ 16 → (1 ≤ t) × (t ≤ 16)
+between t k e lo hi = (omega (e, lo), omega (e, hi))
+
+pub project-shade_with-loop-j-init {𝓁} : project-shade_with-loop-j-init-goal {𝓁}
+project-shade_with-loop-j-init known =
+    let basis = known.requires.0 in
+    let dim = known.requires.1 in
+    let h = basis 0 omega known.element-basis.value known.element-basis.is
+      known.element-basis-2.value known.element-basis-2.is in
+    let d = dim known.element-sh.value (mem_at known.args.sh.now 0 known.element-sh.is) in
+    let fh = known.ranges-k0.k0.0 in
+    let sr = widen _ _ d.0 known.ranges-sh-red.value.0 known.cast.ensures.value in
+    let sg = widen _ _ d.1 known.ranges-sh-green.value.0 known.cast-2.ensures.value in
+    let sb = widen _ _ d.2 known.ranges-sh-blue.value.0 known.cast-3.ensures.value in
+    let tr : (1 ≤ known.if-degree-ge3.terms) × (known.if-degree-ge3.terms ≤ 16) =
+      elim known.if-degree-ge3.branch [
+        | inl w ↦ between _ 16 w.terms-is omega omega
+        | inr w ↦ elim w.if-degree-ge2.branch [
+            | inl v ↦ between _ 9 (w.terms-is ∙ v.terms-is) omega omega
+            | inr v ↦ elim v.if-degree-ge1.branch [
+                | inl u ↦ between _ 4 (w.terms-is ∙ v.terms-is ∙ u.terms-is) omega omega
+                | inr u ↦ between _ 1 (w.terms-is ∙ v.terms-is ∙ u.terms-is) omega omega ] ] ] in
+    (omega, tr.0, tr.1,
+      within_mono 32768 (32768 * 1) _
+        (product_within _ _ _ h sr fh known.cast.range.0 known.mul-r.ensures.value) omega,
+      within_mono 32768 (32768 * 1) _
+        (product_within _ _ _ h sg fh known.cast-2.range.0 known.mul-g.ensures.value) omega,
+      within_mono 32768 (32768 * 1) _
+        (product_within _ _ _ h sb fh known.cast-3.range.0 known.mul-b.ensures.value) omega,
+      zero_within _, zero_within _, zero_within _)
+
+pub project-shade_with-loop-j-preserved {𝓁} : project-shade_with-loop-j-preserved-goal {𝓁}
+project-shade_with-loop-j-preserved known =
+    let basis = known.requires.0 in
+    let dim = known.requires.1 in
+    let (j1, jt, t16, wr, wg, wb, wr2, wg2, wb2) = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let test = known.loop-j-test.is in
+    let je = known.j.is in
+    let h1 = basis j (omega (test, t16)) known.element-basis-3.value known.element-basis-3.is
+      known.element-basis-4.value known.element-basis-4.is in
+    let h2 = basis (j + 1) (omega (test, t16)) known.element-basis-5.value known.element-basis-5.is
+      known.element-basis-6.value known.element-basis-6.is in
+    let d1 = dim known.element-sh-2.value (mem_at known.args.sh.now j known.element-sh-2.is) in
+    let d2 = dim known.element-sh-3.value (mem_at known.args.sh.now (j + 1) known.element-sh-3.is) in
+    let f1 = known.ranges-basis.value.0 in
+    let f2 = known.ranges-basis-2.value.0 in
+    let big : 32768 * j ≤ 1099511627776 = omega (jt, t16) in
+    let le : 32768 * j + 32768 ≤ 32768 * known.j.result = omega (je) in
+    (omega (je), omega (je, test), t16,
+      fma_within _ _ _ _ _ _ (widen _ _ d1.0 known.ranges-sh-red-2.value.0 known.cast-4.ensures.value) h1 wr
+        known.cast-4.range.0 f1 known.ranges-loop-j.r.0 known.mul_add-r.ensures.value big le,
+      fma_within _ _ _ _ _ _ (widen _ _ d1.1 known.ranges-sh-green-2.value.0 known.cast-5.ensures.value) h1 wg
+        known.cast-5.range.0 f1 known.ranges-loop-j.g.0 known.mul_add-g.ensures.value big le,
+      fma_within _ _ _ _ _ _ (widen _ _ d1.2 known.ranges-sh-blue-2.value.0 known.cast-6.ensures.value) h1 wb
+        known.cast-6.range.0 f1 known.ranges-loop-j.b.0 known.mul_add-b.ensures.value big le,
+      fma_within _ _ _ _ _ _ (widen _ _ d2.0 known.ranges-sh-red-3.value.0 known.cast-7.ensures.value) h2 wr2
+        known.cast-7.range.0 f2 known.ranges-loop-j.r2.0 known.mul_add-r2.ensures.value big le,
+      fma_within _ _ _ _ _ _ (widen _ _ d2.1 known.ranges-sh-green-3.value.0 known.cast-8.ensures.value) h2 wg2
+        known.cast-8.range.0 f2 known.ranges-loop-j.g2.0 known.mul_add-g2.ensures.value big le,
+      fma_within _ _ _ _ _ _ (widen _ _ d2.2 known.ranges-sh-blue-3.value.0 known.cast-9.ensures.value) h2 wb2
+        known.cast-9.range.0 f2 known.ranges-loop-j.b2.0 known.mul_add-b2.ensures.value big le)
+
+-- The last colour: the two sums (at most 17 and 16 terms), plus a half, clamped below at 0.
+channel : (r r2 a b c z : Float) → Within 557056 r → Within 524288 r2
+    → T (fits binary64 r) → T (fits binary64 r2) → T (fits binary64 a)
+    → IsSum binary64 r r2 a → IsSum binary64 a (float_of_bits binary64 4602678819172646912) b
+    → c ≡ Plain.greatest b (float_of_bits binary64 0) → z ≡ c → Within 2097152 z
+channel r r2 a b c z wr wr2 fr fr2 fa ia ib ic iz =
+    let wa = sum_within 557056 524288 1081345 r r2 a wr wr2 fr fr2 ia omega omega in
+    let wb = sum_within 1081345 1 1081347 a _ b wa half_within fa half_fits ib omega omega in
+    subst (Within 2097152) (sym (iz ∙ ic))
+      (greatest_within 2097152 b _ (within_mono 1081347 2097152 b wb omega) (zero_within 2097152))
+
+pub project-shade_with-returns {𝓁} : project-shade_with-returns-goal {𝓁}
+project-shade_with-returns known =
+    let basis = known.requires.0 in
+    let dim = known.requires.1 in
+    let (j1, jt, t16, wr, wg, wb, wr2, wg2, wb2) = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let big : 32768 * j ≤ 1099511627776 = omega (jt, t16) in
+    let to17 : 32768 * j + 32768 ≤ 557056 = omega (jt, t16) in
+    let ends : Within 557056 known.if-j-terms.r × Within 557056 known.if-j-terms.g
+        × Within 557056 known.if-j-terms.b =
+      elim known.if-j-terms.branch [
+        | inl w ↦
+            let h = basis j (omega (w.if-j-terms.is, t16)) w.element-basis-3.value w.element-basis-3.is
+              w.element-basis-4.value w.element-basis-4.is in
+            let d = dim w.element-sh-2.value (mem_at known.args.sh.now j w.element-sh-2.is) in
+            let fh = w.ranges-h.h.0 in
+            (subst (Within 557056) (sym w.r-is)
+              (fma_within _ _ _ _ _ _ (widen _ _ d.0 w.ranges-sh-red-2.value.0 w.cast-then-j-terms.ensures.value) h wr
+                w.cast-then-j-terms.range.0 fh known.ranges-loop-j.r.0 w.mul_add-r-then-j-terms.ensures.value big to17),
+             subst (Within 557056) (sym w.g-is)
+              (fma_within _ _ _ _ _ _ (widen _ _ d.1 w.ranges-sh-green-2.value.0 w.cast-then-j-terms-2.ensures.value) h wg
+                w.cast-then-j-terms-2.range.0 fh known.ranges-loop-j.g.0 w.mul_add-g-then-j-terms.ensures.value big to17),
+             subst (Within 557056) (sym w.b-is)
+              (fma_within _ _ _ _ _ _ (widen _ _ d.2 w.ranges-sh-blue-2.value.0 w.cast-then-j-terms-3.ensures.value) h wb
+                w.cast-then-j-terms-3.range.0 fh known.ranges-loop-j.b.0 w.mul_add-b-then-j-terms.ensures.value big to17))
+        | inr w ↦
+            (subst (Within 557056) (sym w.r-is) (within_mono _ 557056 _ wr (omega (jt, t16))),
+             subst (Within 557056) (sym w.g-is) (within_mono _ 557056 _ wg (omega (jt, t16))),
+             subst (Within 557056) (sym w.b-is) (within_mono _ 557056 _ wb (omega (jt, t16)))) ] in
+    let to16 : 32768 * j ≤ 524288 = omega (jt, t16) in
+    let v = known.v3.ensures.value in
+    (channel _ _ _ _ _ _ ends.0 (within_mono _ 524288 _ wr2 to16) known.ranges-if-j-terms.r.0
+        known.ranges-loop-j.r2.0 known.add-6.range.0 known.add-6.ensures.value known.add-9.ensures.value
+        known.max.ensures.value v.0,
+     channel _ _ _ _ _ _ ends.1 (within_mono _ 524288 _ wg2 to16) known.ranges-if-j-terms.g.0
+        known.ranges-loop-j.g2.0 known.add-7.range.0 known.add-7.ensures.value known.add-10.ensures.value
+        known.max-2.ensures.value v.1,
+     channel _ _ _ _ _ _ ends.2 (within_mono _ 524288 _ wb2 to16) known.ranges-if-j-terms.b.0
+        known.ranges-loop-j.b2.0 known.add-8.range.0 known.add-8.ensures.value known.add-11.ensures.value
+        known.max-3.ensures.value v.2)

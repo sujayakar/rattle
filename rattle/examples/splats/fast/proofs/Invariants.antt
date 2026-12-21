@@ -643,3 +643,12 @@ project-project_all = record {
         now.counts-initial.old now.ranges.old now.record
         (now.l ∷ now.slot ∷ now.x0 ∷ now.y0 ∷ now.x1 ∷ now.y1 ∷ now.at ∷ now.across ∷ now.ty ∷ now.tx ∷ []) [];
 }
+
+-- `shade_with`'s sums: each of the j terms so far adds at most 2^15 (a colour of at most 4096
+-- times a harmonic of at most 4, and its rounding).
+abbrev pub project-shade_with {𝓁} : given.project-shade_with-given {𝓁, _}
+project-shade_with = record {
+  loop-j = λ now. (1 ≤ now.j) × (now.j ≤ now.terms) × (now.terms ≤ 16)
+      × Within (32768 * now.j) now.r × Within (32768 * now.j) now.g × Within (32768 * now.j) now.b
+      × Within (32768 * now.j) now.r2 × Within (32768 * now.j) now.g2 × Within (32768 * now.j) now.b2;
+}

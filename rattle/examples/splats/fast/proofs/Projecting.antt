@@ -62,6 +62,14 @@ from RattleFloats.Proofs.Whole use of_int_exact
 from Rattle.lemmas.specs.Estimate use cast
 from Rattle.lemmas.specs.Scalars use step
 from Rattle.facts.specs.Estimates use own
+from Rattle.facts.specs.Sums use fma_relative
+from reals.Field.Size use whole-add
+from reals.Solver.Order use abs_nonneg
+from RattleFloats.Proofs.Real use ℝ_algebra
+from RattleFloats.Ieee use canonicalize
+use RattleFloats.Ieee as F
+use Rattle.core.specs.Numbers.F64.Plain as Plain
+from std.Bool use Bool, cond, false, true
 
 mod _ where
   unfolding follows
@@ -1087,3 +1095,83 @@ narrow_finite n a c h is one big =
 pub narrow15 : (a c : Float) → Within (2 ^ 15) a → IsRounded binary32 a c → Within (2 ^ 16) c
 unfolding follows
 narrow15 a c h is = narrow_within (2 ^ 15) (2 ^ 16) a c h is (linear tt (reify atom)) (linear tt (reify atom)) (linear tt (reify atom))
+
+-- ---- shade_with's sums (NOTES.md, Projection proof): each colour times its harmonic adds at most
+-- 4096 · 4 to a sum, and rounding keeps it within twice that.
+
+pub within_mono : (a b : ℕ) (x : Float) → Within a x → a Nat.≤ b → Within b x
+within_mono a b x h le = (h.0, ≤_trans _ _ _ h.1 (whole_mono ℝ a b le))
+
+zero_value : real (of_bits binary64 0) ≡ 𝟘
+unfolding val
+zero_value = refl
+
+pub zero_within : (m : ℕ) → Within m (of_bits binary64 0)
+unfolding follows
+zero_within m =
+    let wn : ◌≤◌ {R = ℝ} (whole 0) (whole m) = whole_mono ℝ 0 m omega in
+    (tt, abs-≤ _ _ (linear (of_≡ zero_value & wn) (reify atom)))
+
+pub half_within : Within 1 (of_bits binary64 4602678819172646912)
+unfolding follows
+half_within = (tt, abs-≤ _ _ (linear (of_≡ half_value) (reify atom)))
+
+pub half_fits : T (fits binary64 (of_bits binary64 4602678819172646912))
+unfolding fits
+half_fits = tt
+
+pub product_within : (h s c : Float) → Within 4 h → Within 4096 s
+    → T (fits binary64 h) → T (fits binary64 s) → IsProduct binary64 h s c → Within 32768 c
+unfolding follows
+product_within h s c hh hs fh fs is =
+    let ps : real h * real s ≤± whole 4 * whole 4096 =
+      ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ hh.1) (≤±_of_abs-≤ _ _ hs.1) in
+    let sz : abs (real h * real s) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear ps (reify atom)) in
+    let ax : abs (real h * real s) ≤ whole 16384 = abs-≤ _ _ (linear ps (reify atom)) in
+    let p = product_relative h s c (hh.0, fh) (hs.0, fs) is sz in
+    (p.0, abs-≤ _ _ (linear (p.1 & ax & ps) (reify atom)))
+
+pub fma_within : (B m : ℕ) (s h r r' : Float) → Within 4096 s → Within 4 h → Within B r
+    → T (fits binary64 s) → T (fits binary64 h) → T (fits binary64 r)
+    → canonicalize r' ≡ F.mul_add binary64 s h r
+    → B Nat.≤ 1099511627776 → Nat.◌+◌ B 32768 Nat.≤ m → Within m r'
+unfolding follows
+fma_within B m s h r r' hs hh hr fs fh fr is big le =
+    let ps : real s * real h ≤± whole 4096 * whole 4 =
+      ≤±-mul _ _ _ _ (≤±_of_abs-≤ _ _ hs.1) (≤±_of_abs-≤ _ _ hh.1) in
+    let pr = ≤±_of_abs-≤ _ _ hr.1 in
+    let bB : ◌≤◌ {R = ℝ} (whole B) (whole 1099511627776) = whole_mono ℝ B 1099511627776 big in
+    let wm : ◌≤◌ {R = ℝ} (whole (Nat.◌+◌ B 32768)) (whole m) = whole_mono ℝ (Nat.◌+◌ B 32768) m le in
+    let wa : whole (Nat.◌+◌ B 32768) ≡ whole B + whole 32768 = whole-add B 32768 in
+    let sz : abs (real s * real h + real r) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (ps & pr & bB) (reify atom)) in
+    let ax : abs (real s * real h + real r) ≤ whole 16384 + whole B =
+      abs-≤ _ _ (linear (ps & pr) (reify atom)) in
+    let f = fma_relative s h r r' (hs.0, fs) (hh.0, fh) (hr.0, fr) is sz in
+    (f.0, abs-≤ _ _ (linear (f.1 & ax & ps & pr & bB & of_≡ wa & wm
+      & abs_nonneg ℝ_algebra (real s * real h + real r)) (reify atom)))
+
+pub sum_within : (A B m : ℕ) (a b c : Float) → Within A a → Within B b
+    → T (fits binary64 a) → T (fits binary64 b) → IsSum binary64 a b c
+    → Nat.◌+◌ A B Nat.≤ 1099511627776 → Nat.◌+◌ (Nat.◌+◌ A B) 1 Nat.≤ m → Within m c
+unfolding follows
+sum_within A B m a b c ha hb fa fb is big le =
+    let wa : whole (Nat.◌+◌ A B) ≡ whole A + whole B = whole-add A B in
+    let wb : whole (Nat.◌+◌ (Nat.◌+◌ A B) 1) ≡ whole (Nat.◌+◌ A B) + whole 1 = whole-add (Nat.◌+◌ A B) 1 in
+    let bg : ◌≤◌ {R = ℝ} (whole (Nat.◌+◌ A B)) (whole 1099511627776) = whole_mono ℝ (Nat.◌+◌ A B) 1099511627776 big in
+    let wm : ◌≤◌ {R = ℝ} (whole (Nat.◌+◌ (Nat.◌+◌ A B) 1)) (whole m) = whole_mono ℝ (Nat.◌+◌ (Nat.◌+◌ A B) 1) m le in
+    let pa = ≤±_of_abs-≤ _ _ ha.1 in
+    let pb = ≤±_of_abs-≤ _ _ hb.1 in
+    let sz : abs (real a + real b) ≤ whole (2 ^ 100) =
+      abs-≤ _ _ (linear (pa & pb & of_≡ wa & bg) (reify atom)) in
+    let ax : abs (real a + real b) ≤ whole A + whole B = abs-≤ _ _ (linear (pa & pb) (reify atom)) in
+    let s = sum_relative a b c (ha.0, fa) (hb.0, fb) is sz in
+    (s.0, abs-≤ _ _ (linear (s.1 & ax & pa & pb & of_≡ wa & bg & of_≡ wb & wm
+      & abs_nonneg ℝ_algebra (real a + real b)) (reify atom)))
+
+both : (P : Float → Type 0) (b : Bool) (x y : Float) → P x → P y → P (cond b x y)
+both P true x y px py = px
+both P false x y px py = py
+
+pub greatest_within : (m : ℕ) (x y : Float) → Within m x → Within m y → Within m (Plain.greatest x y)
+greatest_within m x y hx hy = both (Within m) _ x y hx hy
