@@ -505,11 +505,11 @@ mod _ where
       let ax = ≤±-abs (real v.x) in
       let ay = ≤±-abs (real v.y) in
       let az = ≤±-abs (real v.z) in
-      let ex = given {size = abs (real v.x) + 𝟙} {error = 𝟘}
+      let ex = given {size = abs (real v.x) + 𝟙 / 3} {error = 𝟘}
         (Near-self _ v.x fx (linear ax (reify atom))) in
-      let ey = given {size = abs (real v.y) + 𝟙} {error = 𝟘}
+      let ey = given {size = abs (real v.y) + 𝟙 / 3} {error = 𝟘}
         (Near-self _ v.y fy (linear ay (reify atom))) in
-      let ez = given {size = abs (real v.z) + 𝟙} {error = 𝟘}
+      let ez = given {size = abs (real v.z) + 𝟙 / 3} {error = 𝟘}
         (Near-self _ v.z fz (linear az (reify atom))) in
       let hx =
         check {size = whole 6 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
@@ -666,11 +666,11 @@ mod _ where
       let ax = ≤±-abs (real v.x) in
       let ay = ≤±-abs (real v.y) in
       let az = ≤±-abs (real v.z) in
-      let ex = given {size = abs (real v.x) + 𝟙} {error = 𝟘}
+      let ex = given {size = abs (real v.x) + 𝟙 / 3} {error = 𝟘}
         (Near-self _ v.x fx (linear ax (reify atom))) in
-      let ey = given {size = abs (real v.y) + 𝟙} {error = 𝟘}
+      let ey = given {size = abs (real v.y) + 𝟙 / 3} {error = 𝟘}
         (Near-self _ v.y fy (linear ay (reify atom))) in
-      let ez = given {size = abs (real v.z) + 𝟙} {error = 𝟘}
+      let ez = given {size = abs (real v.z) + 𝟙 / 3} {error = 𝟘}
         (Near-self _ v.z fz (linear az (reify atom))) in
       let E0 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m.is ∙ ap (λ l. get_elem? l 0) meq))) h0) in
       let E1 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-2.is ∙ ap (λ l. get_elem? l 1) meq))) h1) in
@@ -683,7 +683,7 @@ mod _ where
       let E8 = entry_est (subst (λ t. Entry _ t) (sym (some-injective _ _ (sym known.element-m-9.is ∙ ap (λ l. get_elem? l 8) meq))) h8) in
       let hx =
         check {size = whole 52 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
-          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 8796093022208}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 35184372088832}
           (sum64 known.add-2.ensures.value known.add.range.0 known.mul-3.range.0
             (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0
               (product64 known.mul.ensures.value known.ranges-m.value.0 r.v-x.0 E0 ex)
@@ -692,7 +692,7 @@ mod _ where
           (linear (small & ax & ay & az) (reify atom)) in
       let hy =
         check {size = whole 52 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
-          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 8796093022208}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 35184372088832}
           (sum64 known.add-4.ensures.value known.add-3.range.0 known.mul-6.range.0
             (sum64 known.add-3.ensures.value known.mul-4.range.0 known.mul-5.range.0
               (product64 known.mul-4.ensures.value known.ranges-m-4.value.0 r.v-x.0 E3 ex)
@@ -701,7 +701,7 @@ mod _ where
           (linear (small & ax & ay & az) (reify atom)) in
       let hz =
         check {size = whole 52 * (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙)}
-          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 8796093022208}
+          {error = (abs (real v.x) + abs (real v.y) + abs (real v.z) + 𝟙) / 35184372088832}
           (sum64 known.add-6.ensures.value known.add-5.range.0 known.mul-9.range.0
             (sum64 known.add-5.ensures.value known.mul-7.range.0 known.mul-8.range.0
               (product64 known.mul-7.ensures.value known.ranges-m-7.value.0 r.v-x.0 E6 ex)
