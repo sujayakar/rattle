@@ -1,0 +1,206 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `out dx, al` and `in al, dx` ask of the machine in ring 0.
+
+from Prim.Native.Nat use ℕ, ◌%◌
+from RattleX86Decoding.Decoding use Decodes
+from RattleX86Execution.Environment use Environment, context_of
+from RattleX86Execution.Proofs.Yields use bind_of_Yields
+from RattleX86Execution.User use IsUserState, Yields
+from RattleX86Instructions.Cycle use IsAt, LeadsTo, TreeLeadsTo, after_fetch
+from RattleX86Instructions.Proofs.Checks use Yields-singleStep, run_untracked
+from RattleX86Instructions.Proofs.Fetching use IsUserState-after_fetch, LeadsTo-instructionCycle
+from X86.Base.Address use Contents
+use X86.Base.Bits
+from X86.Base.Bits use Bits, ofNat, toNat
+from X86.Base.Size use Size32Down
+use X86.Base.Table
+from X86.Config.Config use CpuModel, Vendor
+use X86.Cycle
+from X86.Cycle use instructionCycle
+from X86.Decode.Parser use Parser
+use X86.Insn.ExecUnit
+from X86.Insn.ExecUnit use ExecUnit, Instr-unit
+use X86.Insn.General.PortInstr
+use X86.Insn.Instr
+from X86.Insn.ReadWrite use readGpr, writeGpr
+from X86.Machine.Memory use Fence
+use X86.Machine.Prog
+from X86.Machine.Prog use Prog
+from X86.Machine.Request use PlatformReq, Port, Req
+from X86.Proofs.Encode.Feed use Parser-feed
+from X86.Proofs.Unfold use all
+from X86.Sem.Access use fence
+use X86.Sem.Sem
+from X86.Sem.Sem use Sem, ◌>>=◌, ◌>>◌
+from X86.State.Mode use Mode, Regs-inV86Mode, Regs-ioPrivileged, Regs-mode
+from X86.State.Regs use Gpr, Regs, eqGpr
+from X86.State.Segment use ring0
+use X86.Std.BitVec
+from X86.Syntax.General use PortInstr
+from X86.Syntax.Instr use Instr
+from std.Bool use Bool, false, true
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+abbrev pub out_byte : Instr
+out_byte = Instr.port (PortInstr.outPort Size32Down.b8 none)
+
+abbrev pub in_byte : Instr
+in_byte = Instr.port (PortInstr.inPort Size32Down.b8 none)
+
+pub reads_out : (model : CpuModel) → Decodes model [ ofNat 8 0xEE ] out_byte
+unfolding all Parser-feed
+reads_out model =
+    elim model.vendor as (λ it. Decodes (record model { vendor = it }) [ ofNat 8 0xEE ] out_byte) [
+      | Vendor.intel ↦ record { out = λ _. refl }
+      | Vendor.amd ↦ record { out = λ _. refl }
+    ]
+
+pub reads_in : (model : CpuModel) → Decodes model [ ofNat 8 0xEC ] in_byte
+unfolding all Parser-feed
+reads_in model =
+    elim model.vendor as (λ it. Decodes (record model { vendor = it }) [ ofNat 8 0xEC ] in_byte) [
+      | Vendor.intel ↦ record { out = λ _. refl }
+      | Vendor.amd ↦ record { out = λ _. refl }
+    ]
+
+-- The port in `dx` and the byte in `al`.
+abbrev pub port_in : Regs → Port
+port_in r = record { number = Bits.zext 16 (Table.get r.gpr Gpr.rdx); width = Size32Down.b8 }
+
+abbrev pub byte_in : Regs → Bits 8
+byte_in r = Bits.zext 8 (Table.get r.gpr Gpr.rax)
+
+-- What `in` leaves, with the byte that it read in `al`.
+abbrev pub with_byte : Regs → Bits 8 → Regs
+with_byte r byte = record r {
+  gpr = Table.set r.gpr Gpr.rax (Bits.splice (Table.get r.gpr Gpr.rax) 0 byte);
+}
+
+abbrev drains : {A : Type 0} → Prog A → Prog A
+drains rest = Prog.ask (Req.fence Fence.drain) λ _. rest
+
+abbrev pub receives : Regs → Prog Regs
+receives r =
+    Prog.ask (Req.platform (PlatformReq.portIn (port_in r))) λ byte. Prog.ret (with_byte r byte)
+
+abbrev pub sends : Regs → Prog Regs
+sends r =
+    Prog.ask (Req.platform (PlatformReq.portOut (port_in r) (byte_in r))) λ _. drains (Prog.ret r)
+
+is_permitted : (r : Regs) → r.cpl ≡ ring0 → Regs-ioPrivileged r ≡ true
+unfolding Regs-ioPrivileged Bits.ule BitVec.toNat BitVec.ofNat
+is_permitted r level = rw level grind_qf
+
+is_not_virtual : (r : Regs) → Regs-mode r ≡ Mode.long64 → Regs-inV86Mode r ≡ false
+unfolding Regs-inV86Mode
+is_not_virtual r long = rw long refl
+
+is_aligned : (n : ℕ) → n % 1 ≡ 0
+is_aligned n = omega
+
+out_runs : (context : Sem.Env) (r : Regs)
+    → Regs-mode r ≡ Mode.long64
+    → r.cpl ≡ ring0
+    → Instr.exec out_byte context r
+      ≡ drains (
+          Prog.ask
+            (Req.platform (PlatformReq.portOut (port_in r) (byte_in r)))
+            λ _. drains (Prog.ret (tt, r)))
+unfolding all
+out_runs context r long level = simp (is_permitted r level, is_not_virtual r long, is_aligned)
+
+in_runs : (context : Sem.Env) (r : Regs)
+    → Regs-mode r ≡ Mode.long64
+    → r.cpl ≡ ring0
+    → Instr.exec in_byte context r
+      ≡ drains (
+          Prog.ask
+            (Req.platform (PlatformReq.portIn (port_in r)))
+            λ byte. Prog.ret (tt, with_byte r byte))
+unfolding all
+in_runs context r long level = simp (is_permitted r level, is_not_virtual r long, is_aligned)
+
+-- ## The whole cycle
+
+carries_on :
+    {A B : Type 0} {env : Environment} {memory : Contents} {rest tree : Prog A} (after : A → Prog B)
+    → TreeLeadsTo env memory rest tree
+    → TreeLeadsTo env memory (Prog.bind rest after) (Prog.bind tree after)
+unfolding Prog.bind
+carries_on after (TreeLeadsTo.arrives same) =
+    TreeLeadsTo.arrives (ap (λ it. Prog.bind it after) same)
+carries_on _ (TreeLeadsTo.pages permitted may) = TreeLeadsTo.pages permitted may
+carries_on after (TreeLeadsTo.translates allowed later) =
+    TreeLeadsTo.translates allowed λ found fits. carries_on after (later found fits)
+carries_on after (TreeLeadsTo.fetches allowed later) =
+    TreeLeadsTo.fetches allowed (carries_on after later)
+
+mod _ {context : Sem.Env} (is_user : IsUserState true context.start) (r : Regs)
+    (after : IsUserState true r) (level : r.cpl ≡ ring0) where
+  abbrev cycle_of : Instr → Prog Regs
+  cycle_of instruction =
+      Prog.bind ((do Instr.run instruction; Cycle.singleStep instruction context.start) context r)
+        λ it. Prog.ret it.1
+
+  runs_only : (instruction : Instr)
+      → Instr-unit instruction ≡ ExecUnit.general
+      → Instr.run instruction context r ≡ Instr.exec instruction context r
+  unfolding Instr.dispatch ExecUnit.enter ◌>>=◌ Sem.pure Prog.bind
+  runs_only instruction unit = run_untracked is_user instruction r ∙ rw unit refl
+
+  steps_nowhere : (instruction : Instr) (last : Regs)
+      → last.systemFlags.tf ≡ false
+      → Cycle.singleStep instruction context.start context last ≡ Prog.ret (tt, last)
+  steps_nowhere instruction last still =
+      (Yields-singleStep {regs = last} instruction is_user still).out
+
+  out_cycle : cycle_of out_byte ≡ drains (sends r)
+  unfolding ◌>>=◌ Prog.bind Instr-unit
+  out_cycle =
+      let first = runs_only out_byte refl ∙ out_runs context r after.is_long_mode level in
+      (λ i.
+        Prog.bind (Prog.bind (first i) λ it. Cycle.singleStep out_byte context.start context it.1)
+          λ it. Prog.ret it.1)
+      ∙ λ i. drains (
+          Prog.ask (Req.platform (PlatformReq.portOut (port_in r) (byte_in r))) λ _.
+            drains
+              (Prog.bind (steps_nowhere out_byte r after.no_single_step i) λ it. Prog.ret it.1))
+
+  in_cycle : cycle_of in_byte ≡ drains (receives r)
+  unfolding ◌>>=◌ Prog.bind Instr-unit
+  in_cycle =
+      let first = runs_only in_byte refl ∙ in_runs context r after.is_long_mode level in
+      (λ i.
+        Prog.bind (Prog.bind (first i) λ it. Cycle.singleStep in_byte context.start context it.1)
+          λ it. Prog.ret it.1)
+      ∙ λ i. drains (
+          Prog.ask (Req.platform (PlatformReq.portIn (port_in r))) λ byte.
+            Prog.bind (steps_nowhere in_byte (with_byte r byte) after.no_single_step i)
+              λ it. Prog.ret it.1)
+
+-- The cycle fetches the instruction and drains the store buffer. Then it asks for its port.
+mod _ (env : Environment) (in_ring_0 : env.space.in_ring_0 ≡ true) (level : env.start.cpl ≡ ring0)
+    {memory : Contents} {end : ℕ} where
+  pub reaches : {instruction : Instr} (rest : Regs → Prog Regs)
+      → ((is_user : IsUserState true env.start) (r : Regs) (after : IsUserState true r)
+            (level : r.cpl ≡ ring0)
+          → cycle_of {context = context_of env} is_user r after level instruction ≡ drains (rest r))
+      → IsAt env env.start memory instruction end
+      → (next : Bits 64) × (toNat next ≡ end)
+        × TreeLeadsTo env memory
+            (drains (rest (after_fetch env.start next)))
+            (Sem.run instructionCycle env.cpu env.start)
+  unfolding Sem.run
+  reaches rest cycle is_at =
+      let (next, ends, leads) = LeadsTo-instructionCycle env.is_user is_at in
+      let ring : (r : Regs) → IsUserState env.space.in_ring_0 r → IsUserState true r =
+        λ r. subst (λ it. IsUserState it r) in_ring_0 in
+      (next, ends,
+        subst (λ it. TreeLeadsTo env memory it (Sem.run instructionCycle env.cpu env.start))
+          (cycle (ring env.start env.is_user) (after_fetch env.start next)
+            (ring _ (IsUserState-after_fetch env.is_user next)) level)
+          (carries_on (λ (it : Unit × Regs). Prog.ret it.1) leads.out))
