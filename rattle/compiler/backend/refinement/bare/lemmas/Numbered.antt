@@ -6,20 +6,19 @@
 
 from Prim.Native.Nat use suc, zero, ℕ
 from RattleLists.Cases use by_test
-from RattleX86Words.Proofs.Equality use beq_of_eq, get-set_of_ne
+from RattleX86Words.Proofs.Equality use beq_of_eq
 from X86.Base.Address use Bytes, Bytes-loc, Contents-holds, Loc, PAddr, newBytes
-from X86.Base.Bits use Byte
 use X86.Base.Table
 from X86.Base.Table use Table
 from X86.Config.Profile use Profile
-from X86.Init use DecidableEq, eqNat, !◌, ◌++◌, ◌==◌, ◌||◌
+from X86.Init use eqNat, !◌, ◌++◌, ◌==◌, ◌||◌
 from X86.Machine.Memory use
-    Agent, Agent-isProcessor, BufferEntry, BufferEntry-bytes, BufferEntry-passes, Internal,
-    MemEvent, Memory, Prefetched, Prefetched-miss, Prefetched-note, RmwKind, RmwKind-noticed, Serve,
-    StoreKind, addPrefetched, afterFetch, avoids, canLoad, canRmw, canWalkUpdate, codeView, drained,
-    dropRewritten, enqueue, eqAgent, eqRmwKind, fenced, fetched, land, markMissed, noteWrites,
-    overwrite, pending, setBuffer, setPrefetched, stale, unsettled, view
-from X86.Proofs.Basics use eq_of_beq, get_set_same
+    Agent, Agent-isProcessor, BufferEntry, BufferEntry-bytes, Internal, MemEvent, Memory,
+    Prefetched, Prefetched-note, RmwKind, RmwKind-noticed, Serve, StoreKind, addPrefetched,
+    afterFetch, avoids, canLoad, canRmw, canWalkUpdate, codeView, drained, dropRewritten, enqueue,
+    eqAgent, eqRmwKind, fenced, fetched, land, markMissed, noteWrites, overwrite, pending,
+    setBuffer, setPrefetched, stale, unsettled, view
+from X86.Proofs.Basics use eq_of_beq
 use X86.Std.Fin
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L

@@ -5,15 +5,12 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.bare.specs.Lemmas.Machine use
-    AllGoOn, EndsLast, HasEnded, HasFollowed, IsRunning, IsUp, TellsOf, is_trap, shown_in
+    AllGoOn, EndsLast, HasEnded, IsUp, TellsOf, is_trap, shown_in
 from Rattle.bare.specs.Lemmas.Moves use busy_at
-from Rattle.bare.specs.Lemmas.Relation use processor_of
-from Rattle.bare.specs.Lemmas.Runs use Next, Running, Stage, Step, next
+from Rattle.bare.specs.Lemmas.Runs use Running, Stage, Step, next
 from Rattle.bare.specs.Lemmas.Setting use Setup, count_of
-from Rattle.bare.specs.Lemmas.Unasked use IsBusy
 from RattleBehavior.Behavior use Status as Ending
 from RattleDenotation.Platform use Event
-from RattleMemory.Memory use ThreadId
 from RattleThreads.Proofs.Solo.Systems use by_option
 use X86.Base.Lts
 use X86.Base.Table
@@ -22,14 +19,13 @@ from X86.Machine.Label use Label
 from X86.Machine.Machine use X86Machine
 from X86.Machine.Outcome use Machine-outcome, Machine-quiescent, Outcome, Processor-outcome, join
 from X86.Machine.Processor use Processor, Status
-from X86.Machine.Prog use Exit, Prog, Stop, Unmodelled
-use X86.Std.Fin
+from X86.Machine.Prog use Exit, Prog, Stop
 from X86.Std.Fin use Fin
 use X86.Std.List as L
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, some
+from std.Logic use ◌≢◌
+from std.Option use none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- ## A machine whose processors are up is up

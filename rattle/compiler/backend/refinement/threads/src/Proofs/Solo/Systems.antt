@@ -39,8 +39,7 @@ from RattleThreads.Proofs.Solo.Routines use
     CallPlan, GoesOnAtOnce, IsCallOf, map_plan, remap_plan, spawn_plan, unmap_plan, wait_plan,
     wake_plan
 from RattleThreads.Proofs.Solo.Stretches use free_is_private
-from RattleThreads.Stubs use
-    AllShared, DoesNamed, DoesRow, IsStored, Loads, encoding_in, loads_of, transfer_of
+from RattleThreads.Stubs use AllShared, DoesRow, IsStored, Loads, encoding_in, loads_of, transfer_of
 from std.Bool use Bool, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -196,12 +195,11 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
                           ∙ accepted))
                   results.1)
 
-      linked_plan :
-          DoesNamed build region (known_in build start) routine arguments start.cpu name operands
-          → Goal
-      linked_plan does_named =
+      system_plan : Goal
+      system_plan =
+          let does_named = it.1 in
           by_option (build.source.program.system_calls name)
-            (λ missing. is_undefined λ _. miscalls name operands next callers it.0 λ _. missing)
+            (λ missing. is_undefined λ _. miscalls name operands next callers it.0 missing)
             λ row has_row.
               let first = row.header operands in
               let (is_shared, with_header) = does_named row has_row in
@@ -244,14 +242,6 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
                                 (at_the_call given id region routine arguments start is_call) list
                                 listed also_shared has_list)
                               found)
-
-      system_plan : Goal
-      system_plan = elim it.1 [
-        | inl does ↦ linked_plan does
-        | inr never ↦
-            is_undefined
-              λ _. miscalls name operands next callers it.0 λ reached. absurd (never reached)
-      ]
 
     pub routine_plan : {o : Builtin} {named : Routine} {values : List Value}
         → IsRoutine o named values

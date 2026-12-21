@@ -4,32 +4,27 @@
 -- The process follows every step of a machine that nothing outside it disturbs.
 
 from Prim.Native.Nat use ℕ, ◌≤◌
-from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess, changed_by, contents_outside
+from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess
 from Rattle.bare.specs.Lemmas.Machine use
-    CoreIs, Cores, HasFollowed, Idling, IsRunning, TellsOf, is_commit_of, is_trap, raises,
-    settled_by, settles, shown_in, updated
-from Rattle.bare.specs.Lemmas.Numbered use internal_steps, named, numbered, same_contents, serves
+    CoreIs, Cores, HasFollowed, IsRunning, TellsOf, is_commit_of, is_trap, raises, settled_by,
+    settles, shown_in, updated
+from Rattle.bare.specs.Lemmas.Numbered use internal_steps, numbered, same_contents, serves
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
-from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, IsWellBehaved, processor_of
-from Rattle.bare.specs.Lemmas.Setting use
-    HasControl, Setup, Surroundings, count_of, is_port, is_read, pages_in
+from Rattle.bare.specs.Lemmas.Relation use IsTied, IsWellBehaved, processor_of
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, count_of, is_port, is_read, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
-    Outcome, Services, asks_platform, events_of, follows_step, is_busy, is_commit,
-    silent_shows_nothing
-from Rattle.bare.specs.Lemmas.Unasked use Arrives, IsBusy, StaysPut
+    asks_platform, follows_step, is_busy, is_commit, silent_shows_nothing
+from Rattle.bare.specs.Lemmas.Unasked use Arrives, IsBusy
 from Rattle.x86_processor.specs.Lemmas.ModelFacts use NoneShorter, serving_lengthens
 from Rattle.x86_processor.specs.Lemmas.User.Landing use
-    LosesHead, internal_matches, lander_is_seated, was_empty
-from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches, place_of
+    internal_matches, lander_is_seated, was_empty
+from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches
 from Rattle.x86_processor.specs.Lemmas.User.Memory use buffered_address
-from RattleDenotation.Platform use Event
-from RattleLanguage.Options use any
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
-use RattleThreads.Machine as Middle
 from RattleThreads.Machine use Process
 from RattleThreads.Proofs.Solo.Systems use by_option
-from RattleThreads.Runs use ProcessSteps, is_advance_of, is_landing_of
+from RattleThreads.Runs use ProcessSteps
 from RattleX86Process.Proofs.Memory use Internal_keeps_others, get-write_unwritten
 from RattleX86Words.Proofs.Equality use beq_of_eq
 from RattleX86Words.Proofs.Lists use not-mem-nil
@@ -54,15 +49,14 @@ from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
 from X86.Machine.Step use
     Machine-Serve, Machine-Step, Platform-Serve, Processor-Answer, Processor-Step
 from X86.Machine.Timers use Apic-pulse, Machine-timerStep
-from X86.Proofs.Basics use get_set_other, get_set_same, split_ne_nil
+from X86.Proofs.Basics use get_set_same, split_ne_nil
 from X86.Proofs.Bytes use Unqueued
 from X86.State.Apic use ApicSignal, TimerKind
 from X86.State.Regs use Regs
-use X86.Std.Fin
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 use X86.Std.Nat
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, false≢true, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective

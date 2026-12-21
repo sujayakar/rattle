@@ -4,18 +4,16 @@
 -- The process follows every step of a processor that runs one of its tasks.
 
 from Prim.Native.Nat use ℕ
-from Rattle.bare.specs.Lemmas.Answers use
-    Accesses, IsJustified, IsMatched, answer_is_matched, may_translate
+from Rattle.bare.specs.Lemmas.Answers use Accesses, IsJustified, answer_is_matched, may_translate
 from Rattle.bare.specs.Lemmas.Control use runs_as_boot
 from Rattle.bare.specs.Lemmas.Follows use Follows, IsFollowed, stands_still
 from Rattle.bare.specs.Lemmas.Instructions use
     EachExecutes, follows_answer, follows_beginning, follows_commit, is_justified, keeps_control,
     never_exits
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
-from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count_of, pages_in
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count_of
 from Rattle.bare.specs.Lemmas.Unasked use Arrives, Executes, IsBusy, StaysPut, stays_or_executes
 from Rattle.x86_processor.specs.Instruction use MayResume, Registers, registers_of, registers_with
-from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
 from RattleBehavior.Behavior use Status as Ending
 from RattleDenotation.Platform use Event
 from RattleMemory.Memory use ThreadId
@@ -32,18 +30,16 @@ from X86.Init use eqNat
 from X86.Isa use x86Isa
 from X86.Machine.Fair use ProcessorEvent-executes
 from X86.Machine.Memory use MemEvent, Memory
-use X86.Machine.Mmu
 use X86.Machine.Processor
 from X86.Machine.Processor use
     EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-ofTranslation,
     Status
-from X86.Machine.Prog use Exit, Prog
+from X86.Machine.Prog use Prog
 from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
 from X86.Machine.Step use Processor-Answer, Processor-Step
 from X86.Proofs.Bare use x86Isa_plain
 use X86.Sem.Sem
 from X86.State.Regs use Regs
-use X86.Std.Fin
 from X86.Std.Fin use Fin
 from std.Bool use Bool, false, false≢true, true
 from std.List use List, []

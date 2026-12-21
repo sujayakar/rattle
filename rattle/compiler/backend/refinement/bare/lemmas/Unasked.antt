@@ -10,40 +10,36 @@ from Rattle.bare.specs.Lemmas.Control use runs_as_boot, same_paging
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
 from Rattle.bare.specs.Lemmas.Relation use IsTied, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
-    HasControl, IsShown, MayTranslate, Setup, Surroundings, count_of, is_port, is_read, pages_in
+    HasControl, MayTranslate, Setup, Surroundings, count_of, is_port, is_read, pages_in
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
 from RattleLists.Cases use same_some
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Machine use Process
-from X86.Base.Address use Contents, PAddr
+from X86.Base.Address use PAddr
 from X86.Base.Bits use Bits
 use X86.Config.Config
 from X86.Init use eqNat
 from X86.Isa use x86Isa
 from X86.Machine.Fair use ProcessorEvent-executes
 from X86.Machine.Memory use Agent, MemEvent, Memory, Serve, eqAgent
-use X86.Machine.Mmu
-from X86.Machine.Mmu use Mmu
 use X86.Machine.Processor
 from X86.Machine.Processor use
     EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate,
-    Req-lookup, Status, Status-accepts
+    Req-lookup, Status
 from X86.Machine.Prog use Exit, Prog, Stop
 use X86.Machine.ReadAhead
 from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
 from X86.Machine.Step use Processor-Answer, Processor-Step
 from X86.Proofs.Bare use leases_plain, useLease_none
-from X86.State.Apic use ApicSignal
-from X86.State.Mode use Regs-paging, Regs-runsPlainly
+from X86.State.Mode use Regs-paging
 from X86.State.Regs use Regs
 from X86.State.Translation use Access, AccessKind, Lookup, Translation
-use X86.Std.Fin
 from X86.Std.Fin use Fin
 use X86.Std.Option as O
 from std.Bool use false, true
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, some
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, some
+from std.Path use refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (setup : Setup) (core : Fin (count_of setup)) where
   -- One step of what the processor was told to do.

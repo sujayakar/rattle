@@ -4,7 +4,7 @@
 -- What ties a machine to the process whose tasks its processors run.
 
 from Prim.Native.Nat use ℕ
-from Rattle.bare.specs.Lemmas.Numbered use named, numbered
+from Rattle.bare.specs.Lemmas.Numbered use numbered
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, Setup, Surroundings, count_of, is_read, pages_in
@@ -26,7 +26,7 @@ from X86.Init use eqNat, ◌==◌, ◌∈◌
 from X86.Isa use x86Isa
 from X86.Machine.Label use Label
 from X86.Machine.Machine use X86Machine
-from X86.Machine.Memory use Agent, MemEvent, Memory
+from X86.Machine.Memory use Agent, MemEvent
 from X86.Machine.Outcome use Outcome, Processor-outcome
 from X86.Machine.Processor use Processor, ProcessorEvent, ProcessorEvent-access
 from X86.Machine.Prog use Unmodelled
@@ -34,14 +34,13 @@ from X86.Machine.Step use Processor-Step
 from X86.Machine.Timers use Apic-pulse
 from X86.Proofs.Basics use get_set_other, get_set_same
 from X86.State.Apic use ApicSignal, TimerKind
-use X86.Std.Fin
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, ◌∙◌, ◌≡◌
 
 abbrev pub raises : ProcessorEvent → Bool
 raises (ProcessorEvent.raise _) = true

@@ -4,7 +4,7 @@
 -- A fair run of the machine gives a fair run of the process.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.bare.specs.Lemmas.Machine use HasFollowed, is_commit_of
+from Rattle.bare.specs.Lemmas.Machine use is_commit_of
 from Rattle.bare.specs.Lemmas.Moves use busy_at
 from Rattle.bare.specs.Lemmas.Numbered use numbered, same_buffer
 from Rattle.bare.specs.Lemmas.Paces use Paces, executes_on, paces
@@ -19,30 +19,27 @@ from RattleLanguage.Options use any, is_some
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Store
-use RattleThreads.Machine as Middle
 from RattleThreads.Machine use Process
 from RattleThreads.Proofs.Solo.Systems use by_option
 from RattleThreads.Runs use FairRun, is_advance_of, is_landing_of, may_stay
 use X86.Base.Table
 from X86.Init use eqNat
-use X86.Machine.Fair
-from X86.Machine.Fair use Fair, Memory-ordered, ProcessorEvent-executes, Status-runnable
+from X86.Machine.Fair use Fair, Memory-ordered, Status-runnable
 from X86.Machine.Label use Label
 from X86.Machine.Machine use X86Machine
 from X86.Machine.Memory use Agent
-from X86.Machine.Processor use EntryPoint, ProcessorEvent, Status
+from X86.Machine.Processor use EntryPoint, Status
 from X86.Machine.Prog use Exit, Prog, Stop
-from X86.Machine.Request use Req, Req-Ans
+from X86.Machine.Request use Req-Ans
 from X86.State.Regs use Regs
-use X86.Std.Fin
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, false, false≢true, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 is_runnable : (status : Status)

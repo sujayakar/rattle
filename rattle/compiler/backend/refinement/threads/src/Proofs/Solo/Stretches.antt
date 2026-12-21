@@ -127,6 +127,32 @@ mod _ {processor : Processor} {build : Build processor} {given : Given build} {i
       by_plain_instruction (moved now cpu n) may_run
         λ after went. after_one now Then (next after went) later true later (suc n)
 
+  -- This stretch changes no memory, so the thread's picture of it need not be right.
+  pub after_quiet_stretch : (now : State processor) (Then : Condition build)
+      → RunsWithin build (λ _. false) (λ _. false) Then now.cpu
+      → ((last : Cpu processor.Registers) (n : ℕ) (code : Bool)
+          → Then last
+          → Plan given id region Both mir code spare (moved now last n))
+      → (code : Bool) → Plan given id region Both mir code spare now
+  after_quiet_stretch now Then gets rest code =
+      let setting = setting_of build region in
+      let fixed = λ (address : ℕ).
+        in_cache build.host.image address
+        && (the_cache processor setting).is_fixed now.tables address in
+      after_one now
+        (λ last.
+          ((address : ℕ) → false ≡ false → last.bytes address ≡ now.cpu.bytes address) × Then last)
+        (gets (λ address. is_readable setting now.memory now.touched address || fixed address)
+          (is_writable setting now.memory now.touched) (λ _ never. absurd (false≢true never))
+          λ address.
+            writable_is_readable (is_private setting now.memory address)
+              (any (has_byte address) now.memory) _ _
+              (any (λ (block : Block). has_byte address block && not block.writable) now.memory)
+              (is_some (build.host.image.bytes address)) (fixed address) false
+              (written_is_touched now.touched address) λ never. absurd (false≢true never))
+        (λ last n holds. rest last n true holds.1) code (λ last n holds. rest last n code holds.1)
+        now.instructions
+
   -- The stretch may have no instruction, so what follows it can't count on one.
   pub after_stretch :
       (now : State processor) (Then : Condition build) (code : Bool) (top : ℕ) (also : ℕ → Bool)

@@ -483,10 +483,11 @@ mod _ (chip : Host) (launch : Launch) (stack : Stack) where
     implements = λ region _. implements region;
     stubs = record {
       are_not_run = is_no_request chip;
-      do_overflow = λ registers found. overflows registers (sym (some-injective _ _ found));
+      do_overflow = λ start found _ _ _ _.
+          has_run (λ _ _. refl, overflows start.registers (sym (some-injective _ _ found)));
       do_panic = λ _ never. absurd (none-ne-some _ never);
       do_routines = λ _ _ _ _ _ _ _ is_routine called.
-          absurd (none-ne-some _ (no_entry is_routine ∙ called.0));
+          inl (absurd (none-ne-some _ (no_entry is_routine ∙ called.0)));
     };
     is_laid_out = record {
       has_locals = omega;

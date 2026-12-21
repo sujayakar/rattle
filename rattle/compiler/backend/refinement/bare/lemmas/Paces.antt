@@ -3,42 +3,37 @@
 
 -- A processor that keeps executing finishes every instruction.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ
 from Rattle.bare.specs.Lemmas.Control use runs_as_boot
 from Rattle.bare.specs.Lemmas.Machine use Cores, IsRunning, is_commit_of
-from Rattle.bare.specs.Lemmas.Moves use busy_at
 from Rattle.bare.specs.Lemmas.Relation use processor_of
 from Rattle.bare.specs.Lemmas.Setting use Setup, Surroundings, count_of
 from Rattle.bare.specs.Lemmas.Steps use is_commit
 from Rattle.bare.specs.Lemmas.Unasked use IsBusy
-from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Machine use Process
-from RattleThreads.Runs use IsSound
 use X86.Base.Table
 use X86.Config.Config
 from X86.Init use eqNat, ◌==◌
 from X86.Isa use x86Isa
-from X86.Machine.Fair use ProcessorEvent-executes, Status-runnable
+from X86.Machine.Fair use ProcessorEvent-executes
 from X86.Machine.Label use Label
 from X86.Machine.Machine use X86Machine
 from X86.Machine.Memory use x86Memory
 use X86.Machine.Processor
 from X86.Machine.Processor use EntryPoint, Processor, ProcessorEvent, Status
-from X86.Machine.Prog use Exit, Prog
+from X86.Machine.Prog use Prog
 from X86.Machine.Request use Req, Req-Ans
 from X86.Machine.Step use Machine-Step, Processor-Step
 from X86.Machine.Timers use Machine-timerStep
 from X86.Proofs.Bare use leases_plain, useLease_none
 from X86.Proofs.Basics use get_set_other, get_set_same, split_ne_nil
 from X86.State.Regs use Regs
-use X86.Std.Fin
 from X86.Std.Fin use Fin, eqFin
-from std.Bool use Bool, false, false≢true, true, ◌&&◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, some
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub executes_on : {count : ℕ} → Fin count → Label count → Bool
 executes_on core (Label.processor own event) = (core == own) && ProcessorEvent-executes event

@@ -26,12 +26,11 @@ from RattleLanguage.Options use is_some
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use
-    Action, CanAct, Holds, IsPlain, Log, Permits, after_action, assigned, read_by, replayed, seen_by
+    Action, CanAct, IsPlain, Log, after_action, assigned, read_by, replayed
 from RattleThreads.Machine use
     Label, MayBeAlone, MayRetire, Process, ProcessStep, Task, UserStep as TaskStep
 from RattleThreads.Runs use ProcessSteps
 from X86.Base.Address use Contents
-use X86.Config.Config
 from X86.Cycle use instructionCycle
 from X86.Machine.Memory use Memory
 from X86.Machine.Processor use EntryPoint, Status
@@ -40,12 +39,11 @@ from X86.Machine.Request use Req, Req-Ans
 use X86.Sem.Sem
 from X86.State.Interrupt use Exception
 from X86.State.Regs use Regs
-use X86.Std.Fin
 from X86.Std.Fin use Fin
 from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.List use [], append-nil, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, none-ne-some, some
+from std.Option use Option, none, none-ne-some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 has_retired_or_not :

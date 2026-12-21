@@ -5,16 +5,18 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.bare.specs.Lemmas.PortCode use
-    byte_in, drains, in_byte, out_byte, port_in, reaches_in, reaches_out, reads_in, reads_out,
-    receives, sends, with_byte
+    byte_in, drains, port_in, reaches_in, reaches_out, reads_in, reads_out, with_byte
 from Rattle.x86_processor.specs.Instruction use
-    Answers, Attempt, GetsTo, Host, IsAllowed, LinuxMode, Progress, Registers, beginning, has_byte
+    Answers, Attempt, GetsTo, Host, IsAllowed, LinuxMode, MayRun, Progress, Registers, at_first,
+    beginning, has_byte
 from Rattle.x86_processor.specs.Kernel use KernelMode
 from Rattle.x86_processor.specs.Lemmas.Attempt use environment
 from Rattle.x86_processor.specs.Lemmas.Rows use at_start
-from Rattle.x86_processor.specs.Lemmas.Text use HasBytes, HasInstruction, byte_in_image
+from Rattle.x86_processor.specs.Lemmas.Text use
+    HasBytes, HasInstruction, byte_in_image, keeps_to_subset
 from Rattle.x86_processor.specs.Lemmas.User.Alone use Effect, nothing
 from Rattle.x86_processor.specs.Lemmas.User.Matches use Pages
+from Rattle.x86_processor.specs.Subset use IsInSubset, is_ordinary_family, is_plain_avx512
 from RattleFunction.Processor use Cpu, Image, Rights
 from RattleLists.Cases use not_none, same_some
 from RattleThreads.Buffers use Action
@@ -28,6 +30,7 @@ from X86.Config.Config use CpuModel
 from X86.Machine.Memory use Fence
 from X86.Machine.Prog use Exit, Prog
 from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
+from X86.Proofs.Basics use by_cases
 from X86.State.Regs use Regs
 from X86.State.Segment use ring0
 from X86.State.Translation use Access
@@ -35,7 +38,7 @@ from X86.Syntax.Instr use Instr
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ {machine : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
     (attempt : Attempt machine image rights cpu) where
@@ -270,3 +273,35 @@ mod _ {machine : Host} (is_kernel : machine.in_ring_0 ≡ true) {image : Image} 
       let (next, ends, leads) =
         reaches_in (own attempt) is_kernel level (at_start attempt _ _ refl code) in
       (next, ends, stays_near attempt _ leads)
+
+-- ## Compiled code never uses a port
+
+never_there : {uses_avx512 : Bool} {instruction : Instr}
+    → is_ordinary_family instruction ≡ false
+    → is_plain_avx512 instruction ≡ false
+    → ¬ IsInSubset uses_avx512 instruction
+never_there no_family _ (inl (family, _)) = false≢true (sym no_family ∙ family)
+never_there _ not_plain (inr (_, plain)) = false≢true (sym not_plain ∙ plain)
+
+mod _ (machine : Host) (image : Image) (rights : Rights) (cpu : Cpu Registers)
+    (may : MayRun machine image rights cpu) where
+  has_no : (byte : ℕ) {instruction : Instr}
+      → byte < 256
+      → ((model : CpuModel) → Decodes model [ ofNat 8 byte ] instruction)
+      → is_ordinary_family instruction ≡ false
+      → is_plain_avx512 instruction ≡ false
+      → has_byte image (toNat cpu.registers.rip) byte ≡ false
+  unfolding MayRun
+  has_no byte small reads no_family not_plain =
+      by_cases (has_byte image (toNat cpu.registers.rip) byte)
+        (λ has. absurd (
+          never_there no_family not_plain (
+            keeps_to_subset (one_byte_instruction machine image _ byte small has reads)
+              (may.2 cpu at_first))))
+        λ never. never
+
+  pub never_writes_port : has_byte image (toNat cpu.registers.rip) 0xEE ≡ false
+  never_writes_port = has_no 0xEE omega reads_out refl refl
+
+  pub never_reads_port : has_byte image (toNat cpu.registers.rip) 0xEC ≡ false
+  never_reads_port = has_no 0xEC omega reads_in refl refl

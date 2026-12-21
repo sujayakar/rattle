@@ -28,7 +28,7 @@ from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub HasBytes : Image → (start : ℕ) → List Byte → Type 0
 HasBytes image start bytes =
@@ -79,6 +79,18 @@ pub is_at_subset : {host : Host} {image : Image} {pc next : ℕ} {instruction : 
 is_at_subset {image} {pc} {instruction} code is_in = (instruction, is_in,
     λ core has_apx.
       decodes_as_fed image _ code.bytes pc code.in_image ((code.decodes core).out has_apx))
+
+pub keeps_to_subset : {host : Host} {image : Image} {pc next : ℕ} {instruction : Instr}
+    → HasInstruction host image pc instruction next
+    → IsAtSubset host image pc
+    → IsInSubset host.uses_avx512 instruction
+keeps_to_subset {host} {image} {pc} code (_, is_in, decodes) =
+    subst (IsInSubset host.uses_avx512)
+      (same_some (
+        sym (decodes (Fins.first _) false)
+        ∙ decodes_as_fed image _ code.bytes pc code.in_image
+            ((code.decodes (Fins.first _)).out false)))
+      is_in
 
 -- ## Entering the kernel
 

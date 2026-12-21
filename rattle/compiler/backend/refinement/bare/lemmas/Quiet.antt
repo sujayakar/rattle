@@ -13,13 +13,13 @@ from RattleThreads.Buffers use Buffered
 from X86.Base.Address use PAddr
 use X86.Base.Table
 from X86.Config.Profile use Profile
-from X86.Init use eqNat, ◌++◌, ◌∈◌
+from X86.Init use eqNat, ◌∈◌
 from X86.Machine.Memory use
     Agent, MemEvent, Memory, Prefetched, Serve, addPrefetched, eqAgent, setPrefetched
 from X86User.Proofs.Basics use mem_append, mem_filter, mem_left, mem_right
 from std.Bool use false, false≢true, true
 from std.List use List
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Option use Option
 from std.Path use refl, subst⁻¹, ◌≡◌
 

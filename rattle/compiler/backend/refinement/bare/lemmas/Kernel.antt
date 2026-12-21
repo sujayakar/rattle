@@ -41,7 +41,6 @@ from X86.Machine.Fair use Fair
 from X86.Machine.Label use Label
 from X86.Machine.Machine use X86Machine
 from X86.Machine.Processor use Processor
-use X86.Std.Fin
 from X86.Std.Fin use Fin
 from std.Bool use false
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -270,6 +269,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     -- What can be seen of the machine at some time.
     pub data SeenAt (time : ℕ) : Snapshot → Type 0 where
       still_runs : {ledger : Ledger}
+          → AllGoOn kernel.cores kernel.seat (labels_until label time)
           → SeenAt time (record {
             status = Ending.running;
             trace = shown (labels_until label time);
@@ -349,8 +349,8 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
     seen_there : {time : ℕ} {now : Process (processor_of setup)}
         → IsAt time now
         → (seen : Snapshot) × LooksLike now seen × SeenAt state label time seen
-    seen_there {now} (runs_there running shows _) =
-        (_, looks_like now Ending.running _ running shows, still_runs)
+    seen_there {now} (runs_there running shows all) =
+        (_, looks_like now Ending.running _ running shows, still_runs all)
     seen_there {now} (ended_there there how order final ended shows left last) = (_,
         looks_like now how _ (has_status now how final ended) shows,
         had_ended there how now order left last)

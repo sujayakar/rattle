@@ -34,13 +34,14 @@ from RattleThreads.Build use Build, IsRegion, Region, kept_at, pages_under, sett
 from RattleThreads.Kernel use Service, ends_process, unmaps
 from RattleThreads.Proofs.Protocol use
     IsNewborn, RealMove, atomically, finding, for_abort, for_end, for_panic, for_return,
-    has_faulted, locally, misaccesses, misreturns, no_spare, on_cache, silently
+    has_faulted, locally, misaccesses, misreturns, no_spare, on_cache, silently, strays
 from RattleThreads.Proofs.Solo.Plans use
     FirstCall, Given, Milestone, Plan, Prospect, Seed, Tail, after_code, after_mir, assuming,
     at_last, in_code, is_undefined, known_in, newborn, recounted, seeded, sequel_of, simulation_of
 from RattleThreads.Proofs.Solo.Ranks use if_cached, if_found, if_performed, one_way
 from RattleThreads.Proofs.Solo.Slots use by_offering
-from RattleThreads.Proofs.Solo.Stretches use IsFreeBelow, after_stretch, by_plain_instruction, moved
+from RattleThreads.Proofs.Solo.Stretches use
+    IsFreeBelow, after_quiet_stretch, after_stretch, by_plain_instruction, moved
 from RattleThreads.Proofs.Solo.Systems use routine_plan
 from RattleThreads.Stubs use
     Begins, Condition, Finishes, IsCalled, Knowledge, Offers, Requests, UnmapsOwn, encoding_in,
@@ -109,9 +110,12 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
           → Covers steps instructions now
       code_plan {now} (arrives goal) = rest now goal
       code_plan (faults is_at) = λ _ _ _ _ _ _. is_undefined λ _. has_faulted is_at
-      code_plan {now} (aborts is_at why) = λ _ _ _ _ _ _.
-          at_last (some (ends_process overflowed)) (given.stubs.do_overflow now.cpu.registers is_at)
-            λ _. for_abort why
+      code_plan {now} (aborts is_at why) = λ _ code _ _ m n.
+          after_quiet_stretch (recounted now m n)
+            (λ last. build.host.kernel.service_at last.registers ≡ some (ends_process overflowed))
+            (given.stubs.do_overflow now.cpu is_at)
+            (λ last count _ asks. at_last (some (ends_process overflowed)) asks λ _. for_abort why)
+            code
       code_plan {now} (panics is_at why) = λ _ _ _ _ _ _.
           at_last (some (ends_process panicked)) (given.stubs.do_panic now.cpu.registers is_at)
             λ _. for_panic why
@@ -218,15 +222,19 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
             (by_routine {o} {next = onward} {callers} {routine} {arguments} is_at is_routine is_call
               next) =
           λ mir code _ b m n.
-            routine_plan given id region routine arguments now is_call mir code m n callers
-              is_routine onward (is_at,
-                given.stubs.do_routines region (known_in build now) o routine arguments now.cpu
-                  it.is_region is_routine (is_call.is_at, is_call.passes),
-                λ answer later is_return j k. in_code it origin _ j k (next answer later is_return))
-              λ answer later is_return k.
-                (code_plan (next answer later is_return) true code (λ _. refl) b (suc m) k,
-                  code_plan (next answer later is_return) true true (λ _. refl) (λ _. refl) (suc m)
-                    k)
+            elim (given.stubs.do_routines region (known_in build now) o routine arguments now.cpu
+              it.is_region is_routine (is_call.is_at, is_call.passes)) [
+                | inl does ↦
+                    routine_plan given id region routine arguments now is_call mir code m n callers
+                      is_routine onward (is_at, does,
+                        λ answer later is_return j k.
+                          in_code it origin _ j k (next answer later is_return))
+                      λ answer later is_return k.
+                        (code_plan (next answer later is_return) true code (λ _. refl) b (suc m) k,
+                          code_plan (next answer later is_return) true true (λ _. refl) (λ _. refl)
+                            (suc m) k)
+                | inr never ↦ is_undefined λ _. strays onward callers is_at never
+              ]
 
     -- The thread's function has returned.
     mod _ (now : State processor) (value : Value)

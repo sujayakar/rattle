@@ -9,7 +9,7 @@
 from Prim.Native.Nat use suc, ℕ
 from Rattle.x86_processor.specs.Instruction use Host, ReadsGate, control_state
 from Rattle.x86_processor.specs.Kernel use KernelMode
-from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, Pages, has_right, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Pages, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Thread use pages_of
 from Rattle.x86_processor.specs.Processor use Abi, x86
 from RattleThreads.Kernel use Service
@@ -35,7 +35,6 @@ from X86.State.Paging use Paging
 from X86.State.Regs use Regs
 from X86.State.Translation use
     Access, Access-isShadow, Access-isUser, Lookup, PageFaultCause, TlbOp, Translation
-use X86.Std.Fin
 from X86.Std.Fin use Fin
 use X86.Std.Option as O
 from std.Bool use Bool, false, true

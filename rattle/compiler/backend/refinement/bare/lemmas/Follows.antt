@@ -15,7 +15,7 @@ from RattleLanguage.Options use any
 from RattleLemmas.Proofs.Tests use eqb_self
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
-from RattleThreads.Buffers use Action, Buffered, after_action, assigned
+from RattleThreads.Buffers use Action, after_action
 from RattleThreads.Machine use
     Label, Process, ProcessStep, Task, UserStep as TaskStep, with_action, with_task
 from RattleThreads.Runs use ProcessSteps, is_advance_of

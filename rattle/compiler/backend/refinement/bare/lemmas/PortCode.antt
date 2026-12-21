@@ -6,9 +6,8 @@
 from Prim.Native.Nat use ℕ, ◌%◌
 from RattleX86Decoding.Decoding use Decodes
 from RattleX86Execution.Environment use Environment, context_of
-from RattleX86Execution.Proofs.Yields use bind_of_Yields
-from RattleX86Execution.User use IsUserState, Yields
-from RattleX86Instructions.Cycle use IsAt, LeadsTo, TreeLeadsTo, after_fetch
+from RattleX86Execution.User use IsUserState
+from RattleX86Instructions.Cycle use IsAt, TreeLeadsTo, after_fetch
 from RattleX86Instructions.Proofs.Checks use Yields-singleStep, run_untracked
 from RattleX86Instructions.Proofs.Fetching use IsUserState-after_fetch, LeadsTo-instructionCycle
 from X86.Base.Address use Contents
@@ -19,19 +18,16 @@ use X86.Base.Table
 from X86.Config.Config use CpuModel, Vendor
 use X86.Cycle
 from X86.Cycle use instructionCycle
-from X86.Decode.Parser use Parser
 use X86.Insn.ExecUnit
 from X86.Insn.ExecUnit use ExecUnit, Instr-unit
 use X86.Insn.General.PortInstr
 use X86.Insn.Instr
-from X86.Insn.ReadWrite use readGpr, writeGpr
 from X86.Machine.Memory use Fence
 use X86.Machine.Prog
 from X86.Machine.Prog use Prog
 from X86.Machine.Request use PlatformReq, Port, Req
 from X86.Proofs.Encode.Feed use Parser-feed
 from X86.Proofs.Unfold use all
-from X86.Sem.Access use fence
 use X86.Sem.Sem
 from X86.Sem.Sem use Sem, ◌>>=◌, ◌>>◌
 from X86.State.Mode use Mode, Regs-inV86Mode, Regs-ioPrivileged, Regs-mode
@@ -40,10 +36,10 @@ from X86.State.Segment use ring0
 use X86.Std.BitVec
 from X86.Syntax.General use PortInstr
 from X86.Syntax.Instr use Instr
-from std.Bool use Bool, false, true
+from std.Bool use false, true
 from std.List use [], ◌∷◌
 from std.Option use none
-from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 abbrev pub out_byte : Instr
 out_byte = Instr.port (PortInstr.outPort Size32Down.b8 none)

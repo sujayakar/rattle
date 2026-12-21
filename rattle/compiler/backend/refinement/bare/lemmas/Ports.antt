@@ -4,24 +4,23 @@
 -- Port I/O as the services of a kernel. An `in` or `out` is a call that the process makes when the
 -- processor asks for the port, and the call returns when the instruction retires.
 
-from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.bare.specs.Lemmas.Answers use
-    Accesses, IsJustified, IsMatched, answer_is_matched, changed_by, contents_outside, may_translate
+    Accesses, IsJustified, answer_is_matched, changed_by, contents_outside, may_translate
 from Rattle.bare.specs.Lemmas.Control use same_paging, stays_set_up
 from Rattle.bare.specs.Lemmas.Follows use Follows
 from Rattle.bare.specs.Lemmas.PortAttempt use
-    IsNear, NearIn, NearOut, asks_quietly, left_after, nears_in, nears_out, never_faults,
-    never_returns
+    IsNear, asks_quietly, nears_in, nears_out, never_faults, never_returns
 from Rattle.bare.specs.Lemmas.PortCalls use
     AsksFor, HasMoved, PortCall, UsesPorts, byte_of, in_call, makes_call, makes_exit, out_call,
     port_of, returns, shown_as, waits
-from Rattle.bare.specs.Lemmas.PortCode use drains, port_in, receives, sends, with_byte
-from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
+from Rattle.bare.specs.Lemmas.PortCode use drains, receives, sends, with_byte
+from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
     HasControl, Setup, Surroundings, count_of, is_port, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
     Outcome, Services, answer_is_no_commit, answer_is_silent, asks_platform, events_of, is_commit,
-    same_rest, same_result, silent_shows_nothing
+    same_rest, silent_shows_nothing
 from Rattle.bare.specs.Lemmas.Unasked use Executes, IsBusy
 from Rattle.x86_processor.specs.Instruction use
     IsAllowed, LinuxMode, MayResume, Progress, Registers, control_state, has_byte, registers_of,
@@ -36,7 +35,7 @@ from RattleBehavior.Behavior use Status as Ending
 from RattleDenotation.Platform use Event
 from RattleFunction.Processor use Cpu
 from RattleIntegers.Integer use pos, ℤ
-from RattleLanguage.Options use any, is_some
+from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
 from RattleLists.Cases use same_some
@@ -44,14 +43,13 @@ from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Holds, after_action
 from RattleThreads.Kernel use Service, ends_process, transfers
 from RattleThreads.Machine use Phase, Process, Task, code_bytes
-from RattleThreads.Runs use is_advance_of
 from RattleX86Instructions.Cycle use after_fetch
 from X86.Base.Bits use Bits, toNat
 from X86.Base.Size use Size32Down
 use X86.Base.Table
 use X86.Config.Config
 from X86.Cycle use instructionCycle
-from X86.Machine.Memory use Agent, Fence, MemEvent, Memory, Serve
+from X86.Machine.Memory use Memory
 from X86.Machine.Processor use
     EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate,
     Status
@@ -62,7 +60,6 @@ from X86.Machine.Step use Processor-Answer
 use X86.Sem.Sem
 from X86.State.Mode use Regs-paging
 from X86.State.Regs use Regs
-from X86.State.Translation use Translation
 use X86.Std.BitVec
 from X86.Std.Fin use Fin
 use X86.Std.Option as O
@@ -170,12 +167,14 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   data IsAtPort (registers : Registers) (saved : Regs) : Service → Prog Regs → Type 0 where
     at_out : (next : Bits 64)
         → toNat next ≡ toNat registers.rip + 1
+        → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
         → uses.ends_at (port_of registers) ≡ false
         → IsAtPort registers saved
             (transfers (out_call (port_of registers) (byte_of registers)))
             (sends (after_fetch saved next))
     at_in : (next : Bits 64)
         → toNat next ≡ toNat registers.rip + 1
+        → has_byte setup.host.image (toNat registers.rip) 0xEC ≡ true
         → IsAtPort registers saved
             (transfers (in_call (port_of registers)))
             (receives (after_fetch saved next))
@@ -209,13 +208,13 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         (_, _, near _ inside.gets,
           λ same.
             subst (λ r. IsAtPort cpu.registers saved _ (sends (after_fetch r next))) same
-              (at_out next ends other))
+              (at_out next ends has other))
     is_near (PortCall.reads has) =
         let (next, ends, near) = nears_in setup.is_kernel inside.attempt has in
         (_, _, near _ inside.gets,
           λ same.
             subst (λ r. IsAtPort cpu.registers saved _ (receives (after_fetch r next))) same
-              (at_in next ends))
+              (at_in next ends has))
     is_near (PortCall.exits has same_port reports) =
         let (next, ends, near) = nears_out setup.is_kernel inside.attempt has in
         (_, _, near _ inside.gets,
@@ -310,8 +309,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         → IsAtPort registers saved service rest
         → asks_for_port rest ≡ true
     unfolding asks_for_port
-    at_a_port (at_out _ _ _) = refl
-    at_a_port (at_in _ _) = refl
+    at_a_port (at_out _ _ _ _) = refl
+    at_a_port (at_in _ _ _) = refl
     at_a_port (at_exit _ _ _ _ _) = refl
 
     is_allowed_or_port :
@@ -499,7 +498,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           → Accesses setup slot event real memory
           → Next event false around (answered entry request event after (later answer)) memory
       unfolding ProcessorEvent-access ProcessorEvent-isWalkUpdate
-      uses_port entry is_task asks (at_out next ends other) Processor-Answer.platform same =
+      uses_port entry is_task asks (at_out next ends has other) Processor-Answer.platform same =
           let r = after_fetch c.regs next in
           let called =
             makes_call setup now id tied.is_running is_task "outb" _ uses.out_row (pos 0) asks
@@ -508,12 +507,13 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
             (follows_move (λ how. HasLeft around how _) true called (same_matches same)
               (λ _. IsDoing.in_service (
                 after_port r _ _ (fetch_keeps_control setup c.regs kept next)
-                  (uses.resumes_out _ next ends) has_yet_to_drain))
+                  (uses.resumes_out _ next has ends) has_yet_to_drain))
               (λ how never. absurd (none-ne-some how never)) (λ _. refl)
               λ never. absurd (false≢true never))
             called.has_ended (TellsPort.wrote_byte _ _ other) (same_tables same)
             λ _. (kept, stays_calm _)
-      uses_port entry is_task asks (at_in next ends) (Processor-Answer.platform {a = byte}) same =
+      uses_port entry is_task asks (at_in next ends has) (Processor-Answer.platform {a = byte})
+            same =
           let r = after_fetch c.regs next in
           let called =
             makes_call setup now id tied.is_running is_task "inb" _ uses.in_row (pos (toNat byte))
@@ -523,7 +523,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
               (λ _. IsDoing.in_service (
                 after_port (with_byte r byte) _ _
                   (byte_keeps_control setup r (fetch_keeps_control setup c.regs kept next) byte)
-                  (uses.resumes_in _ next byte ends) has_drained))
+                  (uses.resumes_in _ next byte has ends) has_drained))
               (λ how never. absurd (none-ne-some how never)) (λ _. refl)
               λ never. absurd (false≢true never))
             called.has_ended (TellsPort.read_byte _ byte) (same_tables same)

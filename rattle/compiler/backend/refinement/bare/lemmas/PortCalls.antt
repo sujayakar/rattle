@@ -10,7 +10,7 @@ from Rattle.bare.specs.Lemmas.Setting use Setup
 from Rattle.x86_processor.specs.Instruction use Registers, has_byte
 from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_other, assigned_own
 from RattleBehavior.Behavior use Status as Ending
-from RattleDenotation.Platform use Event, Exchange, SystemCall, SystemRequest, replied, requested
+from RattleDenotation.Platform use Event, Exchange, SystemCall, replied, requested
 from RattleFunction.Processor use Image
 from RattleIntegers.Integer use pos, ℤ
 from RattleLanguage.Options use any
@@ -28,11 +28,11 @@ from X86.Base.Bits use Bits, toNat
 use X86.Base.Table
 from X86.State.Regs use Gpr, eqGpr
 from native.Bool use eqb
-from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The calls
 
@@ -116,9 +116,11 @@ pub record UsesPorts (setup : Setup) : Type 1 where
   pub allows_in : (trace : List Event) (port : ℕ) (byte : Bits 8)
       → in_row.allows trace (answers_with (in_call port) (pos (toNat byte))) ≡ true
   pub resumes_out : (registers : Registers) (next : Bits 64)
+      → has_byte setup.host.image (toNat registers.rip) 0xEE ≡ true
       → toNat next ≡ toNat registers.rip + 1
       → setup.host.kernel.Resumes registers (pos 0) (went_to registers next)
   pub resumes_in : (registers : Registers) (next : Bits 64) (byte : Bits 8)
+      → has_byte setup.host.image (toNat registers.rip) 0xEC ≡ true
       → toNat next ≡ toNat registers.rip + 1
       → setup.host.kernel.Resumes registers
           (pos (toNat byte))
