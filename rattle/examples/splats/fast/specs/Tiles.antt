@@ -56,10 +56,20 @@ fq s px py =
 abbrev pub fα : project-Splat → (px py : ℝ) → ℝ
 fα s px py = clamp 𝟘 ceiling (exp (whole 8 * real s.fade - fq s px py / 2))
 
+-- How far from the reach, in q, the threshold clauses of `Stands` reach: the rasterizer's f32
+-- test of q < reach is off by far less, and `project`'s α at reach ± 1/4 is 0.00346 and 0.00444,
+-- inside 1/255 ∓ ε.
+abbrev pub edge : ℝ
+edge = 𝟙 / 4
+
 -- What a splat of `project` must mean for the Gaussian of index i (FACT q-region, reach, exp,
 -- direction; the budget's project rows): the spec's splat of that Gaussian, whose α fast's
--- footprint finds to within 10⁻⁶ at every pixel centre, which is at least 1/255 − ε where q < reach
--- and below 1/255 + ε where not, and whose colour the stored floats hold within ε.
+-- footprint finds to within 10⁻⁶ at every pixel centre, which is at least 1/255 − ε where q is
+-- below reach + `edge` and below 1/255 + ε where q is reach − `edge` or more, and whose colour
+-- the stored floats hold within ε. The stored numbers that the rasterizer uses and `fq` does not
+-- agree with it: w is about 1 / iw (and at least 0.29, from the 0.3 that the spec adds to the
+-- covariance), hy covers the rows where q < reach, fade ≤ 0 (an opacity at most 1), and no
+-- colour is above 16384 (`project` calls such a splat wild).
 abbrev pub Stands : Scene → Camera → project-Splat → ℕ → Type 1
 Stands scene camera s i =
     (sp : Splat) × (sp ∈ (gaussian scene i >>= project camera scene.sh_degree))
@@ -68,10 +78,14 @@ Stands scene camera s i =
     × ((px py : ℕ) →
         near (𝟙 / 1000000) (alpha ceiling sp (distance sp (whole px) (whole py)))
           (fα s (whole px) (whole py))
-        × (fq s (whole px) (whole py) < real s.reach
+        × (fq s (whole px) (whole py) < real s.reach + edge
            → 𝟙 / 255 - ε ≤ alpha ceiling sp (distance sp (whole px) (whole py)))
-        × (real s.reach ≤ fq s (whole px) (whole py)
+        × (real s.reach - edge ≤ fq s (whole px) (whole py)
            → alpha ceiling sp (distance sp (whole px) (whole py)) < 𝟙 / 255 + ε))
+    × (whole 29 / 100 ≤ real s.w) × near (𝟙 / 1048576) (real s.w * real s.iw) 𝟙
+    × (𝟘 ≤ real s.hy) × (real s.reach ≤ real s.hy * real s.hy * real s.ic * (𝟙 + 𝟙 / 1048576))
+    × (real s.fade ≤ 𝟘)
+    × (real s.red ≤ whole 16384) × (real s.green ≤ whole 16384) × (real s.blue ≤ whole 16384)
 
 -- A Gaussian that every splat of it leaves out of pixel (px, py) by its α.
 abbrev pub Faint : Scene → Camera → ℕ → (px py : ℕ) → Type 1
