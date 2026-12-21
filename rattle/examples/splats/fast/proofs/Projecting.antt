@@ -985,3 +985,16 @@ mod _ where
         & multiple (e * e * S * c * Di * IC) (of_≡ hS)
         & multiple (e * e * b * Di * IC) (of_≡ hS)
         & multiple (e * e * M * IC) (of_≡ hD)) (reify atom)
+
+  -- `shear_nu`'s M from Lagrange's form of det = X + 0.3 (p1 + p2) + 0.09 (X = |a1 × a2|² ≥ 0) and
+  -- b² ≤ p1 p2: det ≥ 0.3 (p1 + p2) ≥ 0.6 |b|, so b² ≤ (5/3) |b| det.
+  pub shear_room : (b p1 p2 X det : ℝ) → det ≡ X + whole 3 / 10 * (p1 + p2) + whole 9 / 100
+      → 𝟘 ≤ X → 𝟘 ≤ p1 → 𝟘 ≤ p2 → b * b ≤ p1 * p2
+      → b * b ≤ whole 5 / 3 * abs b * det
+  shear_room b p1 p2 X det hd X0 p0 q0 hb =
+      let h0 : 𝟘 ≤ (p1 + p2) / 2 = linear (p0 & q0) (reify atom) in
+      let bb : b ≤± (p1 + p2) / 2 = by_squares (h0, linear (hb & square (p1 - p2)) (reify atom)) in
+      let ab : abs b ≤ (p1 + p2) / 2 = abs-≤ _ _ bb in
+      let a0 : 𝟘 ≤ abs b = linear (≤±-abs b) (reify atom) in
+      let gd : 𝟘 ≤ whole 5 / 3 * det - abs b = linear (of_≡ hd & X0 & ab) (reify atom) in
+      linear (≤±-mul _ _ _ _ (≤±-abs b) (≤±-abs b) & a0 ✕ gd) (reify atom)
