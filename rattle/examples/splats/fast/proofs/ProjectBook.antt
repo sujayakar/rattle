@@ -1,0 +1,159 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The bookkeeping half of `project_all`'s loops (specs/ProjectBook.antt). The invariants of
+-- `loop-i` and `loop-bits` are `BookI …` (or `BookBits …`) × the numbers' half (proofs/
+-- Invariants.antt); for each of their goals there is a lemma here that takes the goal's facts
+-- whole (`known`, whose generated type is `needs.project-project_all-known-N`) and gives the
+-- first half, `Book…` of the state the goal is about. The answer to such a goal, where the tactic
+-- doesn't find it, is `(book_… known, the numbers' half)`. The goals of the four lane loops,
+-- whose invariants are the bookkeeping alone, and the clauses grows, bounds, boxed and counted,
+-- are this half's whole.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ProjectBook ⦃this_target : ThisTarget⦄ where
+use Rattle.fast.crate.needs
+from Rattle.fast.specs.ProjectBook use BookI, BookBits
+from std.Bool use false
+from std.List use [], ◌∷◌
+from RattleIeee.Float use binary64
+from RattleGenerated.Prelude use bit_or, ◌*◌, ◌^◌, ◌%◌
+from native.List use set
+from RattleIeee.Bits use of_bits as float_of_bits
+
+-- `loop-i-init`
+pub book_i_init {𝓁} : (known : needs.project-project_all-known-2 {𝓁})
+    → BookI
+        known.args.worker
+        known.args.view.now
+        known.args.first
+        known.len-n.result
+        known.args.counts.old
+        known.args.ranges.old
+        known.args.splats.old
+        known.args.places.old
+        known.args.keys.old
+        known.args.counts.old
+        known.args.ranges.old
+        0
+        0
+        4294967295
+        0
+        false
+        (float_of_bits binary64 0)
+book_i_init _ = tt
+
+-- `loop-i-preserved`
+pub book_i_preserved {𝓁} : (known : needs.project-project_all-known-27 {𝓁})
+    → BookI
+        known.args.worker
+        known.args.view.now
+        known.args.first
+        known.len-n.result
+        known.args.counts.old
+        known.args.ranges.old
+        known.loop-i.splats
+        known.loop-i.places
+        known.loop-i.keys
+        known.loop-i.counts
+        known.loop-i.ranges
+        known.i.result
+        known.loop-i.count
+        known.loop-i.low
+        known.loop-i.high
+        known.loop-i.crowded
+        known.loop-i.bright
+book_i_preserved _ = tt
+
+-- `loop-i-preserved-2`
+pub book_i_preserved_2 {𝓁} : (known : needs.project-project_all-known-109 {𝓁})
+    → BookI
+        known.args.worker
+        known.args.view.now
+        known.args.first
+        known.len-n.result
+        known.args.counts.old
+        known.args.ranges.old
+        known.loop-i.splats
+        known.loop-i.places
+        known.loop-i.keys
+        known.loop-i.counts
+        known.loop-i.ranges
+        known.i.result
+        known.loop-i.count
+        known.loop-i.low
+        known.loop-i.high
+        known.loop-i.crowded
+        known.loop-i.bright
+book_i_preserved_2 _ = tt
+
+-- `loop-i-preserved-3`
+pub book_i_preserved_3 {𝓁} : (known : needs.project-project_all-known-179 {𝓁})
+    → BookI
+        known.args.worker
+        known.args.view.now
+        known.args.first
+        known.len-n.result
+        known.args.counts.old
+        known.args.ranges.old
+        known.loop-bits.splats
+        known.loop-bits.places
+        known.loop-bits.keys
+        known.loop-bits.counts
+        known.loop-bits.ranges
+        known.i.result
+        known.loop-bits.count
+        known.loop-bits.low
+        known.loop-bits.high
+        known.loop-bits.crowded
+        known.loop-bits.bright
+book_i_preserved_3 _ = tt
+
+-- `loop-bits-init`
+pub book_bits_init {𝓁} : (known : needs.project-project_all-known-126 {𝓁})
+    → BookBits
+        known.args.worker
+        known.args.view.now
+        known.args.first
+        known.len-n.result
+        known.args.counts.old
+        known.args.ranges.old
+        known.loop-i.splats
+        known.loop-i.places
+        known.loop-i.keys
+        known.loop-i.counts
+        known.loop-i.ranges
+        known.loop-i.i
+        known.loop-i.count
+        known.loop-i.low
+        known.loop-i.high
+        known.loop-i.crowded
+        known.loop-i.bright
+        known.to_bitmask-bits.result
+        (known.to_array-o.result ∷ known.loop-l.r ∷ known.loop-l.fades ∷ known.to_array.result ∷ known.to_array-2.result ∷ known.to_array-3.result ∷ known.to_array-4.result ∷ known.to_array-5.result ∷ known.to_array-6.result ∷ known.to_array-7.result ∷ known.to_array-8.result ∷ known.to_array-9.result ∷ known.to_array-10.result ∷ known.tiles.result ∷ known.tiles-2.result ∷ known.tiles-3.result ∷ known.tiles-4.result ∷ [])
+book_bits_init _ = tt
+
+-- `loop-bits-preserved`
+pub book_bits_preserved {𝓁} : (known : needs.project-project_all-known-177 {𝓁})
+    → BookBits
+        known.args.worker
+        known.args.view.now
+        known.args.first
+        known.len-n.result
+        known.args.counts.old
+        known.args.ranges.old
+        (set known.loop-bits.splats known.loop-bits.count record { x = known.element-x.value; y = known.element-y.value; s = known.element-s.value; w = known.cast.result; iw = known.cast-2.result; ic = known.cast-3.result; reach = known.cast-4.result; fade = known.cast-5.result; red = known.cast-6.result; green = known.cast-7.result; blue = known.cast-8.result; hy = known.cast-9.result; })
+        (set known.loop-bits.places known.loop-bits.count record { id = known.slot.result; at = known.after-if-x0-x1.at; x0 = known.cast-10.result; y0 = known.cast-11.result; x1 = known.cast-12.result; y1 = known.cast-13.result; })
+        (set known.loop-bits.keys known.loop-bits.count (bit_or ((known.to_bits-bits32.result * (2 ^ 32)) % (2 ^ 64)) known.slot.result))
+        known.after-if-x0-x1.counts
+        known.after-if-x0-x1.ranges
+        known.loop-i.i
+        known.count.result
+        known.min-low.result
+        known.max-high.result
+        known.after-if-x0-x1.crowded
+        known.max-bright.result
+        known.bits.result
+        (known.to_array-o.result ∷ known.loop-l.r ∷ known.loop-l.fades ∷ known.to_array.result ∷ known.to_array-2.result ∷ known.to_array-3.result ∷ known.to_array-4.result ∷ known.to_array-5.result ∷ known.to_array-6.result ∷ known.to_array-7.result ∷ known.to_array-8.result ∷ known.to_array-9.result ∷ known.to_array-10.result ∷ known.tiles.result ∷ known.tiles-2.result ∷ known.tiles-3.result ∷ known.tiles-4.result ∷ [])
+book_bits_preserved _ = tt
+

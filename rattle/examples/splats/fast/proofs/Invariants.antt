@@ -28,6 +28,10 @@ from Rattle.fast.specs.Tiles use Lane, Made
 from RattleIeee.Float use Float, binary32
 from RattleIeee.Bits use of_bits
 from RattleOwnership.References use MutValue
+from Rattle.fast.specs.ProjectBook use BookI, BookBits, BookRow, BookCol, BookRowElse, BookColElse
+from Rattle.fast.specs.Stages use Projected
+from Rattle.model.specs.Tame use Within
+from RattleFloats.Value use IsFinite
 
 -- The workers that `sort`'s runs lend, as they will be when the runs end, and as they are now.
 -- One thread's scatter in `bins::sort`, whose runs are `&mut [u64]`s.
@@ -584,4 +588,57 @@ impl-Frame-raster-closure-1-Fn-call = record {
       → (row0 : DrawRow) × (get_elem? now.args.parameter-1.1.old.rows k ≡ some row0)
         × (row.0 ≡ row0.0) × (length row.1.old ≡ length row0.1.old);
   loop-tx = λ now. ⊤;
+}
+
+-- `project_all`: the numbers' half of its invariants (the splats so far are `Projected`, and
+-- each lane still to store is one whose numbers fit its record), beside the bookkeeping's half
+-- (`BookI` and the rest, in specs/ProjectBook.antt).
+
+-- A lane's number, where the lane is in the list.
+abbrev pub AtLane : List Float → ℕ → (Float → Type 0) → Type 0
+AtLane xs l P = (v : Float) → get_elem? xs l ≡ some v → P v
+
+-- Lane l's numbers, before they are stored in a record: finite, and of sizes whose f32 casts are
+-- finite and that `Sized` allows; its harmonics of at most 4.
+abbrev pub LaneOK : (x y s w iw ic reach hy fades : List Float) → List (List Float) → ℕ → Type 0
+LaneOK x y s w iw ic reach hy fades basis l =
+    AtLane x l (Within (2 ^ 40)) × AtLane y l (Within (2 ^ 40)) × AtLane s l IsFinite
+    × AtLane w l (Within (2 ^ 127)) × AtLane iw l (Within (2 ^ 127)) × AtLane ic l (Within (2 ^ 16))
+    × AtLane reach l (Within (2 ^ 16)) × AtLane hy l (Within (2 ^ 127)) × AtLane fades l (Within (2 ^ 127))
+    × ((j : ℕ) → j < 16 → (row : List Float) → get_elem? basis j ≡ some row → AtLane row l (Within 4))
+
+-- The lanes of `bits` still to store: below lane j, none, with at most j stored from this block;
+-- and none past the Gaussians.
+abbrev pub Pending : (count i n bits : ℕ) → Type 0
+Pending count i n bits = ((j : ℕ) × (j ≤ 4) × (count ≤ i + j) × (bits % 2 ^ j ≡ 0))
+    × (bits < 2 ^ min 4 (n - i))
+
+abbrev pub project-project_all {𝓁} : given.project-project_all-given {𝓁, _}
+project-project_all = record {
+  loop-i = λ now. BookI now.worker now.view.now now.first now.n now.args.counts.old now.args.ranges.old now.splats.old now.places.old now.keys.old now.counts.old now.ranges.old now.i now.count now.low now.high now.crowded now.bright
+      × Projected now.first now.n now.count now.splats.old now.places.old now.keys.old
+      × (now.count ≤ now.i);
+  loop-l = λ now. ⊤;
+  loop-bits = λ now. BookBits now.worker now.view.now now.first now.n now.args.counts.old now.args.ranges.old now.splats.old now.places.old now.keys.old now.counts.old now.ranges.old now.i now.count now.low now.high now.crowded now.bright
+        now.bits (now.o ∷ now.r ∷ now.fades ∷ now.x ∷ now.y ∷ now.s ∷ now.w ∷ now.iw ∷ now.ic ∷ now.reach ∷ now.hy ∷ now.widest ∷ now.depth ∷ now.tx0 ∷ now.ty0 ∷ now.tx1 ∷ now.ty1 ∷ [])
+      × Projected now.first now.n now.count now.splats.old now.places.old now.keys.old
+      × Pending now.count now.i now.n now.bits
+      × ((l : ℕ) → l < 4 → now.bits / 2 ^ l % 2 ≡ 1
+          → LaneOK now.x now.y now.s now.w now.iw now.ic now.reach now.hy now.fades now.basis l);
+  loop-ty = λ now. BookRow now.worker now.view.now now.first now.n now.args.counts.old now.args.ranges.old now.splats.old now.places.old now.keys.old now.counts.old now.ranges.old now.i now.count now.low now.high now.crowded now.bright
+        now.bits (now.o ∷ now.r ∷ now.fades ∷ now.x ∷ now.y ∷ now.s ∷ now.w ∷ now.iw ∷ now.ic ∷ now.reach ∷ now.hy ∷ now.widest-2 ∷ now.depth ∷ now.tx0 ∷ now.ty0 ∷ now.tx1 ∷ now.ty1 ∷ [])
+        now.counts-initial.old now.ranges-initial.old now.record
+        (now.l ∷ now.slot ∷ now.x0 ∷ now.y0 ∷ now.x1 ∷ now.y1 ∷ now.at ∷ now.across ∷ now.ty ∷ []) (now.wf ∷ now.icf ∷ now.reachf ∷ now.hyf ∷ now.widest ∷ []);
+  loop-tx = λ now. BookCol now.worker now.view.now now.first now.n now.args.counts.old now.args.ranges.old now.splats.old now.places.old now.keys.old now.counts.old now.ranges.old now.i now.count now.low now.high now.crowded now.bright
+        now.bits (now.o ∷ now.r ∷ now.fades ∷ now.x ∷ now.y ∷ now.s ∷ now.w ∷ now.iw ∷ now.ic ∷ now.reach ∷ now.hy ∷ now.widest-2 ∷ now.depth ∷ now.tx0 ∷ now.ty0 ∷ now.tx1 ∷ now.ty1 ∷ [])
+        now.counts-initial.old now.ranges.old now.record
+        (now.l ∷ now.slot ∷ now.x0 ∷ now.y0 ∷ now.x1 ∷ now.y1 ∷ now.at ∷ now.across ∷ now.ty ∷ now.range ∷ now.row ∷ now.tx ∷ []) (now.wf ∷ now.icf ∷ now.reachf ∷ now.hyf ∷ now.widest ∷ []);
+  loop-ty-else-x0-x1 = λ now. BookRowElse now.worker now.view.now now.first now.n now.args.counts.old now.args.ranges.old now.splats.old now.places.old now.keys.old now.counts.old now.ranges.old now.i now.count now.low now.high now.crowded now.bright
+        now.bits (now.o ∷ now.r ∷ now.fades ∷ now.x ∷ now.y ∷ now.s ∷ now.w ∷ now.iw ∷ now.ic ∷ now.reach ∷ now.hy ∷ now.widest ∷ now.depth ∷ now.tx0 ∷ now.ty0 ∷ now.tx1 ∷ now.ty1 ∷ [])
+        now.counts-initial.old now.ranges.old now.record
+        (now.l ∷ now.slot ∷ now.x0 ∷ now.y0 ∷ now.x1 ∷ now.y1 ∷ now.at ∷ now.across ∷ now.ty ∷ []) [];
+  loop-tx-else-x0-x1 = λ now. BookColElse now.worker now.view.now now.first now.n now.args.counts.old now.args.ranges.old now.splats.old now.places.old now.keys.old now.counts.old now.ranges.old now.i now.count now.low now.high now.crowded now.bright
+        now.bits (now.o ∷ now.r ∷ now.fades ∷ now.x ∷ now.y ∷ now.s ∷ now.w ∷ now.iw ∷ now.ic ∷ now.reach ∷ now.hy ∷ now.widest ∷ now.depth ∷ now.tx0 ∷ now.ty0 ∷ now.tx1 ∷ now.ty1 ∷ [])
+        now.counts-initial.old now.ranges.old now.record
+        (now.l ∷ now.slot ∷ now.x0 ∷ now.y0 ∷ now.x1 ∷ now.y1 ∷ now.at ∷ now.across ∷ now.ty ∷ now.tx ∷ []) [];
 }

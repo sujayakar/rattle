@@ -1,0 +1,76 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The bookkeeping half of `project_all`'s loop invariants: what its loops keep of `ranges`,
+-- `counts`, the places' boxes and the keys' bounds (the clauses grows, bounds, boxed and
+-- counted). Each loop's invariant in proofs/Invariants.antt is this half beside the numbers'
+-- half (`Projected` and the lanes); the proofs of this half are in proofs/ProjectBook.antt.
+-- Each takes all of the loop's state that the bookkeeping could depend on; for now each is ⊤.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use ⊤
+from RattleIeee.Float use Float
+from std.Bool use Bool
+from std.List use List
+from Rattle.fast.types use project-Place, project-Splat, project-View
+
+-- `loop-i`, over the Gaussians four at a time. The arguments, in order: worker, view, first, n
+-- (the Gaussians' count); on entry: counts, ranges; now: splats, places, keys, counts, ranges,
+-- i, count, low, high, crowded, bright.
+abbrev pub BookI :
+    (worker : ℕ) → project-View → (first n : ℕ) → (counts0 ranges0 : List ℕ)
+    → List project-Splat → List project-Place → (keys counts ranges : List ℕ)
+    → (i count low high : ℕ) → Bool → Float → Type 0
+BookI _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = ⊤
+
+-- `loop-bits`, over a block's kept lanes: `BookI`'s arguments, then bits, and the lanes'
+-- arrays in this order: o, r, fades, x, y, s, w, iw, ic, reach, hy, widest, depth, tx0, ty0,
+-- tx1, ty1.
+abbrev pub BookBits :
+    (worker : ℕ) → project-View → (first n : ℕ) → (counts0 ranges0 : List ℕ)
+    → List project-Splat → List project-Place → (keys counts ranges : List ℕ)
+    → (i count low high : ℕ) → Bool → Float
+    → (bits : ℕ) → (lanes : List (List Float)) → Type 0
+BookBits _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = ⊤
+
+-- The four loops of one kept lane (`loop-ty` and `loop-tx` where its box is more than a tile
+-- wide and high, `loop-ty-else-x0-x1` and `loop-tx-else-x0-x1` where not): `BookBits`'s
+-- arguments (with the counts and ranges as they are now), then the counts and ranges as they
+-- were where this loop started, the record, and the lane's numbers: l, slot, x0, y0, x1, y1, at,
+-- across, ty, and for `loop-tx` also range and row, and for the `-else` ones tx; and, for
+-- `loop-ty` and `loop-tx`, wf, icf, reachf, hyf, widest.
+abbrev pub BookRow :
+    (worker : ℕ) → project-View → (first n : ℕ) → (counts0 ranges0 : List ℕ)
+    → List project-Splat → List project-Place → (keys counts ranges : List ℕ)
+    → (i count low high : ℕ) → Bool → Float
+    → (bits : ℕ) → (lanes : List (List Float))
+    → (counts1 ranges1 : List ℕ) → project-Splat → (numbers : List ℕ) → (floats : List Float)
+    → Type 0
+BookRow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = ⊤
+
+abbrev pub BookCol :
+    (worker : ℕ) → project-View → (first n : ℕ) → (counts0 ranges0 : List ℕ)
+    → List project-Splat → List project-Place → (keys counts ranges : List ℕ)
+    → (i count low high : ℕ) → Bool → Float
+    → (bits : ℕ) → (lanes : List (List Float))
+    → (counts1 ranges1 : List ℕ) → project-Splat → (numbers : List ℕ) → (floats : List Float)
+    → Type 0
+BookCol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = ⊤
+
+abbrev pub BookRowElse :
+    (worker : ℕ) → project-View → (first n : ℕ) → (counts0 ranges0 : List ℕ)
+    → List project-Splat → List project-Place → (keys counts ranges : List ℕ)
+    → (i count low high : ℕ) → Bool → Float
+    → (bits : ℕ) → (lanes : List (List Float))
+    → (counts1 ranges1 : List ℕ) → project-Splat → (numbers : List ℕ) → (floats : List Float)
+    → Type 0
+BookRowElse _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = ⊤
+
+abbrev pub BookColElse :
+    (worker : ℕ) → project-View → (first n : ℕ) → (counts0 ranges0 : List ℕ)
+    → List project-Splat → List project-Place → (keys counts ranges : List ℕ)
+    → (i count low high : ℕ) → Bool → Float
+    → (bits : ℕ) → (lanes : List (List Float))
+    → (counts1 ranges1 : List ℕ) → project-Splat → (numbers : List ℕ) → (floats : List Float)
+    → Type 0
+BookColElse _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = ⊤

@@ -592,6 +592,7 @@ where
     requires { Sane view.now × ((g : Gaussian) → Mem g gaussians.now → TameGaussian g) }
     requires { worker < 16 }
     requires { length counts.old ≡ view.now.columns * view.now.rows }
+    requires { first + length gaussians.now < 2 ^ 32 }
     ensures stage { Projected first (length gaussians.now) result.0 splats.new places.new keys.new }
     ensures grows { take (length ranges.old) ranges.new ≡ ranges.old }
     ensures bounds {

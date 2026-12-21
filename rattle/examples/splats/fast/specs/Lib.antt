@@ -9,3 +9,6 @@ pub mod Tiles
 
 -- What `project`'s helpers find.
 pub mod Projection
+
+-- The bookkeeping half of `project_all`'s loop invariants.
+pub mod ProjectBook

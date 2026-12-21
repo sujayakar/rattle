@@ -50,3 +50,8 @@ pub mod Reached
 -- `project`'s helpers: TwoSum and the compensated rows.
 pub mod Projecting
 
+
+-- The bookkeeping half of `project_all`'s loops.
+
+-- The bookkeeping half of `project_all`'s loops.
+pub mod ProjectBook
