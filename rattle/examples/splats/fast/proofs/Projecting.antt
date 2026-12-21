@@ -46,7 +46,7 @@ from Rattle.lemmas.specs.Prelude use ◌≺◌, rat, refl, ◌//◌
 from RattleFloats.Value use val
 from Rattle.model.specs.Splat use Splat, project
 from Rattle.lemmas.specs.Estimate use rule
-from Rattle.facts.specs.Estimates use product64, own_size
+from Rattle.facts.specs.Estimates use product64, own_size, difference64, wide_exact
 from Rattle.lemmas.specs.Reals use by_squares
 
 mod _ where
@@ -535,3 +535,58 @@ mod _ where
        (subst (λ t. IsFinite t) (sym w.2) hz.0, abs-≤ _ _ (linear (hz.1.1 & of_≡ mz) (reify atom))),
        (abs-≤ _ _ (linear (gx.1.1 & of_≡ mx) (reify atom)), abs-≤ _ _ (linear (gy.1.1 & of_≡ my) (reify atom)),
         abs-≤ _ _ (linear (gz.1.1 & of_≡ mz) (reify atom))))
+
+  pub two_value : real (of_bits binary64 4611686018427387904) ≡ rat (2 // 1)
+  unfolding val
+  two_value = refl
+
+  -- A constant float as an estimate of its value.
+  abbrev pub const_est : {a : Float} {x : ℝ} → IsFinite a → real a ≡ x → (sz : ℝ) → x ≤± sz → Estimate a x
+  const_est {a} {x} fin e sz hs =
+      rule {size = sz} {error = 𝟘} λ (_ : Unit).
+        subst (λ t. Near sz 𝟘 a t) e (Near-self sz a fin (subst (λ t. t ≤± sz) (sym e) hs))
+
+  -- Rot(q)ᵀ's entries: as plain's `unturn` finds them, each within 65 ulps of 17.
+  pub project-rotation-returns {𝓁} : needs.project-rotation-returns-goal {𝓁}
+  unfolding fits val
+  project-rotation-returns known =
+      let q = known.requires in
+      let r = known.ranges in
+      let E1 = const_est {a = of_bits binary64 4607182418800017408} {x = 𝟙} tt (to_≡ (linear (of_≡ one_value) (reify atom))) (whole 1) (linear tt (reify atom)) in
+      let E2 = const_est {a = of_bits binary64 4611686018427387904} {x = whole 2} tt (to_≡ (linear (of_≡ two_value) (reify atom))) (whole 2) (linear tt (reify atom)) in
+      let w = wide_exact known.cast.ensures.value r.q-w.0 q.0 in
+      let x = wide_exact known.cast-2.ensures.value r.q-x.0 q.1 in
+      let y = wide_exact known.cast-3.ensures.value r.q-y.0 q.2 in
+      let z = wide_exact known.cast-4.ensures.value r.q-z.0 q.3 in
+      let c = known.cast.range.0 in
+      let c₂ = known.cast-2.range.0 in
+      let c₃ = known.cast-3.range.0 in
+      let c₄ = known.cast-4.range.0 in
+      let e0 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (difference64 known.sub.ensures.value tt known.mul-3.range.0 E1 (product64 known.mul-3.ensures.value tt known.add.range.0 E2 (sum64 known.add.ensures.value known.mul.range.0 known.mul-2.range.0 (product64 known.mul.ensures.value c₃ c₃ y y) (product64 known.mul-2.ensures.value c₄ c₄ z z))))
+        (linear tt (reify atom)) in
+      let e1 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (product64 known.mul-6.ensures.value tt known.add-2.range.0 E2 (sum64 known.add-2.ensures.value known.mul-4.range.0 known.mul-5.range.0 (product64 known.mul-4.ensures.value c₂ c₃ x y) (product64 known.mul-5.ensures.value c c₄ w z)))
+        (linear tt (reify atom)) in
+      let e2 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (product64 known.mul-9.ensures.value tt known.sub-2.range.0 E2 (difference64 known.sub-2.ensures.value known.mul-7.range.0 known.mul-8.range.0 (product64 known.mul-7.ensures.value c₂ c₄ x z) (product64 known.mul-8.ensures.value c c₃ w y)))
+        (linear tt (reify atom)) in
+      let e3 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (product64 known.mul-12.ensures.value tt known.sub-3.range.0 E2 (difference64 known.sub-3.ensures.value known.mul-10.range.0 known.mul-11.range.0 (product64 known.mul-10.ensures.value c₂ c₃ x y) (product64 known.mul-11.ensures.value c c₄ w z)))
+        (linear tt (reify atom)) in
+      let e4 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (difference64 known.sub-4.ensures.value tt known.mul-15.range.0 E1 (product64 known.mul-15.ensures.value tt known.add-3.range.0 E2 (sum64 known.add-3.ensures.value known.mul-13.range.0 known.mul-14.range.0 (product64 known.mul-13.ensures.value c₂ c₂ x x) (product64 known.mul-14.ensures.value c₄ c₄ z z))))
+        (linear tt (reify atom)) in
+      let e5 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (product64 known.mul-18.ensures.value tt known.add-4.range.0 E2 (sum64 known.add-4.ensures.value known.mul-16.range.0 known.mul-17.range.0 (product64 known.mul-16.ensures.value c₃ c₄ y z) (product64 known.mul-17.ensures.value c c₂ w x)))
+        (linear tt (reify atom)) in
+      let e6 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (product64 known.mul-21.ensures.value tt known.add-5.range.0 E2 (sum64 known.add-5.ensures.value known.mul-19.range.0 known.mul-20.range.0 (product64 known.mul-19.ensures.value c₂ c₄ x z) (product64 known.mul-20.ensures.value c c₃ w y)))
+        (linear tt (reify atom)) in
+      let e7 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (product64 known.mul-24.ensures.value tt known.sub-5.range.0 E2 (difference64 known.sub-5.ensures.value known.mul-22.range.0 known.mul-23.range.0 (product64 known.mul-22.ensures.value c₃ c₄ y z) (product64 known.mul-23.ensures.value c c₂ w x)))
+        (linear tt (reify atom)) in
+      let e8 = check {size = whole 17} {error = 𝟙 / 70368744177664}
+        (difference64 known.sub-6.ensures.value tt known.mul-27.range.0 E1 (product64 known.mul-27.ensures.value tt known.add-6.range.0 E2 (sum64 known.add-6.ensures.value known.mul-25.range.0 known.mul-26.range.0 (product64 known.mul-25.ensures.value c₂ c₂ x x) (product64 known.mul-26.ensures.value c₃ c₃ y y))))
+        (linear tt (reify atom)) in
+      (_, _, _, _, _, _, _, _, _, refl, (e0.0, abs-≤ _ _ e0.1.1), (e1.0, abs-≤ _ _ e1.1.1), (e2.0, abs-≤ _ _ e2.1.1), (e3.0, abs-≤ _ _ e3.1.1), (e4.0, abs-≤ _ _ e4.1.1), (e5.0, abs-≤ _ _ e5.1.1), (e6.0, abs-≤ _ _ e6.1.1), (e7.0, abs-≤ _ _ e7.1.1), (e8.0, abs-≤ _ _ e8.1.1))

@@ -12,7 +12,8 @@ from RattleSep.Proofs.Ieee.Class use fits
 from Rattle.fast.types use project-View
 from reals.Rational.Dec use T
 from std.Path use ◌≡◌
-from Rattle.model.types use Camera, Gaussian, Scene
+from Rattle.model.types use Camera, Gaussian, Quaternion, Scene
+from std.List use List, [], ◌∷◌
 from Rattle.model.specs.Space use ◌<◌, ◌-◌, 𝟘
 from Rattle.model.specs.Splat use Splat, alpha, distance, project
 from Rattle.model.specs.Picture use gaussian
@@ -94,3 +95,23 @@ abbrev pub Placed : Splat → project-Splat → Type 0
 Placed sp s =
     IsFinite s.x × near (whole 10 * (abs sp.x + whole 131072) / 9007199254740992) sp.x (real s.x)
     × IsFinite s.y × near (whole 10 * (abs sp.y + whole 131072) / 9007199254740992) sp.y (real s.y)
+
+-- An entry of a matrix as found: finite, and within 2⁻⁴⁶ of e.
+abbrev pub Entry : ℝ → Float → Type 0
+Entry e a = IsFinite a × near (𝟙 / 70368744177664) e (real a)
+
+-- Rot(q)ᵀ as `rotation` finds it for q within 2 in each coordinate: nine entries, by rows, each
+-- within 2⁻⁴⁶ of the spec's (`unturn`'s columns).
+abbrev pub Rotates : Quaternion → List Float → Type 0
+Rotates q m =
+    let w = real q.w in
+    let x = real q.x in
+    let y = real q.y in
+    let z = real q.z in
+    let two = whole 2 in
+    (a0 : Float) × (a1 : Float) × (a2 : Float) × (a3 : Float) × (a4 : Float) × (a5 : Float)
+    × (a6 : Float) × (a7 : Float) × (a8 : Float)
+    × (m ≡ a0 ∷ a1 ∷ a2 ∷ a3 ∷ a4 ∷ a5 ∷ a6 ∷ a7 ∷ a8 ∷ [])
+    × Entry (𝟙 - two * (y * y + z * z)) a0 × Entry (two * (x * y + w * z)) a1 × Entry (two * (x * z - w * y)) a2
+    × Entry (two * (x * y - w * z)) a3 × Entry (𝟙 - two * (x * x + z * z)) a4 × Entry (two * (y * z + w * x)) a5
+    × Entry (two * (x * z + w * y)) a6 × Entry (two * (y * z - w * x)) a7 × Entry (𝟙 - two * (x * x + y * y)) a8

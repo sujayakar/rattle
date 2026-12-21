@@ -28,7 +28,7 @@ use core::simd::StdFloat;
 use model::{Camera, Gaussian, Quaternion, Rgb, Vector};
 
 ghost { from Rattle.fast.specs.Stages use Projected };
-ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Placed, Stood, Unsaturated, ViewOf, Widens };
+ghost { from Rattle.fast.specs.Projection use Narrow, Narrow3, Sane, Shifted, Split2, Placed, Rotates, Stood, Unsaturated, ViewOf, Widens };
 ghost { from Rattle.plain.specs.Refines use Modest, Unseen };
 ghost { from Rattle.model.specs.Tame use TameCamera, TameGaussian };
 ghost { from std.Path use ◌≡◌ };
@@ -261,7 +261,10 @@ impl Matrix {
 
 /// Rot(q)ᵀ, as a matrix, with the rows of Rot(q) as the spec has them.
 #[inline(always)]
-fn rotation(q: Quaternion) -> Matrix {
+fn rotation(q: Quaternion) -> Matrix
+    requires { Within 2 q.w × Within 2 q.x × Within 2 q.y × Within 2 q.z }
+    ensures { Rotates q result.m }
+{
     let (w, x, y, z) = (q.w as f64, q.x as f64, q.y as f64, q.z as f64);
     Matrix {
         m: [
