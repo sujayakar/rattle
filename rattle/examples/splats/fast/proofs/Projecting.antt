@@ -39,7 +39,10 @@ from Rattle.lemmas.specs.Prelude use multiple, square, to_≡, ◌✕◌
 from Rattle.lemmas.specs.Reals use bit
 from reals.Field.Size use ≤±_self, ≤±_stable
 from Rattle.model.specs.Space use clamp, neg
-from Rattle.facts.specs.Box use clamp_cases, clamp_relative
+from Rattle.facts.specs.Box use clamp_cases, clamp_relative, turn_coordinates
+from Rattle.model.specs.Splat use unturn
+from Rattle.model.specs.Space use Vec, vec, ◌·◌
+from Rattle.model.types use Quaternion
 from RattleFloats.Proofs.ErrorFree use Good
 from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsQuotient, IsSum
 from Rattle.facts.specs.Sums use difference_relative, inverse_of, product_relative, quotient_relative
@@ -819,3 +822,19 @@ mod _ where
           (λ eq lo hi. linear (of_≡ eq & lo & hi & L1) (reify atom))
           (λ eq _. linear (of_≡ eq & L1 & L0) (reify atom)) in
       (near, cb, l0)
+
+  -- A row known to E in each coordinate, turned by a q of norm 1 within 1/1024 (`TameGaussian`):
+  -- each coordinate of the turn is known to 2 E (by the norm, not entry by entry: `turn_moves`
+  -- would give 51 E).
+  pub turn_close : (q : Quaternion) (v v' : Vec) (E : ℝ)
+      → let n = real q.w * real q.w + real q.x * real q.x + real q.y * real q.y + real q.z * real q.z in
+        n - 𝟙 ≤± 𝟙 / 1024
+      → 𝟘 ≤ E → v.x - v'.x ≤± E → v.y - v'.y ≤± E → v.z - v'.z ≤± E
+      → let u = unturn q v in let u' = unturn q v' in
+        (u.x - u'.x ≤± whole 2 * E) × (u.y - u'.y ≤± whole 2 * E) × (u.z - u'.z ≤± whole 2 * E)
+  turn_close q v v' E norm e0 dx dy dz =
+      let d = vec (v.x - v'.x) (v.y - v'.y) (v.z - v'.z) in
+      let room : whole 201 / 200 * (d · d) ≤ whole 2 * E * (whole 2 * E) =
+        linear (≤±-mul _ _ _ _ dx dx & ≤±-mul _ _ _ _ dy dy & ≤±-mul _ _ _ _ dz dz & e0 ✕ e0) (reify atom) in
+      let t = turn_coordinates q d (whole 2 * E) norm (linear e0 (reify atom)) room in
+      (linear t.0 (reify atom), linear t.1 (reify atom), linear t.2 (reify atom))
