@@ -51,6 +51,9 @@ from Rattle.lemmas.specs.Reals use by_squares
 from std.Option use some-injective
 from native.List use get_elem?
 from Rattle.fast.specs.Projection use Entry
+from Rattle.facts.specs.Limits use limit_close2, thirteen_value, twenty_value, wide_value
+from RattleIntegers.Integer use pos
+from RattleFloats.Proofs.Whole use of_int_exact
 
 mod _ where
   unfolding follows
@@ -179,7 +182,58 @@ mod _ where
        λ f. e.2 ∙ widened_same _ _ r.v-z.0 f known.cast-3.ensures.value)
 
   pub project-view-returns {𝓁} : needs.project-view-returns-goal {𝓁}
+  unfolding fits
   project-view-returns known t =
+      let c = known.args.camera.now in
+      let rg = known.ranges in
+      let few : c.width Nat.≤ 2 Nat.^ 53 = omega in
+      let fewh : c.height Nat.≤ 2 Nat.^ 53 = omega in
+      let wide : whole 1 ≤ whole c.width = whole_mono ℝ _ _ t.0 in
+      let tall : whole 1 ≤ whole c.height = whole_mono ℝ _ _ t.2 in
+      let fF : real known.cast.result ≡ real c.fx =
+        ap real (widened_same c.fx _ rg.camera-fx.0 t.4.0 known.cast.ensures.value) in
+      let fG : real known.cast-2.result ≡ real c.fy =
+        ap real (widened_same c.fy _ rg.camera-fy.0 t.6.0 known.cast-2.ensures.value) in
+      let Fx : Good known.cast.result =
+        (subst IsFinite (sym (widened_same c.fx _ rg.camera-fx.0 t.4.0 known.cast.ensures.value)) t.4.0,
+         known.cast.range.0) in
+      let Fy : Good known.cast-2.result =
+        (subst IsFinite (sym (widened_same c.fy _ rg.camera-fy.0 t.6.0 known.cast-2.ensures.value)) t.6.0,
+         known.cast-2.range.0) in
+      let fF' : real known.cast.result ≡ real c.fx = fF in
+      let fG' : real known.cast-2.result ≡ real c.fy = fG in
+      let mostx : real c.fx ≤ whole 65536 = linear (≤±_of_abs-≤ _ _ t.4.1) (reify atom) in
+      let mosty : real c.fy ≤ whole 65536 = linear (≤±_of_abs-≤ _ _ t.6.1) (reify atom) in
+      let lim : IsFinite known.div.result
+          × (abs (real known.div.result * (whole 20 * real c.fx) - whole 13 * whole c.width) ≤ whole 20 * real c.fx / 35184372088832)
+          × (abs (real known.div.result * (whole 20 * real c.fx) - whole 13 * whole c.width) ≤ whole 13 * whole c.width / 562949953421312) =
+        let (κ, inv) = inverse_of known.cast.result known.cast.result Fx Fx (linear (of_≡ fF & wide & t.5) (reify atom)) in
+        let L = whole 13 * whole c.width * κ / 20 in
+        let hL : L * (whole 20 * real c.fx) ≡ whole 13 * whole c.width =
+          to_≡ (linear (multiple (whole 13 * whole c.width) (of_≡ inv) & multiple (whole 13 * whole c.width * κ) (of_≡ fF)) (reify atom)) in
+        let h = limit_close2 (of_bits binary64 4623507967449235456) _ _ (of_bits binary64 4626322717216342016) _ _ _
+          (whole c.width) (real c.fx) L (tt, tt) (of_int_exact (pos c.width) few).0
+          known.mul.range.0 (tt, tt) Fx known.mul-2.range.0 thirteen_value twenty_value (wide_value c.width few) fF
+          wide t.5 mostx known.mul.ensures.value known.mul-2.ensures.value known.div.ensures.value hL in
+        let s0 : 𝟘 ≤ whole 20 * real c.fx = linear (wide & t.5) (reify atom) in
+        let p1 = ≤±-mul _ _ _ _ h.1 (≤±_self _ s0) in
+        let p2 = ≤±-mul _ _ _ _ h.4 (≤±_self _ s0) in
+        (h.0, abs-≤ _ _ (linear (p1 & of_≡ hL) (reify atom)), abs-≤ _ _ (linear (p2 & of_≡ hL) (reify atom))) in
+      let limy : IsFinite known.div-2.result
+          × (abs (real known.div-2.result * (whole 20 * real c.fy) - whole 13 * whole c.height) ≤ whole 20 * real c.fy / 35184372088832)
+          × (abs (real known.div-2.result * (whole 20 * real c.fy) - whole 13 * whole c.height) ≤ whole 13 * whole c.height / 562949953421312) =
+        let (κ, inv) = inverse_of known.cast-2.result known.cast-2.result Fy Fy (linear (of_≡ fG & tall & t.7) (reify atom)) in
+        let L = whole 13 * whole c.height * κ / 20 in
+        let hL : L * (whole 20 * real c.fy) ≡ whole 13 * whole c.height =
+          to_≡ (linear (multiple (whole 13 * whole c.height) (of_≡ inv) & multiple (whole 13 * whole c.height * κ) (of_≡ fG)) (reify atom)) in
+        let h = limit_close2 (of_bits binary64 4623507967449235456) _ _ (of_bits binary64 4626322717216342016) _ _ _
+          (whole c.height) (real c.fy) L (tt, tt) (of_int_exact (pos c.height) fewh).0
+          known.mul-3.range.0 (tt, tt) Fy known.mul-4.range.0 thirteen_value twenty_value (wide_value c.height fewh) fG
+          tall t.7 mosty known.mul-3.ensures.value known.mul-4.ensures.value known.div-2.ensures.value hL in
+        let s0 : 𝟘 ≤ whole 20 * real c.fy = linear (tall & t.7) (reify atom) in
+        let p1 = ≤±-mul _ _ _ _ h.1 (≤±_self _ s0) in
+        let p2 = ≤±-mul _ _ _ _ h.4 (≤±_self _ s0) in
+        (h.0, abs-≤ _ _ (linear (p1 & of_≡ hL) (reify atom)), abs-≤ _ _ (linear (p2 & of_≡ hL) (reify atom))) in
       let wr = known.vector-right.ensures.value in
       let wd = known.vector-down.ensures.value in
       let wa = known.vector-ahead.ensures.value in
@@ -193,7 +247,8 @@ mod _ where
         widened_same _ _ r.camera-fx.0 t.4.0 known.cast.ensures.value,
         widened_same _ _ r.camera-fy.0 t.6.0 known.cast-2.ensures.value,
         widened_same _ _ r.camera-cx.0 t.8.0 known.cast-3.ensures.value,
-        widened_same _ _ r.camera-cy.0 t.9.0 known.cast-4.ensures.value))
+        widened_same _ _ r.camera-cy.0 t.9.0 known.cast-4.ensures.value),
+       (lim.0, lim.1, lim.2, limy.0, limy.1, limy.2))
 
   -- A row moved along equal floats is the same row.
   pub shifted_at : {rx ry rz px py pz t cx cy cz qx qy qz s a : Float}

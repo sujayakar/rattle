@@ -70,6 +70,7 @@ from Rattle.model.specs.Splat use Splat
 from reals.Field.Strict use pos_of_mul-pos, zero-lt-one
 from Rattle.facts.specs.Footprint use determinant_floor
 from Rattle.facts.specs.Box use skip_from_rows
+pub from Rattle.facts.specs.Limits use ratio_faithful, limit_close, limit_close2, thirteen_value, twenty_value
 from Rattle.lemmas.specs.Reals use by_margin
 from Rattle.plain.specs.Refines use ceiling
 from std.Logic use inl, inr, ◌⊎◌
@@ -265,148 +266,12 @@ right_box px n count x R D sixteen E one at X Rg fD S fE O s16 o1 iD iq ia bx sR
         linear (right & ha.1 & tE & hE.1 & tD & hD.1 & tY & up & small & zero & of_≡ o1) (reify atom))
       (λ down. linear (down & zero) (reify atom))
 
--- u = x / z against u' = x' / z', where x' and z' are within half an ulp of x and z (and 2⁻⁷⁸),
--- as `seen`'s `faithful` gives them, past the near plane: within a relative 2⁻⁵⁰ of u, and
--- 2⁻⁷⁵ (1 + |u|). The error is relative in u because x's is relative and |x| = |u| z; this is
--- what lets the clamp of an end-on needle move by 2⁻⁴⁸ rather than 2⁻³⁴ (plain/NOTES.md).
-pub ratio_faithful : (x x' z z' u u' : ℝ) → u * z ≡ x → u' * z' ≡ x'
-    → x' - x ≤± bit 53 * abs x + bit 78 → z' - z ≤± bit 53 * z + bit 78
-    → whole 1 / 8 ≤ z → whole 1 / 5 ≤ z'
-    → u' - u ≤± bit 50 * abs u + bit 75 * (𝟙 + abs u)
-unfolding follows
-ratio_faithful x x' z z' u u' ez ez' hx hz low low' =
-    let sz : 𝟘 ≤ z = linear low (reify atom) in
-    let ax : abs x ≡ abs u * z =
-      ap abs (sym ez) ∙ abs-mul ℝ_algebra u z ∙ ap (λ w. abs u * w) (abs_of_nonneg ℝ_algebra z sz) in
-    let au = ≤±-abs u in
-    let su : 𝟘 ≤ abs u = linear au (reify atom) in
-    let m1 = ≤±-mul _ _ _ _ au hz in
-    let half : 𝟘 ≤ z' - z / 2 = linear (hz & low) (reify atom) in
-    let fifth : 𝟘 ≤ z' - whole 1 / 5 = linear low' (reify atom) in
-    let one : 𝟘 ≤ 𝟙 + abs u = linear su (reify atom) in
-    let pos : 𝟘 ≺ z' = linear low' (reify atom) in
-    let key : (u' - u) * z' ≤± bit 52 * (abs u * z) + bit 78 * (𝟙 + abs u) =
-      linear (of_≡ ez & of_≡ ez' & hx & of_≡ ax & m1) (reify atom) in
-    let goal : (u' - u) * z' ≤± (bit 50 * abs u + bit 75 * (𝟙 + abs u)) * z' =
-      linear (key & su ✕ half & one ✕ fifth & su ✕ sz & sz & su) (reify atom) in
-    ≤±_cancel z' (u' - u) (bit 50 * abs u + bit 75 * (𝟙 + abs u)) pos goal
-
 -- The code's `-a` of a finite f64 stands for the negation of what a stands for (the clamp's
 -- lower limit, and the z of each row of J).
 pub negated_value : (a : Float) → IsFinite a → IsFinite (Flt.neg a) × (real (Flt.neg a) ≡ neg (real a))
 negated_value a finite =
     let (f, value) = neg_val a finite in
     (f, ap rat value ∙ rat-neg (val a))
-
--- The clamp's limit 13 W / (20 fx) as the code finds it, two products and a quotient: within 2⁻⁴⁵
--- of the spec's, which is between 2⁻²⁰ and 5.2 (as 1 ≤ W ≤ 8 fx and fx ≤ 65536).
-pub limit_close : (thirteen w p twenty f q l : Float) (W fx L : ℝ)
-    → Good thirteen → Good w → T (fits binary64 p) → Good twenty → Good f → T (fits binary64 q)
-    → real thirteen ≡ whole 13 → real twenty ≡ whole 20 → real w ≡ W → real f ≡ fx
-    → whole 1 ≤ W → W ≤ whole 8 * fx → fx ≤ whole 65536
-    → IsProduct binary64 thirteen w p → IsProduct binary64 twenty f q → IsQuotient binary64 p q l
-    → L * (whole 20 * fx) ≡ whole 13 * W
-    → IsFinite l × (real l - L ≤± bit 45) × (bit 20 ≤ L) × (L ≤ whole 26 / 5)
-unfolding follows
-limit_close thirteen w p twenty f q l W fx L T Wg fp Tw Fg fq t13 t20 wW fF one wide most ip iq il hL =
-    let e1 : real thirteen * real w ≡ whole 13 * W = ap (λ z. z * real w) t13 ∙ ap (λ z. whole 13 * z) wW in
-    let e2 : real twenty * real f ≡ whole 20 * fx = ap (λ z. z * real f) t20 ∙ ap (λ z. whole 20 * z) fF in
-    let sf : 𝟘 ≤ fx = linear (one & wide) (reify atom) in
-    let a1 : abs (whole 13 * W) ≤ whole 13 * W = abs-≤ _ _ (linear one (reify atom)) in
-    let a2 : abs (whole 20 * fx) ≤ whole 20 * fx = abs-≤ _ _ (linear sf (reify atom)) in
-    let b1 : abs (real thirteen * real w) ≤ whole (2 ^ 100) =
-      abs-≤ _ _ (linear (of_≡ e1 & one & wide & most) (reify atom)) in
-    let b2 : abs (real twenty * real f) ≤ whole (2 ^ 100) =
-      abs-≤ _ _ (linear (of_≡ e2 & sf & most) (reify atom)) in
-    let hp = product_relative thirteen w p T Wg ip b1 in
-    let hq = product_relative twenty f q Tw Fg iq b2 in
-    let P : Good p = (hp.0, fp) in
-    let Q : Good q = (hq.0, fq) in
-    let A1 : abs (real thirteen * real w) ≡ abs (whole 13 * W) = ap abs e1 in
-    let A2 : abs (real twenty * real f) ≡ abs (whole 20 * fx) = ap abs e2 in
-    let close1 : real p - whole 13 * W ≤± bit 53 * abs (whole 13 * W) + bit 78 =
-      linear (hp.1 & of_≡ e1 & of_≡ A1) (reify atom) in
-    let close2 : real q - whole 20 * fx ≤± bit 53 * (whole 20 * fx) + bit 78 =
-      linear (hq.1 & of_≡ e2 & of_≡ A2 & a2) (reify atom) in
-    let low : whole 1 / 5 ≤ whole 20 * fx = linear (one & wide) (reify atom) in
-    let low' : whole 1 / 5 ≤ real q = linear (close2 & one & wide) (reify atom) in
-    let pos : 𝟘 ≺ real q = linear low' (reify atom) in
-    let (κ, inv) = inverse_of p q P Q pos in
-    let back : real p * κ * real q ≡ real p = to_≡ (linear (multiple (real p) (of_≡ inv)) (reify atom)) in
-    let low8 : whole 1 / 8 ≤ whole 20 * fx = linear low (reify atom) in
-    let moves = ratio_faithful (whole 13 * W) (real p) (whole 20 * fx) (real q) L (real p * κ) hL back
-      close1 close2 low8 low' in
-    let zpos : 𝟘 ≺ whole 20 * fx = linear low (reify atom) in
-    let big : L ≤± whole 26 / 5 = ≤±_cancel (whole 20 * fx) L (whole 26 / 5) zpos
-      (linear (of_≡ hL & one & wide) (reify atom)) in
-    let aL : abs L ≤ whole 26 / 5 = abs-≤ _ _ big in
-    let bq : abs (real p * κ) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (moves & aL & big) (reify atom)) in
-    let aq : abs (real p * κ) ≤ whole 6 = abs-≤ _ _ (linear (moves & aL & big) (reify atom)) in
-    let hl = quotient_relative p q l P Q il pos κ inv bq in
-    let floor : bit 20 ≤ L =
-      ≤_cases L (bit 20) (≤_stable _ _)
-        (λ small.
-          let gap : 𝟘 ≤ bit 20 - L = linear small (reify atom) in
-          linear (of_≡ hL & gap ✕ sf & one & most) (reify atom))
-        (λ k. k) in
-    (hl.0, linear (hl.1 & moves & aL & aq) (reify atom), floor, big.1)
-
--- `limit_close` with the limit's error relative: within 2⁻⁴⁹ L.
-pub limit_close2 : (thirteen w p twenty f q l : Float) (W fx L : ℝ)
-    → Good thirteen → Good w → T (fits binary64 p) → Good twenty → Good f → T (fits binary64 q)
-    → real thirteen ≡ whole 13 → real twenty ≡ whole 20 → real w ≡ W → real f ≡ fx
-    → whole 1 ≤ W → W ≤ whole 8 * fx → fx ≤ whole 65536
-    → IsProduct binary64 thirteen w p → IsProduct binary64 twenty f q → IsQuotient binary64 p q l
-    → L * (whole 20 * fx) ≡ whole 13 * W
-    → IsFinite l × (real l - L ≤± bit 45) × (bit 20 ≤ L) × (L ≤ whole 26 / 5) × (real l - L ≤± bit 49 * L)
-unfolding follows
-limit_close2 thirteen w p twenty f q l W fx L T Wg fp Tw Fg fq t13 t20 wW fF one wide most ip iq il hL =
-    let e1 : real thirteen * real w ≡ whole 13 * W = ap (λ z. z * real w) t13 ∙ ap (λ z. whole 13 * z) wW in
-    let e2 : real twenty * real f ≡ whole 20 * fx = ap (λ z. z * real f) t20 ∙ ap (λ z. whole 20 * z) fF in
-    let sf : 𝟘 ≤ fx = linear (one & wide) (reify atom) in
-    let a1 : abs (whole 13 * W) ≤ whole 13 * W = abs-≤ _ _ (linear one (reify atom)) in
-    let a2 : abs (whole 20 * fx) ≤ whole 20 * fx = abs-≤ _ _ (linear sf (reify atom)) in
-    let b1 : abs (real thirteen * real w) ≤ whole (2 ^ 100) =
-      abs-≤ _ _ (linear (of_≡ e1 & one & wide & most) (reify atom)) in
-    let b2 : abs (real twenty * real f) ≤ whole (2 ^ 100) =
-      abs-≤ _ _ (linear (of_≡ e2 & sf & most) (reify atom)) in
-    let hp = product_relative thirteen w p T Wg ip b1 in
-    let hq = product_relative twenty f q Tw Fg iq b2 in
-    let P : Good p = (hp.0, fp) in
-    let Q : Good q = (hq.0, fq) in
-    let A1 : abs (real thirteen * real w) ≡ abs (whole 13 * W) = ap abs e1 in
-    let A2 : abs (real twenty * real f) ≡ abs (whole 20 * fx) = ap abs e2 in
-    let close1 : real p - whole 13 * W ≤± bit 53 * abs (whole 13 * W) + bit 78 =
-      linear (hp.1 & of_≡ e1 & of_≡ A1) (reify atom) in
-    let close2 : real q - whole 20 * fx ≤± bit 53 * (whole 20 * fx) + bit 78 =
-      linear (hq.1 & of_≡ e2 & of_≡ A2 & a2) (reify atom) in
-    let low : whole 1 / 5 ≤ whole 20 * fx = linear (one & wide) (reify atom) in
-    let low' : whole 1 / 5 ≤ real q = linear (close2 & one & wide) (reify atom) in
-    let pos : 𝟘 ≺ real q = linear low' (reify atom) in
-    let (κ, inv) = inverse_of p q P Q pos in
-    let back : real p * κ * real q ≡ real p = to_≡ (linear (multiple (real p) (of_≡ inv)) (reify atom)) in
-    let low8 : whole 1 / 8 ≤ whole 20 * fx = linear low (reify atom) in
-    let moves = ratio_faithful (whole 13 * W) (real p) (whole 20 * fx) (real q) L (real p * κ) hL back
-      close1 close2 low8 low' in
-    let zpos : 𝟘 ≺ whole 20 * fx = linear low (reify atom) in
-    let big : L ≤± whole 26 / 5 = ≤±_cancel (whole 20 * fx) L (whole 26 / 5) zpos
-      (linear (of_≡ hL & one & wide) (reify atom)) in
-    let aL : abs L ≤ whole 26 / 5 = abs-≤ _ _ big in
-    let bq : abs (real p * κ) ≤ whole (2 ^ 100) = abs-≤ _ _ (linear (moves & aL & big) (reify atom)) in
-    let aq : abs (real p * κ) ≤ whole 6 = abs-≤ _ _ (linear (moves & aL & big) (reify atom)) in
-    let hl = quotient_relative p q l P Q il pos κ inv bq in
-    let floor : bit 20 ≤ L =
-      ≤_cases L (bit 20) (≤_stable _ _)
-        (λ small.
-          let gap : 𝟘 ≤ bit 20 - L = linear small (reify atom) in
-          linear (of_≡ hL & gap ✕ sf & one & most) (reify atom))
-        (λ k. k) in
-    let sL : 𝟘 ≤ L = linear floor (reify atom) in
-    let aLL : abs L ≤ L = abs-≤ _ _ (linear sL (reify atom)) in
-    let aqL : abs (real p * κ) ≤ L + bit 50 * L + bit 75 * (𝟙 + L) =
-      abs-≤ _ _ (linear (moves & aLL & sL) (reify atom)) in
-    (hl.0, linear (hl.1 & moves & aL & aq) (reify atom), floor, big.1,
-     linear (hl.1 & moves & aLL & aqL & floor & sL) (reify atom))
 
 -- The first row of J as the code finds it, j = (fx k', 0, -(fx k') c'), against the spec's
 -- (fx k, 0, -fx k C), with k = 1/m.z, u = m.x/m.z and C the clamp of u: m is faithful, so k'
@@ -884,15 +749,6 @@ row_size camera q σ x y z qw qx qy qz rx ry rz dx dy dz ax ay az sx sy sz small
     (linear (≤±-mul _ _ _ _ sx tx) (reify atom),
      linear (≤±-mul _ _ _ _ sy ty) (reify atom),
      linear (≤±-mul _ _ _ _ sz tz) (reify atom))
-
--- The literals 13 and 20.
-pub thirteen_value : real (of_bits binary64 4623507967449235456) ≡ whole 13
-unfolding val follows
-thirteen_value = to_≡ (linear tt (reify atom))
-
-pub twenty_value : real (of_bits binary64 4626322717216342016) ≡ whole 20
-unfolding val follows
-twenty_value = to_≡ (linear tt (reify atom))
 
 mod _ where
   unfolding follows

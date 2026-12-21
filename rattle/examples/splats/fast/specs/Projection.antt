@@ -127,3 +127,15 @@ Turned q vx vy vz rx ry rz =
     → (IsFinite rx × near (S / 8796093022208) u.x (real rx))
       × (IsFinite ry × near (S / 8796093022208) u.y (real ry))
       × (IsFinite rz × near (S / 8796093022208) u.z (real rz))
+
+-- The clamp's limits as `view` finds them, against the spec's L = 13 W / (20 fx) (and H, fy), in
+-- product form: l · 20 fx within 2⁻⁴⁵ · 20 fx and 2⁻⁴⁹ · 13 W of 13 W, so l is within 2⁻⁴⁵ and a
+-- relative 2⁻⁴⁹ of L.
+abbrev pub Limits : project-View → Camera → Type 0
+Limits v c =
+    IsFinite v.limit_x
+    × (abs (real v.limit_x * (whole 20 * real c.fx) - whole 13 * whole c.width) ≤ whole 20 * real c.fx / 35184372088832)
+    × (abs (real v.limit_x * (whole 20 * real c.fx) - whole 13 * whole c.width) ≤ whole 13 * whole c.width / 562949953421312)
+    × IsFinite v.limit_y
+    × (abs (real v.limit_y * (whole 20 * real c.fy) - whole 13 * whole c.height) ≤ whole 20 * real c.fy / 35184372088832)
+    × (abs (real v.limit_y * (whole 20 * real c.fy) - whole 13 * whole c.height) ≤ whole 13 * whole c.height / 562949953421312)

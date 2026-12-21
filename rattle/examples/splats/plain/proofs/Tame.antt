@@ -44,6 +44,7 @@ from reals.Field.CompleteField use ◌≤◌
 from std.Bool use false≢true
 from std.Path use subst
 pub from Rattle.facts.specs.Estimates use own
+pub from Rattle.facts.specs.Limits use wide_value, wide_finite
 
 pub four096 : real (of_bits binary32 1166016512) ≡ whole 4096
 unfolding val
@@ -97,14 +98,7 @@ pub eight64_value : real (of_bits binary64 4620693217682128896) ≡ whole 8
 unfolding val
 eight64_value = refl
 
--- A whole number up to 2^53 is itself in an f64,
-pub wide_value : (n : ℕ) → n Nat.≤ 2 Nat.^ 53 → real (of_int binary64 (pos n)) ≡ whole n
-wide_value n small = ap rat (of_int_exact (pos n) small).1
-
-pub wide_finite : (n : ℕ) → n Nat.≤ 2 Nat.^ 53 → IsFinite (of_int binary64 (pos n))
-wide_finite n small = (of_int_exact (pos n) small).0.0
-
--- and so is 8 x, for an f32 x no larger than 65536.
+-- An f64 holds 8 x exactly, for an f32 x no larger than 65536.
 pub eight_times : (x : Float) → T (fits binary32 x) → Within 65536 x
     → IsFinite (Ieee.mul binary64 (of_bits binary64 4620693217682128896) x)
       × (real (Ieee.mul binary64 (of_bits binary64 4620693217682128896) x) ≡ whole 8 * real x)
