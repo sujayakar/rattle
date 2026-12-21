@@ -10,8 +10,8 @@
 /// Where the image starts, and the stub's length. `boot.S` has both.
 const BASE: usize = 0x10_0000;
 const STUB_LENGTH: usize = 0x4000;
-/// Where the stub's `movl $0, %ebp` has the address that it jumps to.
-const ENTRY_SLOT: usize = 0xbf;
+/// Where the stub has the address that it jumps to.
+const ENTRY_SLOT: usize = 0x100;
 
 const PROGRAM_HEADERS: usize = 64;
 const PROGRAM_HEADER_LENGTH: usize = 56;

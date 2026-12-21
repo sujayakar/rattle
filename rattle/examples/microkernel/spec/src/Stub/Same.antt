@@ -1,0 +1,239 @@
+from Microkernel.Stub.Checks use
+    among, cycle, fast, load_cr4, load_efer, load_features, load_root, own, within
+from Microkernel.Stub.Cycle use own_cycle
+from Microkernel.Stub.Digits use cr4_allowed, efer_allowed
+from Prim.Native.Nat use min, ℕ, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+from X86.Config.Config use
+    CpuModel, CpuModel-asReported, CpuModel-has, CpuModel-physBits, CpuModel-reports
+use X86.Config.Feature
+from X86.Cycle use instructionCycle
+from X86.Init use eqBits, ~~~◌, ◌!=◌, ◌#◌, ◌&&&◌, ◌>>>◌
+use X86.Insn.System.ControlReg
+from X86.Insn.System.Privileged use SystemAccess-direct
+use X86.Insn.Xsave.StateInstr
+from X86.Isa use x86Isa
+from X86.Machine.Processor use EntryPoint
+use X86.Machine.Prog
+from X86.Machine.Prog use Prog
+use X86.Msr.Masks
+use X86.Msr.Msr
+use X86.Msr.PagingMsr
+from X86.Msr.XsaveOffsets use CpuModel-reportedComponents, CpuModel-userComponents
+from X86.Proofs.Bare use x86Isa_plain
+use X86.Proofs.Unfold
+from X86.Sem.Fault use gpIf, mayGpIf
+use X86.Sem.Sem
+from X86.Sem.Sem use Env, cpu, pure, raiseIf, regs, when
+from X86.State.Mode use Regs-runsPlainly
+from X86.State.Regs use Regs
+use X86.Std.BitVec
+from X86.Syntax.Operand use ControlReg
+from X86.Syntax.System use StateInstr
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+small_quotient : (n d : ℕ) → n < d → n / d ≡ 0
+small_quotient n d less = grind
+
+too_low : (n : ℕ) → 32 ≤ n → ((0x101000 # 64) >>> n != 0 # 64) ≡ false
+unfolding X86.Proofs.Unfold.all
+too_low n big =
+    let low : 2 ^ 32 ≤ 2 ^ min n 64 = two-pow-le-two-pow 32 (min n 64) omega in
+    rw (small_quotient 0x101000 (2 ^ min n 64) omega) refl
+
+wide : (c : CpuModel) → 32 ≤ CpuModel-physBits c
+unfolding CpuModel-physBits X86.Proofs.Unfold.all
+wide c = omega
+
+cleared : (l p : Bool)
+    → 0x101000 # 64 &&& ~~~ Bits.ofFlags 64 [ (61, l), (62, l), (63, p) ] ≡ 0x101000 # 64
+unfolding X86.Proofs.Unfold.all
+cleared false false = refl
+cleared false true = refl
+cleared true false = refl
+cleared true true = refl
+
+high : ((0x101000 # 64) >>> 52 != 0 # 64) ≡ false
+unfolding X86.Proofs.Unfold.all
+high = refl
+
+same_root : (env : Env) (r : Regs) (p : Bool)
+    → r.cr4.pcide ≡ p
+    → within env (ControlReg.writeCr3 (0x101000 # 64)) r ≡ within env (load_root (0x101000 # 64)) r
+unfolding ControlReg.writeCr3 X86.Sem.Sem.◌>>=◌ cpu regs pure X86.Machine.Prog.bind gpIf mayGpIf
+    raiseIf when Bits.msb Bits.bit X86.Std.BitVec.getLsbD X86.Std.BitVec.toNat ◌>>>◌
+    X86.Std.BitVec.ofNat
+same_root env r false ep = rw (cleared, high, too_low _ (wide env.cpu), ep) refl
+same_root env r true ep = rw (cleared, high, too_low _ (wide env.cpu), ep) refl
+
+same_cr4 : (env : Env) (r : Regs)
+    → CpuModel-has env.cpu Feature.xsave ≡ true
+    → CpuModel-has (CpuModel-asReported env.cpu) Feature.xsave ≡ true
+    → within env (ControlReg.writeCr4 (0x40620 # 64)) r ≡ within env (load_cr4 (0x40620 # 64)) r
+unfolding ControlReg.writeCr4 X86.Sem.Sem.◌>>=◌ cpu regs pure X86.Machine.Prog.bind gpIf mayGpIf
+    raiseIf when
+same_cr4 env r has reported =
+    rw (cr4_allowed env.cpu has, cr4_allowed (CpuModel-asReported env.cpu) reported) refl
+
+kept : 0x100 # 64 &&& ~~~ PagingMsr.Efer-unused ≡ 0x100 # 64
+unfolding X86.Proofs.Unfold.all
+kept = refl
+
+unused : (0x100 # 64 &&& PagingMsr.Efer-unused != 0 # 64) ≡ false
+unfolding X86.Proofs.Unfold.all
+unused = refl
+
+same_efer : (env : Env) (r : Regs)
+    → within env (PagingMsr.setEfer (0x100 # 64)) r ≡ within env (load_efer (0x100 # 64)) r
+unfolding PagingMsr.setEfer X86.Msr.Masks.dropUnused X86.Sem.Sem.◌>>=◌ cpu regs pure
+    X86.Machine.Prog.bind gpIf mayGpIf raiseIf when Sem.quirk X86.Sem.Fault.orStuck
+same_efer env r =
+    rw (kept, unused, efer_allowed env.cpu, efer_allowed (CpuModel-asReported env.cpu)) refl
+
+allowed_too : (allowed v : Bits 64)
+    → Bits.subsetOf (7 # 64) allowed ≡ true
+    → Bits.subsetOf v allowed ≡ among v allowed
+unfolding X86.Std.BitVec.toNat X86.Std.BitVec.ofNat
+allowed_too allowed v h = go (eqb (toNat v) 7) refl
+  where
+    is_seven : eqb (toNat v) 7 ≡ true → v ≡ 7 # 64
+    is_seven e = X86.Std.BitVec.ext v (7 # 64) ((eqb-eq-true_iff (toNat v) 7).0 e)
+
+    go : (b : Bool)
+        → eqb (toNat v) 7 ≡ b
+        → Bits.subsetOf v allowed ≡ cond b true (Bits.subsetOf v allowed)
+    go false e = refl
+    go true e = rw (is_seven e) h
+
+split_features : (env : Env) (r : Regs)
+    → within env (StateInstr.run StateInstr.xsetbv) r
+      ≡ within env
+          (load_features
+            (λ v. Bits.subsetOf v (CpuModel-reportedComponents env.cpu))
+            λ v. Bits.subsetOf v (CpuModel-userComponents env.cpu))
+          r
+unfolding StateInstr.run X86.Sem.Sem.◌>>=◌ cpu X86.Machine.Prog.bind
+split_features env r = refl
+
+same_features : (env : Env) (r : Regs)
+    → Bits.subsetOf (7 # 64) (CpuModel-reportedComponents env.cpu) ≡ true
+    → Bits.subsetOf (7 # 64) (CpuModel-userComponents env.cpu) ≡ true
+    → within env (StateInstr.run StateInstr.xsetbv) r
+      ≡ within env
+          (load_features
+            (λ v. among v (CpuModel-reportedComponents env.cpu))
+            λ v. among v (CpuModel-userComponents env.cpu))
+          r
+same_features env r reported works = split_features env r ∙ λ i.
+    within env
+      (load_features (λ v. allowed_too (CpuModel-reportedComponents env.cpu) v reported i)
+        λ v. allowed_too (CpuModel-userComponents env.cpu) v works i)
+      r
+
+-- What the stub needs a processor to support, and to say that it does.
+pub record Supports (c : CpuModel) : Type 0 where
+  pub saves : CpuModel-has c Feature.xsave ≡ true
+  pub says_so : CpuModel-reports c Feature.xsave ≡ true
+  pub reported : Bits.subsetOf (7 # 64) (CpuModel-reportedComponents c) ≡ true
+  pub works : Bits.subsetOf (7 # 64) (CpuModel-userComponents c) ≡ true
+
+-- A test of a number, and what it says when it passes.
+when_equal : {w : ℕ} (x v : Bits w) (n : ℕ) → toNat v ≡ n → eqb (toNat x) n ≡ true → x ≡ v
+unfolding X86.Std.BitVec.toNat
+when_equal x v n e t = X86.Std.BitVec.ext x v ((eqb-eq-true_iff (toNat x) n).0 t ∙ sym e)
+
+by_test : {A : Type 0} (b : Bool) (x y : A) → (b ≡ true → x ≡ y) → x ≡ cond b y x
+by_test true x y h = h refl
+by_test false x y h = refl
+
+root_number : toNat (0x101000 # 64) ≡ 0x101000
+unfolding X86.Proofs.Unfold.all
+root_number = refl
+
+cr4_number : toNat (0x40620 # 64) ≡ 0x40620
+unfolding X86.Proofs.Unfold.all
+cr4_number = refl
+
+efer_number : toNat (0x100 # 64) ≡ 0x100
+unfolding X86.Proofs.Unfold.all
+efer_number = refl
+
+efer_index : toNat (0xC0000080 # 32) ≡ 0xC0000080
+unfolding X86.Proofs.Unfold.all
+efer_index = refl
+
+is_present : (env : Env) (r : Regs)
+    → within env (Msr.write (Msr.ofIndex (0xC0000080 # 32)) (0x100 # 64)) r
+      ≡ within env (PagingMsr.setEfer (0x100 # 64)) r
+unfolding X86.Proofs.Unfold.all
+is_present env r = refl
+
+both_true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both_true a b h = grind
+
+same_control : (env : Env)
+    → Supports env.cpu
+    → (which : ControlReg) (value : Bits 64) (r : Regs)
+    → (own env).control which value r ≡ (fast env).control which value r
+unfolding SystemAccess-direct X86.Insn.System.ControlReg.write CpuModel-has CpuModel-reports
+    CpuModel-asReported
+same_control env ok ControlReg.cr0 value r = refl
+same_control env ok ControlReg.cr2 value r = refl
+same_control env ok ControlReg.cr8 value r = refl
+same_control env ok ControlReg.cr3 value r =
+    by_test (eqb (toNat value) 0x101000) (within env (ControlReg.writeCr3 value) r) _ λ t.
+      ap (λ v. within env (ControlReg.writeCr3 v) r)
+        (when_equal value (0x101000 # 64) 0x101000 root_number t)
+      ∙ same_root env r r.cr4.pcide refl
+same_control env ok ControlReg.cr4 value r =
+    by_test (eqb (toNat value) 0x40620) (within env (ControlReg.writeCr4 value) r) _ λ t.
+      ap (λ v. within env (ControlReg.writeCr4 v) r)
+        (when_equal value (0x40620 # 64) 0x40620 cr4_number t)
+      ∙ same_cr4 env r ok.saves ok.says_so
+
+same_specific : (env : Env) (index : Bits 32) (value : Bits 64) (r : Regs)
+    → (own env).model_specific index value r ≡ (fast env).model_specific index value r
+unfolding SystemAccess-direct
+same_specific env index value r =
+    by_test (eqb (toNat index) 0xC0000080 && eqb (toNat value) 0x100)
+      (within env (Msr.write (Msr.ofIndex index) value) r) _
+      λ t.
+        let (this, that) = both_true _ _ t in
+        (λ i.
+          within env
+            (Msr.write
+              (Msr.ofIndex (when_equal index (0xC0000080 # 32) 0xC0000080 efer_index this i))
+              (when_equal value (0x100 # 64) 0x100 efer_number that i))
+            r)
+        ∙ is_present env r
+        ∙ same_efer env r
+
+pub fast_same : (env : Env) → Supports env.cpu → own env ≡ fast env
+fast_same env ok = λ i. record {
+  control = λ which value r. same_control env ok which value r i;
+  model_specific = λ index value r. same_specific env index value r i;
+  features = λ r. same_features env r ok.reported ok.works i;
+  jump = (own env).jump;
+}
+
+-- The instruction set, with the check-free writes.
+abbrev pub fast_isa : CpuModel → Regs → Prog Regs
+fast_isa c r =
+    let env : Env = record { cpu = c; start = r } in
+    Prog.bind (cycle (fast env) env r) λ x. Prog.ret x.1
+
+pub is_fast : (c : CpuModel) (r : Regs)
+    → Supports c
+    → Regs-runsPlainly r ≡ true
+    → x86Isa c r EntryPoint.instruction ≡ fast_isa c r
+unfolding Sem.run
+is_fast c r ok plain =
+    let env : Env = record { cpu = c; start = r } in
+    let same : instructionCycle env r ≡ cycle (fast env) env r =
+      sym (own_cycle env r) ∙ ap (λ w. cycle w env r) (fast_same env ok) in
+    x86Isa_plain r plain c ∙ ap (λ p. Prog.bind p λ x. Prog.ret x.1) same

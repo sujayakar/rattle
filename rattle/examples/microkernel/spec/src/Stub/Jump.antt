@@ -1,0 +1,239 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The boot stub's last part: it sets rbx and rsp, loads the kernel's entry, and jumps there. Unlike
+-- the other parts, this can't all be evaluated. The target isn't known, and a jump checks it.
+
+from Microkernel.Stub.Cases use at
+from Microkernel.Stub.Checks use Fixed, cycle, fast, within
+from Microkernel.Stub.Evaluate use Claims, Hold, claim, for_bits, run
+from Microkernel.Stub.Good use hold_bits
+from Microkernel.Stub.Low use checked_low
+from Microkernel.Stub.Same use fast_isa
+from Microkernel.Stub.States use after_slot, at10, before_slot, calm, calm_apic, code, host, known
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+from X86.Base.Size use Size16Up
+use X86.Base.Table
+from X86.Config.Config use CpuModel, Vendor
+from X86.Init use ◌!=◌, ◌#◌, ◌<<<◌, ◌|||◌
+use X86.Insn.General.Branch
+from X86.Insn.General.Branch use Tracking-apply, jumpTo
+from X86.Insn.ReadWrite use RegMem-read, readGpr, readReg
+from X86.Machine.Memory use Fence
+use X86.Machine.Prog
+from X86.Machine.Prog use Prog
+from X86.Machine.Request use Req
+use X86.Proofs.Unfold
+use X86.Sem.Access
+from X86.Sem.ControlFlow use setTracker, waitUnlessSuppressed
+use X86.Sem.Registers
+use X86.Sem.Segmentation
+use X86.Sem.Sem
+from X86.Sem.Sem use Env, Sem
+use X86.Sem.Stack
+from X86.State.Apic use Apic
+from X86.State.Cet use Tracker, eqTracker
+from X86.State.Mode use Regs-cetControl
+from X86.State.Regs use Gpr, Regs, Seg
+from X86.State.Translation use AccessKind
+use X86.Std.BitVec
+from X86.Syntax.General use Branch, Tracking
+from X86.Syntax.Operand use Reg, RegMem
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub at11 : Regs → Regs
+at11 r = record (at10 r) { rip = 0x1000c4 # 64 }
+
+abbrev pub has : (g : Gpr) → Bits 64 → Regs → Apic → Claims → Claims
+has g v x a rest = claim (record x { rip = Table.get x.gpr g }, a) (record x { rip = v }, a) rest
+
+-- The stub loads its target from `slot`.
+abbrev pub loaded_from : (slot : ℕ → Bits 8) → Bits 64
+loaded_from slot =
+    let word = Bits.ofBytes 32 [ slot 0, slot 1, slot 2, slot 3 ] in
+    Bits.zext 64 (0 # 32 ||| (Bits.zext 32 word <<< (8 * 0)))
+
+-- ## The three moves
+
+abbrev pub are_set : (slot : ℕ → Bits 8) (a : Apic) → Regs → Claims
+are_set slot a x =
+    claim (at11 x, a) (x, a)
+      (has Gpr.rbx (0x400_0000 # 64) x a
+        (has Gpr.rsp (0x410_0000 # 64) x a (has Gpr.rbp (loaded_from slot) x a (some []))))
+
+abbrev Moves : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → List Bool
+    → Claims
+Moves v slot cpu r o a bits =
+    run calm calm_apic (known slot) a (fast_isa (host v cpu)) (are_set slot a) 3 o
+      (record (at10 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+moves : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 2 (Moves v slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+moves Vendor.amd slot cpu r o a = refl
+moves Vendor.intel slot cpu r o a = refl
+
+pub part10 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (run calm calm_apic (known slot) a (fast_isa (host v cpu)) (are_set slot a) 3 o (at10 r))
+part10 v slot cpu r o a =
+    hold_bits (Moves v slot cpu r o a) [ r.systemFlags.vif, r.systemFlags.vip ]
+      (moves v slot cpu r o a)
+
+-- ## The jump, given what the instruction itself does
+
+-- The cycle with `jump` in place of near branches.
+abbrev jumping : CpuModel → (jump : Branch → Fixed) → Regs → Prog Regs
+jumping c jump r =
+    let env : Env = record { cpu = c; start = r } in
+    Prog.bind (cycle (record (fast env) { jump = jump }) env r) λ x. Prog.ret x.1
+
+abbrev jumped : (target : Bits 64) → Branch → Fixed
+jumped target _ r =
+    Prog.ask (Req.fence Fence.discardRewritten) λ _. Prog.ret (tt, record r { rip = target })
+
+abbrev from_bits : Regs → List Bool → Regs
+from_bits r bits = record (at11 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 }
+
+abbrev Jumps :
+    (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    (jump : Branch → Fixed) (target : Bits 64)
+    → List Bool
+    → Claims
+Jumps v slot cpu r o a jump target bits =
+    let s = from_bits r bits in
+    run calm calm_apic (known slot) a (jumping (host v cpu) jump)
+      (λ x. claim (x, a) (record s { rip = target; systemFlags.rf = false }, a) (some [])) 1 o s
+
+jumps :
+    (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    (target : Bits 64)
+    → Hold (for_bits 2 (Jumps v slot cpu r o a (jumped target) target))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+jumps Vendor.amd slot cpu r o a target = refl
+jumps Vendor.intel slot cpu r o a target = refl
+
+abbrev the_jump : Branch
+the_jump = Branch.jmpIndirect Tracking.tracked Size16Up.b64 (RegMem.reg (Reg.low Gpr.rbp))
+
+-- The registers when the instruction starts.
+abbrev before_jump : Regs → (b0 b1 : Bool) → Regs
+before_jump r b0 b1 = record (at11 r) {
+  rip = 0x1000c6 # 64;
+  systemFlags.rf = false;
+  systemFlags.vif = b0;
+  systemFlags.vip = b1;
+}
+
+-- The cycle runs `jump` just once, on that.
+same_jump :
+    (v : Vendor) (b0 b1 : Bool) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ)
+    (a : Apic) (target : Bits 64) (jump : Branch → Fixed)
+    → Jumps v slot cpu r o a (λ _ _. jump the_jump (before_jump r b0 b1)) target [ b0, b1 ]
+      ≡ Jumps v slot cpu r o a jump target [ b0, b1 ]
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+same_jump Vendor.amd false false slot cpu r o a target jump = refl
+same_jump Vendor.amd false true slot cpu r o a target jump = refl
+same_jump Vendor.amd true false slot cpu r o a target jump = refl
+same_jump Vendor.amd true true slot cpu r o a target jump = refl
+same_jump Vendor.intel false false slot cpu r o a target jump = refl
+same_jump Vendor.intel false true slot cpu r o a target jump = refl
+same_jump Vendor.intel true false slot cpu r o a target jump = refl
+same_jump Vendor.intel true true slot cpu r o a target jump = refl
+
+-- ## The instruction itself
+
+-- `target` as the instruction reads it.
+abbrev pub landing : (target : Bits 64) → Bits 64
+landing target = Bits.zext 64 (Bits.zext 64 target)
+
+starts_at_zero :
+    (r : Regs) (b0 b1 : Bool) (v : Bits 64) → Segmentation.start (before_jump r b0 b1) Seg.cs v ≡ v
+unfolding X86.Proofs.Unfold.all
+starts_at_zero r b0 b1 v = X86.Std.BitVec.ext _ v (grind (X86.Std.BitVec.toNat_lt v))
+
+is_checked : (r : Regs) (b0 b1 : Bool) (v : Bits 64)
+    → let s = before_jump r b0 b1 in
+      Segmentation.linear s Seg.cs v 1 AccessKind.execute
+      ≡ Segmentation.checked s Seg.cs (Segmentation.start s Seg.cs v) 1
+unfolding X86.Proofs.Unfold.all
+is_checked r b0 b1 v = refl
+
+linear_low : (r : Regs) (b0 b1 : Bool) (v : Bits 64)
+    → toNat v < 0x1_0000_0000
+    → Segmentation.linear (before_jump r b0 b1) Seg.cs v 1 AccessKind.execute ≡ Prog.ret v
+linear_low r b0 b1 v l =
+    is_checked r b0 b1 v
+    ∙ ap (λ a. Segmentation.checked (before_jump r b0 b1) Seg.cs a 1) (starts_at_zero r b0 b1 v)
+    ∙ checked_low _ _ _ l
+
+does_nothing : (b : Bool) (m : Sem Unit) (env : Env) (r : Regs)
+    → m env r ≡ Prog.ret (tt, r)
+    → Sem.when b m env r ≡ Prog.ret (tt, r)
+unfolding Sem.when Sem.pure
+does_nothing true m env r e = e
+does_nothing false m env r e = refl
+
+abbrev at_target : Regs → (b0 b1 : Bool) (target : Bits 64) → Regs
+at_target r b0 b1 target = record (before_jump r b0 b1) { rip = target }
+
+is_untracked : (env : Env) (r : Regs) (b0 b1 : Bool) (target : Bits 64)
+    → setTracker Tracker.waiting env (at_target r b0 b1 target)
+      ≡ Prog.ret (tt, at_target r b0 b1 target)
+unfolding X86.Proofs.Unfold.all
+is_untracked env r b0 b1 target = refl
+
+no_wait : (env : Env) (r : Regs) (b0 b1 : Bool) (target : Bits 64)
+    → Tracking-apply Tracking.tracked env (at_target r b0 b1 target)
+      ≡ Prog.ret (tt, at_target r b0 b1 target)
+unfolding Tracking-apply waitUnlessSuppressed Sem.when Sem.◌>>=◌ Sem.regs Sem.pure
+    X86.Machine.Prog.bind
+no_wait env r b0 b1 target =
+    does_nothing ((Regs-cetControl (at_target r b0 b1 target)).tracker != Tracker.suppressed)
+      (setTracker Tracker.waiting) env (at_target r b0 b1 target) (is_untracked env r b0 b1 target)
+
+low_jump : (env : Env) (r : Regs) (b0 b1 : Bool)
+    → let s = before_jump r b0 b1 in
+      let target = landing (Table.get r.gpr Gpr.rbp) in
+      toNat target < 0x1_0000_0000 → within env (Branch.run the_jump) s ≡ jumped target the_jump s
+unfolding Branch.run jumpTo X86.Sem.Stack.jump X86.Sem.Stack.checkTarget Sem.void Sem.◌>>=◌
+    X86.Machine.Prog.bind Sem.regs Sem.pure X86.Sem.Access.linearAddress RegMem-read readReg readGpr
+    X86.Sem.Registers.gpr Sem.lift Sem.when X86.Sem.Access.fence Sem.ask Sem.modifyRegs
+    X86.Machine.Prog.request
+low_jump env r b0 b1 l = rw (linear_low r b0 b1 _ l) λ i.
+    Prog.ask (Req.fence Fence.discardRewritten)
+      λ _. no_wait env r b0 b1 (landing (Table.get r.gpr Gpr.rbp)) i
+
+-- ## Together
+
+abbrev pub has_jumped : (r : Regs) (a : Apic) → Regs → Claims
+has_jumped r a x =
+    claim (x, a)
+      (record (at11 r) { rip = landing (Table.get r.gpr Gpr.rbp); systemFlags.rf = false }, a)
+      (some [])
+
+pub part11 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → toNat (landing (Table.get r.gpr Gpr.rbp)) < 0x1_0000_0000
+    → Hold (run calm calm_apic (known slot) a (fast_isa (host v cpu)) (has_jumped r a) 1 o (at11 r))
+part11 v slot cpu r o a l =
+    let target = landing (Table.get r.gpr Gpr.rbp) in
+    let bits : List Bool = [ r.systemFlags.vif, r.systemFlags.vip ] in
+    let env : Env = record { cpu = host v cpu; start = at11 r } in
+    let go : Branch → Fixed = λ i. within env (Branch.run i) in
+    let same : (jump : Branch → Fixed)
+        → Jumps v slot cpu r o a
+            (λ _ _. jump the_jump (before_jump r r.systemFlags.vif r.systemFlags.vip)) target bits
+          ≡ Jumps v slot cpu r o a jump target bits =
+      same_jump v r.systemFlags.vif r.systemFlags.vip slot cpu r o a target in
+    subst Hold
+      (sym (same (jumped target))
+        ∙ ap (λ p. Jumps v slot cpu r o a (λ _ _. p) target bits)
+            (sym (low_jump env r r.systemFlags.vif r.systemFlags.vip l))
+        ∙ same go)
+      (hold_bits (Jumps v slot cpu r o a (jumped target) target) bits
+        (jumps v slot cpu r o a target))

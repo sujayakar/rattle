@@ -1,0 +1,188 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Which bits a word with optional flags has.
+
+from Prim.Native.Nat use bit_and, ℕ, ◌<◌, ◌^◌
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+from X86.Config.Config use CpuModel, CpuModel-has
+use X86.Config.Feature
+from X86.Config.Quirk use CpuModel-hasQuirk, Quirk
+from X86.Init use eqBits, !◌, ◌#◌, ◌&&◌, ◌|||◌
+use X86.Insn.System.ControlReg
+from X86.Msr.Masks use CpuModel-bitsFor
+use X86.Msr.PagingMsr
+use X86.Proofs.Unfold
+use X86.Std.BitVec
+use X86.Std.List
+from native.Bits use
+    bit_and-le_left, bit_not, bit_not-lt-two-pow, bit_not_of_lt, digit_laws,
+    eq_of_test_bit-eq_of_lt, test_bit
+from native.Bool use eq_of_all_below, eqb, ltb
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub digit : Bits 64 → ℕ → Bool
+digit x i = test_bit (toNat x) i
+
+digit_or : (x y : Bits 64) (i : ℕ) → i < 64 → digit x i ≡ true → digit (x ||| y) i ≡ true
+unfolding digit X86.Proofs.Unfold.all
+digit_or x y i small h = simp (digit_laws, h) grind
+
+digit_set_same : (x : Bits 64) (i : ℕ) → i < 64 → digit (Bits.setBit x i true) i ≡ true
+unfolding digit X86.Proofs.Unfold.all
+digit_set_same x i small = simp digit_laws grind
+
+digit_set_other : (x : Bits 64) (i j : ℕ) (b : Bool)
+    → i < 64
+    → j < 64
+    → eqb j i ≡ false
+    → digit (Bits.setBit x i b) j ≡ digit x j
+unfolding digit X86.Proofs.Unfold.all
+digit_set_other x i j b small small' differ = simp digit_laws grind
+
+digit_set : (x : Bits 64) (i j : ℕ) (b : Bool)
+    → ltb i 64 ≡ true
+    → j < 64
+    → digit (Bits.setBit x i b) j ≡ cond (eqb j i) b (digit x j)
+unfolding digit X86.Proofs.Unfold.all
+digit_set x i j b small small' = simp digit_laws grind
+
+-- What the last flag in a list says of bit `j`, if one does.
+abbrev pub said : (j : ℕ) → Bool → List (ℕ × Bool) → Bool
+said j b [] = b
+said j b ((i, c) ∷ rest) = said j (cond (eqb j i) c b) rest
+
+abbrev pub narrow : {A : Type 0} → List (ℕ × A) → Bool
+narrow [] = true
+narrow ((i, _) ∷ rest) = cond (ltb i 64) (narrow rest) false
+
+narrow_first : {A : Type 0} (i : ℕ) (a : A) (rest : List (ℕ × A))
+    → narrow ((i, a) ∷ rest) ≡ true
+    → (ltb i 64 ≡ true) × (narrow rest ≡ true)
+narrow_first i a rest h = grind
+
+digit_flags : (j : ℕ)
+    → j < 64
+    → (l : List (ℕ × Bool)) (x : Bits 64) → narrow l ≡ true
+    → digit (List.foldl (λ x p. Bits.setBit x p.0 p.1) x l) j ≡ said j (digit x j) l
+digit_flags j small [] x h = refl
+digit_flags j small ((i, c) ∷ rest) x h =
+    let (one, others) = narrow_first i c rest h in
+    digit_flags j small rest (Bits.setBit x i c) others
+    ∙ ap (λ b. said j b rest) (digit_set x i j c one small)
+
+-- The same for a list of features that `keep` picks from.
+abbrev pub picked : {A : Type 0} → (A → Bool) → (j : ℕ) → Bool → List (ℕ × A) → Bool
+picked keep j b [] = b
+picked keep j b ((i, a) ∷ rest) = picked keep j (cond (eqb j i) (cond (keep a) true b) b) rest
+
+chosen : {A : Type 0} (keep : A → Bool) → List (ℕ × A) → List (ℕ × Bool)
+chosen keep l = List.map (λ x. (x.0, true)) (List.filter (λ x. keep x.1) l)
+
+digit_picked : {A : Type 0} (keep : A → Bool) (j : ℕ)
+    → j < 64
+    → (l : List (ℕ × A)) (x : Bits 64) → narrow l ≡ true
+    → digit (List.foldl (λ x p. Bits.setBit x p.0 p.1) x (chosen keep l)) j
+      ≡ picked keep j (digit x j) l
+unfolding chosen
+digit_picked keep j small [] x h = refl
+digit_picked {A} keep j small ((i, a) ∷ rest) x h =
+    go (keep a) refl λ y. digit_picked keep j small rest y (narrow_first i a rest h).1
+  where
+    go : (b : Bool)
+        → keep a ≡ b
+        → ((y : Bits 64)
+            → digit (List.foldl (λ x p. Bits.setBit x p.0 p.1) y (chosen keep rest)) j
+              ≡ picked keep j (digit y j) rest)
+        → digit (List.foldl (λ x p. Bits.setBit x p.0 p.1) x (chosen keep ((i, a) ∷ rest))) j
+          ≡ picked keep j (digit x j) ((i, a) ∷ rest)
+    go false e later = rw e (later x ∙ ap (λ b. picked keep j b rest) grind)
+    go true e later = rw e (
+        later (Bits.setBit x i true)
+        ∙ ap (λ b. picked keep j b rest) (digit_set x i j true (narrow_first i a rest h).0 small))
+
+pub subset_by : (v y : Bits 64)
+    → ((i : ℕ) → i < 64 → digit v i ≡ true → digit y i ≡ true)
+    → Bits.subsetOf v y ≡ true
+unfolding digit X86.Proofs.Unfold.all
+subset_by v y h =
+    let small : toNat y < 2 ^ 64 = BitVec.toNat_lt y in
+    let none : bit_and (toNat v) (bit_not 64 (toNat y)) ≡ 0 =
+      eq_of_test_bit-eq_of_lt 64 _ 0
+        (omega (bit_and-le_left (toNat v) (bit_not 64 (toNat y)), BitVec.toNat_lt v)) omega
+        λ i l. simp digit_laws (grind (h i l)) in
+    rw (← bit_not_of_lt 64 (toNat y) small)
+      (rw (mod-eq_of_lt (bit_not-lt-two-pow 64 (toNat y)), none) refl)
+
+-- ## What the stub writes to CR4 and EFER
+
+set_in_cr4 :
+    (i : ℕ) → i < 64 → digit (0x40620 # 64) i ≡ true → (i ≡ 5) ⊎ (i ≡ 9) ⊎ (i ≡ 10) ⊎ (i ≡ 18)
+unfolding digit test_bit X86.Proofs.Unfold.all
+set_in_cr4 i l d =
+    let e : cond (digit (0x40620 # 64) i) 1 0
+        ≡ cond (eqb i 5 || eqb i 9 || eqb i 10 || eqb i 18) 1 0 =
+      eq_of_all_below 64 (λ i. cond (digit (0x40620 # 64) i) 1 0)
+        (λ i. cond (eqb i 5 || eqb i 9 || eqb i 10 || eqb i 18) 1 0) refl i l in
+    grind
+
+set_in_efer : (i : ℕ) → i < 64 → digit (0x100 # 64) i ≡ true → i ≡ 8
+unfolding digit test_bit X86.Proofs.Unfold.all
+set_in_efer i l d =
+    let e : cond (digit (0x100 # 64) i) 1 0 ≡ cond (eqb i 8) 1 0 =
+      eq_of_all_below 64 (λ i. cond (digit (0x100 # 64) i) 1 0) (λ i. cond (eqb i 8) 1 0) refl i
+        l in
+    grind
+
+digit_or_right : (x y : Bits 64) (i : ℕ) → i < 64 → digit y i ≡ true → digit (x ||| y) i ≡ true
+unfolding digit X86.Proofs.Unfold.all
+digit_or_right x y i small h = simp (digit_laws, h) grind
+
+flags4 : CpuModel → Bits 64
+flags4 c =
+    List.foldl (λ x p. Bits.setBit x p.0 p.1) (0 # 64)
+      (chosen (CpuModel-has c) ControlReg.Cr4-optional)
+
+-- PAE, OSFXSR, OSXMMEXCPT and OSXSAVE.
+pub cr4_allowed : (c : CpuModel)
+    → CpuModel-has c Feature.xsave ≡ true
+    → Bits.subsetOf (0x40620 # 64) (ControlReg.Cr4-implemented c) ≡ true
+unfolding ControlReg.Cr4-implemented Bits.ofFlags chosen flags4 ControlReg.Cr4-optional digit
+    test_bit X86.Proofs.Unfold.all
+cr4_allowed c ok =
+    subset_by (0x40620 # 64) ((0x7FF # 64) ||| flags4 c) λ i l d. go i (set_in_cr4 i l d)
+  where
+    go : (i : ℕ)
+        → (i ≡ 5) ⊎ (i ≡ 9) ⊎ (i ≡ 10) ⊎ (i ≡ 18)
+        → digit ((0x7FF # 64) ||| flags4 c) i ≡ true
+    go i (inl e) =
+        subst (λ i. digit ((0x7FF # 64) ||| flags4 c) i ≡ true) (sym e)
+          (digit_or (0x7FF # 64) (flags4 c) 5 omega refl)
+    go i (inr (inl e)) =
+        subst (λ i. digit ((0x7FF # 64) ||| flags4 c) i ≡ true) (sym e)
+          (digit_or (0x7FF # 64) (flags4 c) 9 omega refl)
+    go i (inr (inr (inl e))) =
+        subst (λ i. digit ((0x7FF # 64) ||| flags4 c) i ≡ true) (sym e)
+          (digit_or (0x7FF # 64) (flags4 c) 10 omega refl)
+    go i (inr (inr (inr e))) =
+        subst (λ i. digit ((0x7FF # 64) ||| flags4 c) i ≡ true) (sym e)
+          (digit_or_right (0x7FF # 64) (flags4 c) 18 omega (
+            digit_picked (CpuModel-has c) 18 omega ControlReg.Cr4-optional (0 # 64) refl
+            ∙ rw ok refl))
+
+-- LME.
+pub efer_allowed : (c : CpuModel) → Bits.subsetOf (0x100 # 64) (PagingMsr.Efer-implemented c) ≡ true
+unfolding PagingMsr.Efer-implemented PagingMsr.Efer-basic digit test_bit X86.Proofs.Unfold.all
+efer_allowed c =
+    let flags = CpuModel-bitsFor c PagingMsr.Efer-optional in
+    let odd = CpuModel-hasQuirk c Quirk.extendedEfer && ! CpuModel-has c Feature.noLongModeLimits in
+    subset_by (0x100 # 64) (Bits.setBit ((0x501 # 64) ||| flags) 13 odd) λ i l d.
+      subst (λ i. digit (Bits.setBit ((0x501 # 64) ||| flags) 13 odd) i ≡ true)
+        (sym (set_in_efer i l d))
+        (digit_set ((0x501 # 64) ||| flags) 13 8 odd refl omega
+          ∙ digit_or (0x501 # 64) flags 8 omega refl)

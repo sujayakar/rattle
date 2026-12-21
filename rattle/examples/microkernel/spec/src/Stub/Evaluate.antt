@@ -1,0 +1,116 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Runs code that reads memory but never writes it, on every choice the model leaves open.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from X86.Base.Address use Loc, PAddr
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+from X86.Machine.Memory use Fence
+from X86.Machine.Prog use Prog
+from X86.Machine.Request use Req
+from X86.State.Apic use Apic
+from X86.State.Regs use Regs
+from X86.State.Translation use Access, AccessKind, Privilege, TlbOp, Translation
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Pairs that have to be equal, or `none` where the code does something that isn't allowed.
+abbrev pub Claims : Type 0
+Claims = Option (List ((Regs × Apic) × (Regs × Apic)))
+
+abbrev pub claim : (Regs × Apic) → (Regs × Apic) → Claims → Claims
+claim a b none = none
+claim a b (some rest) = some ((a, b) ∷ rest)
+
+abbrev pub both : Claims → Claims → Claims
+both none _ = none
+both (some _) none = none
+both (some a) (some b) = some (a ++ b)
+
+abbrev pub each : (bound : ℕ) → (ℕ → Claims) → Claims
+each zero f = f 0
+each (suc bound) f = both (f (suc bound)) (each bound f)
+
+-- `f` of each list of `n` bits.
+abbrev pub for_bits : (n : ℕ) (f : List Bool → Claims) → Claims
+for_bits zero f = f []
+for_bits (suc n) f = both (for_bits n λ rest. f (false ∷ rest)) (for_bits n λ rest. f (true ∷ rest))
+
+abbrev pub Hold : Claims → Type 0
+Hold none = ⊥
+Hold (some claims) = map (λ x. x.0) claims ≡ map (λ x. x.1) claims
+
+abbrev pub is_harmless : TlbOp → Bool
+is_harmless (TlbOp.faulted _ _) = false
+is_harmless (TlbOp.addPdptes _) = false
+is_harmless (TlbOp.settle _) = false
+is_harmless _ = true
+
+abbrev pub is_plain : Access → Bool
+is_plain acc = elim acc.privilege [
+  | Privilege.user ↦ false
+  | _ ↦ elim acc.kind [ AccessKind.read ↦ true | AccessKind.execute ↦ true | _ ↦ false ]
+]
+
+mod _ (known : PAddr → Option (Bits 8)) where
+  abbrev pub known_all : Loc → Option (List (Bits 8))
+  known_all [] = some []
+  known_all (x ∷ rest) = elim (known x) [
+    | none ↦ none
+    | some byte ↦ elim (known_all rest) [ none ↦ none | some bytes ↦ some (byte ∷ bytes) ]
+  ]
+
+-- Paging stays on once it is.
+abbrev pub still : Regs → Regs → Regs
+still r x = record x { cr0.pg = r.cr0.pg || x.cr0.pg }
+
+-- `calm` and `calm_apic` overwrite what has to stay the same, at every save of registers.
+mod _ (calm : Regs → Regs) (calm_apic : Apic → Apic) (known : PAddr → Option (Bits 8))
+    (a : Apic) where
+  abbrev pub is_calm : (old new : Regs) → Claims → Claims
+  is_calm r x rest = claim (calm x, a) (x, a) (claim (still r x, a) (x, a) rest)
+
+  -- `o` gives the numbers that the model leaves open, in turn, and `r` is the saved registers.
+  abbrev pub tree : (o : ℕ → ℕ) (r : Regs) → Prog Regs → ((ℕ → ℕ) → Regs → Claims) → Claims
+  tree o r (Prog.ret x) rest = is_calm r x (rest o x)
+  tree o r (Prog.exit _) rest = none
+  tree o r (Prog.ask (Req.any bound) k) rest =
+      cond (ltb bound 64) (each bound λ i. tree o r (k i) rest)
+        (tree (λ i. o (suc i)) r (k (o 0)) rest)
+  tree o r (Prog.ask (Req.choice d) k) rest =
+      both (tree o r (k false) rest) (tree o r (k true) rest)
+  tree o r (Prog.ask (Req.translate la acc) k) rest =
+      cond (is_plain acc && leb 0x100000 (toNat la) && ltb (toNat la) 0x104000)
+        (tree o r (k (Translation.ok (toNat la))) rest) none
+  tree o r (Prog.ask (Req.fetch loc) k) rest = elim (known_all known loc) [
+    | none ↦ none
+    | some bytes ↦ tree o r (k (some bytes)) rest
+  ]
+  tree o r (Prog.ask (Req.load loc) k) rest = elim (known_all known loc) [
+    | none ↦ none
+    | some bytes ↦ tree o r (k (Bits.ofBytes (8 * length loc) bytes)) rest
+  ]
+  tree o r (Prog.ask (Req.persist f) k) rest = is_calm r (f r) (tree o (f r) (k tt) rest)
+  tree o r (Prog.ask (Req.changeTlb v) k) rest = cond (is_harmless v) (tree o r (k tt) rest) none
+  tree o r (Prog.ask (Req.fence (Fence.buffered _)) k) rest = none
+  tree o r (Prog.ask (Req.fence _) k) rest = tree o r (k tt) rest
+  tree o r (Prog.ask (Req.writeApic f) k) rest =
+      let b = calm_apic a in
+      claim (r, record (calm_apic (f b)) { timerPending = b.timerPending }) (r, f b)
+        (tree o r (k tt) rest)
+  tree o r (Prog.ask _ k) rest = none
+
+  -- What has to hold for `n` instructions to end in registers of which `last` holds.
+  abbrev pub run : (isa : Regs → Prog Regs) (last : Regs → Claims) (n : ℕ) → (ℕ → ℕ) → Regs → Claims
+  run isa last zero o r = last r
+  run isa last (suc n) o r = tree o r (isa r) (run isa last n)
+
+  -- `at` leaves alone what it says of the registers.
+  abbrev pub are : (at : Regs → Regs) → Regs → Claims
+  are at r = claim (at r, a) (r, a) (some [])

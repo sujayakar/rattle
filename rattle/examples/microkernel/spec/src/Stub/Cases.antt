@@ -1,0 +1,114 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The parts of the boot stub as claims to evaluate. Evaluation gets stuck on some bits of the
+-- registers and on some features, which differ between the parts. So each part takes those as
+-- `bits`, in place of what `r` and `cpu` have.
+
+from Microkernel.Stub.Evaluate use Claims, are, run
+from Microkernel.Stub.Same use fast_isa
+from Microkernel.Stub.States use
+    at0, at1, at10, at2, at3, at4, at5, at6, at7, at8, at9, calm, calm_apic, given, host, known
+from Prim.Native.Nat use suc, zero, ℕ
+from X86.Base.Bits use Bits
+from X86.Config.Config use CpuModel, Vendor
+use X86.Config.Feature
+from X86.State.Apic use Apic
+from X86.State.Regs use Regs
+from std.Bool use Bool, false
+from std.List use List, [], ◌∷◌
+
+-- Bit `n` of a list.
+abbrev pub at : List Bool → ℕ → Bool
+at [] n = false
+at (b ∷ _) zero = b
+at (_ ∷ rest) (suc n) = at rest n
+
+mod _ (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic) where
+  abbrev pub part0 : List Bool → Claims
+  part0 bits =
+      run calm calm_apic (known slot) a (fast_isa (host v (given Feature.lam (at bits 6) cpu)))
+        (are calm calm_apic (known slot) a at1) 3 o
+        (record (at0 r) {
+          cr4.de = at bits 0;
+          cr4.lass = at bits 1;
+          cr4.pae = at bits 2;
+          efer.uaie = at bits 3;
+          systemFlags.vif = at bits 4;
+          systemFlags.vip = at bits 5;
+        })
+
+  abbrev pub part1 : List Bool → Claims
+  part1 bits =
+      run calm calm_apic (known slot) a
+        (fast_isa (host v (given Feature.hypervisor (at bits 9) cpu)))
+        (are calm calm_apic (known slot) a at2) 2 o
+        (record (at1 r) {
+          cr4.de = at bits 0;
+          cr4.lass = at bits 1;
+          cr4.pae = at bits 2;
+          cr4.pge = at bits 3;
+          cr4.pse = at bits 4;
+          cr4.smep = at bits 5;
+          efer.uaie = at bits 6;
+          systemFlags.vif = at bits 7;
+          systemFlags.vip = at bits 8;
+        })
+
+  abbrev pub part2 : List Bool → Claims
+  part2 bits =
+      run calm calm_apic (known slot) a
+        (fast_isa (host v (given Feature.hypervisor (at bits 5) cpu)))
+        (are calm calm_apic (known slot) a at3) 4 o
+        (record (at2 r) {
+          efer.lme = at bits 0;
+          efer.nxe = at bits 1;
+          efer.uaie = at bits 2;
+          systemFlags.vif = at bits 3;
+          systemFlags.vip = at bits 4;
+        })
+
+  abbrev pub part3 : List Bool → Claims
+  part3 bits =
+      run calm calm_apic (known slot) a (fast_isa (host v cpu))
+        (are calm calm_apic (known slot) a at4) 4 o
+        (record (at3 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+  abbrev pub part4 : List Bool → Claims
+  part4 bits =
+      run calm calm_apic (known slot) a
+        (fast_isa (host v (given Feature.hypervisor (at bits 2) cpu)))
+        (are calm calm_apic (known slot) a at5) 2 o
+        (record (at4 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+  abbrev pub part5 : List Bool → Claims
+  part5 bits =
+      run calm calm_apic (known slot) a (fast_isa (host v (given Feature.la57 (at bits 2) cpu)))
+        (are calm calm_apic (known slot) a at6) 3 o
+        (record (at5 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+  abbrev pub part6 : List Bool → Claims
+  part6 bits =
+      run calm calm_apic (known slot) a
+        (fast_isa (host v (given Feature.nullSelectorClearsBase (at bits 2) cpu)))
+        (are calm calm_apic (known slot) a at7) 7 o
+        (record (at6 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+  abbrev pub part7 : List Bool → Claims
+  part7 bits =
+      run calm calm_apic (known slot) a (fast_isa (host v (given Feature.la57 (at bits 2) cpu)))
+        (are calm calm_apic (known slot) a at8) 1 o
+        (record (at7 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+  abbrev pub part8 : List Bool → Claims
+  part8 bits =
+      run calm calm_apic (known slot) a (fast_isa (host v cpu))
+        (are calm calm_apic (known slot) a at9) 4 o
+        (record (at8 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })
+
+  abbrev pub part9 : List Bool → Claims
+  part9 bits =
+      run calm calm_apic (known slot) a
+        (fast_isa (host v (given Feature.misalignedSse (at bits 2) cpu)))
+        (are calm calm_apic (known slot) a at10) 1 o
+        (record (at9 r) { systemFlags.vif = at bits 0; systemFlags.vip = at bits 1 })

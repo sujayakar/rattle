@@ -1,0 +1,48 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A near jump to an address below 4 GiB.
+
+from Prim.Native.Nat use ℕ, ◌/◌, ◌<◌
+from X86.Base.Address use canonicalAt
+from X86.Base.Bits use Bits, toNat
+from X86.Init use addBits, if◌then◌else◌, ◌#◌, ◌+◌, ◌>>>◌
+from X86.Machine.Prog use Prog
+use X86.Sem.Segmentation
+from X86.State.Control use Cr4-linearBits
+from X86.State.Regs use Regs, Seg
+use X86.Std.BitVec
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+
+small : (n d : ℕ) → n < d → n / d ≡ 0
+small n d l = grind
+
+at_47 : (la : Bits 64) → toNat la < 0x100000000 → la >>> 47 ≡ 0 # 64
+unfolding X86.Std.BitVec.◌>>>◌ X86.Std.BitVec.ofNat X86.Std.BitVec.toNat
+at_47 la l =
+    X86.Std.BitVec.ext (la >>> 47) (0 # 64) (rw (small (toNat la) 0x800000000000 omega) refl)
+
+at_56 : (la : Bits 64) → toNat la < 0x100000000 → la >>> 56 ≡ 0 # 64
+unfolding X86.Std.BitVec.◌>>>◌ X86.Std.BitVec.ofNat X86.Std.BitVec.toNat
+at_56 la l =
+    X86.Std.BitVec.ext (la >>> 56) (0 # 64) (rw (small (toNat la) 0x100000000000000 omega) refl)
+
+canonical_low :
+    (r : Regs) (la : Bits 64) → toNat la < 0x100000000 → Segmentation.canonical r la ≡ true
+unfolding Segmentation.canonical Cr4-linearBits X86.Std.BitVec.ofNat X86.Std.BitVec.toNat
+canonical_low r la l = go r.cr4.la57
+  where
+    go : (wide : Bool) → canonicalAt (if wide then 57 else 48) la ≡ true
+    go true = rw (at_56 la l) refl
+    go false = rw (at_47 la l) refl
+
+same_end : (la : Bits 64) → la + 0 # 64 ≡ la
+unfolding X86.Std.BitVec.add X86.Std.BitVec.ofNat X86.Std.BitVec.toNat
+same_end la = X86.Std.BitVec.ext (la + 0 # 64) la (grind (X86.Std.BitVec.toNat_lt la))
+
+pub checked_low : (r : Regs) (seg : Seg) (la : Bits 64)
+    → toNat la < 0x100000000
+    → Segmentation.checked r seg la 1 ≡ Prog.ret la
+unfolding Segmentation.checked Segmentation.canonicalRange
+checked_low r seg la l = rw (same_end la, canonical_low r la l) refl

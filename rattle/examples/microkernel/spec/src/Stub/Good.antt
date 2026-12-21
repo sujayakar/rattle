@@ -1,0 +1,277 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the claims of `Evaluate` say about a computation, whatever the machine answers.
+
+from Microkernel.Stub.Evaluate use
+    Claims, Hold, both, claim, each, for_bits, is_calm, is_harmless, is_plain, known_all, run,
+    still, tree
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌≤◌
+from X86.Base.Address use Loc, PAddr
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+from X86.Machine.Memory use Fence
+from X86.Machine.Prog use Prog
+from X86.Machine.Request use Req
+from X86.Proofs.Basics use by_cases
+from X86.State.Apic use Apic, idle
+from X86.State.Regs use Regs
+from X86.State.Translation use Translation
+from native.Bool use leb, leb-eq-true_iff, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+Pair : Type 0
+Pair = Regs × Apic
+
+first_or : {A : Type 0} → A → List A → A
+first_or a [] = a
+first_or a (x ∷ _) = x
+
+drop_first : {A : Type 0} → List A → List A
+drop_first [] = []
+drop_first (_ ∷ rest) = rest
+
+pub hold_claim : (x y : Regs × Apic) (rest : Claims) → Hold (claim x y rest) → (x ≡ y) × Hold rest
+unfolding first_or drop_first
+hold_claim x y none h = absurd h
+hold_claim x y (some rest) h = (ap (first_or x) h, ap drop_first h)
+
+hold_both : (a b : Claims) → Hold (both a b) → Hold a × Hold b
+hold_both none b h = absurd h
+hold_both (some a) none h = absurd h
+hold_both (some a) (some b) h = go a h
+  where
+    go : (a : List ((Regs × Apic) × (Regs × Apic)))
+        → Hold (some (a ++ b))
+        → Hold (some a) × Hold (some b)
+    go [] h = (refl, h)
+    go ((x, y) ∷ a) h =
+        let (e, later) = hold_claim x y (some (a ++ b)) h in
+        let (this, that) = go a later in (λ i. e i ∷ this i, that)
+
+pub hold_bits :
+    (f : List Bool → Claims) (bits : List Bool) → Hold (for_bits (length bits) f) → Hold (f bits)
+hold_bits f [] h = h
+hold_bits f (false ∷ rest) h = hold_bits (λ rest. f (false ∷ rest)) rest (hold_both _ _ h).0
+hold_bits f (true ∷ rest) h = hold_bits (λ rest. f (true ∷ rest)) rest (hold_both _ _ h).1
+
+hold_each : (bound : ℕ) (f : ℕ → Claims) → Hold (each bound f) → (i : ℕ) → i ≤ bound → Hold (f i)
+hold_each zero f h i l = let e : 0 ≡ i = omega in subst (λ i. Hold (f i)) e h
+hold_each (suc bound) f h i l =
+    by_cases (leb i bound)
+      (λ e.
+        hold_each bound f (hold_both (f (suc bound)) (each bound f) h).1 i
+          ((leb-eq-true_iff i bound).0 e))
+      λ e.
+        let last : suc bound ≡ i = grind (leb-eq-true_iff i bound) in
+        subst (λ i. Hold (f i)) last (hold_both (f (suc bound)) (each bound f) h).0
+
+hold_cond : (b : Bool) (c : Claims) → Hold (cond b c none) → (b ≡ true) × Hold c
+hold_cond true c h = (refl, h)
+hold_cond false c h = absurd h
+
+-- As `◌+◌`, but it computes on its first argument.
+abbrev pub plus : ℕ → ℕ → ℕ
+plus zero m = m
+plus (suc n) m = suc (plus n m)
+
+-- `rest` is what is claimed of the registers that the computation ends in.
+mod _ (calm : Regs → Regs) (calm_apic : Apic → Apic) (known : PAddr → Option (Bits 8)) where
+  -- What saving registers keeps.
+  abbrev pub Next : (old new : Regs) → Type 0
+  Next r x = (calm x ≡ x) × (still r x ≡ x)
+
+  -- However the machine answers, the computation does nothing that `Evaluate` doesn't cover, and
+  -- ends in registers of which `Q` holds. `r` is the saved registers.
+  abbrev pub Good : (Q : Regs → Type 0) (r : Regs) → Prog Regs → Type 0
+  Good Q r (Prog.ret x) = Next r x × Q x
+  Good Q r (Prog.exit _) = ⊥
+  Good Q r (Prog.ask (Req.any bound) k) = (i : ℕ) → i ≤ bound → Good Q r (k i)
+  Good Q r (Prog.ask (Req.choice d) k) = (b : Bool) → Good Q r (k b)
+  Good Q r (Prog.ask (Req.translate la acc) k) =
+      ((is_plain acc && leb 0x100000 (toNat la) && ltb (toNat la) 0x104000) ≡ true)
+      × Good Q r (k (Translation.ok (toNat la)))
+  Good Q r (Prog.ask (Req.fetch loc) k) =
+      (bytes : List (Bits 8)) × (known_all known loc ≡ some bytes) × Good Q r (k (some bytes))
+  Good Q r (Prog.ask (Req.load loc) k) =
+      (bytes : List (Bits 8)) × (known_all known loc ≡ some bytes)
+      × Good Q r (k (Bits.ofBytes (8 * length loc) bytes))
+  Good Q r (Prog.ask (Req.persist f) k) = Next r (f r) × Good Q (f r) (k tt)
+  Good Q r (Prog.ask (Req.changeTlb v) k) = (is_harmless v ≡ true) × Good Q r (k tt)
+  Good Q r (Prog.ask (Req.fence (Fence.buffered _)) k) = ⊥
+  Good Q r (Prog.ask (Req.fence Fence.lfence) k) = Good Q r (k tt)
+  Good Q r (Prog.ask (Req.fence Fence.drain) k) = Good Q r (k tt)
+  Good Q r (Prog.ask (Req.fence Fence.discardPrefetch) k) = Good Q r (k tt)
+  Good Q r (Prog.ask (Req.fence Fence.discardRewritten) k) = Good Q r (k tt)
+  Good Q r (Prog.ask (Req.writeApic f) k) =
+      ((a : Apic)
+        → record (calm_apic (f (calm_apic a))) { timerPending = (calm_apic a).timerPending }
+          ≡ f (calm_apic a))
+      × Good Q r (k tt)
+  Good Q r (Prog.ask _ k) = ⊥
+
+  pub good_map : (Q R : Regs → Type 0)
+      → ((x : Regs) → Q x → R x)
+      → (p : Prog Regs) (r : Regs) → Good Q r p
+      → Good R r p
+  good_map Q R f (Prog.ret x) r (n, q) = (n, f x q)
+  good_map Q R f (Prog.exit _) r h = h
+  good_map Q R f (Prog.ask (Req.any bound) k) r h = λ i l. good_map Q R f (k i) r (h i l)
+  good_map Q R f (Prog.ask (Req.choice d) k) r h = λ b. good_map Q R f (k b) r (h b)
+  good_map Q R f (Prog.ask (Req.translate la acc) k) r (t, h) = (t, good_map Q R f (k _) r h)
+  good_map Q R f (Prog.ask (Req.fetch loc) k) r (bytes, e, h) = (bytes, e, good_map Q R f (k _) r h)
+  good_map Q R f (Prog.ask (Req.load loc) k) r (bytes, e, h) = (bytes, e, good_map Q R f (k _) r h)
+  good_map Q R f (Prog.ask (Req.persist g) k) r (n, h) = (n, good_map Q R f (k tt) (g r) h)
+  good_map Q R f (Prog.ask (Req.changeTlb v) k) r (t, h) = (t, good_map Q R f (k tt) r h)
+  good_map Q R f (Prog.ask (Req.fence (Fence.buffered _)) k) r h = h
+  good_map Q R f (Prog.ask (Req.fence Fence.lfence) k) r h = good_map Q R f (k tt) r h
+  good_map Q R f (Prog.ask (Req.fence Fence.drain) k) r h = good_map Q R f (k tt) r h
+  good_map Q R f (Prog.ask (Req.fence Fence.discardPrefetch) k) r h = good_map Q R f (k tt) r h
+  good_map Q R f (Prog.ask (Req.fence Fence.discardRewritten) k) r h = good_map Q R f (k tt) r h
+  good_map Q R f (Prog.ask (Req.writeApic g) k) r (t, h) = (t, good_map Q R f (k tt) r h)
+  good_map Q R f (Prog.ask (Req.translatePhysical _ _) k) r h = h
+  good_map Q R f (Prog.ask (Req.store _ _) k) r h = h
+  good_map Q R f (Prog.ask (Req.rmw _ _ _) k) r h = h
+  good_map Q R f (Prog.ask Req.readApic k) r h = h
+  good_map Q R f (Prog.ask (Req.platform _) k) r h = h
+  good_map Q R f (Prog.ask (Req.virt _) k) r h = h
+
+  put : ℕ → (ℕ → ℕ) → ℕ → ℕ
+  put v o zero = v
+  put v o (suc i) = o i
+
+  -- All that `tree` claims, for each controller and each choice of numbers.
+  abbrev Claimed : (r : Regs) → Prog Regs → (Apic → (ℕ → ℕ) → Regs → Claims) → Type 0
+  Claimed r p rest = (a : Apic) (o : ℕ → ℕ) → Hold (tree calm calm_apic known a o r p (rest a))
+
+  next : (r x : Regs) (rest : Claims) → Hold (is_calm calm calm_apic known idle r x rest) → Next r x
+  next r x rest h =
+      let (e, more) = hold_claim _ _ _ h in
+      let (f, _) = hold_claim _ _ _ more in (ap (λ p. p.0) e, ap (λ p. p.0) f)
+
+  after : (r x : Regs) (rest : Claims) (a : Apic)
+      → Hold (is_calm calm calm_apic known a r x rest)
+      → Hold rest
+  after r x rest a h = (hold_claim _ _ _ (hold_claim _ _ _ h).1).1
+
+  choose : (bound : ℕ) (r : Regs) (k : ℕ → Prog Regs) (rest : Apic → (ℕ → ℕ) → Regs → Claims)
+      → Claimed r (Prog.ask (Req.any bound) k) rest
+      → (i : ℕ) → i ≤ bound
+      → Claimed r (k i) rest
+  unfolding put
+  choose bound r k rest h i l a o =
+      by_cases (ltb bound 64)
+        (λ e.
+          hold_each bound _
+            (subst
+              (λ b. Hold (
+                cond b (each bound λ i. tree calm calm_apic known a o r (k i) (rest a))
+                  (tree calm calm_apic known a (λ i. o (suc i)) r (k (o 0)) (rest a))))
+              e (h a o))
+            i l)
+        λ e.
+          subst
+            (λ b. Hold (
+              cond b (each bound λ j. tree calm calm_apic known a (put i o) r (k j) (rest a))
+                (tree calm calm_apic known a o r (k i) (rest a))))
+            e (h a (put i o))
+
+  look_up : (loc : Loc) (f : List (Bits 8) → Claims) (e : Option (List (Bits 8)))
+      → Hold (elim e [ none ↦ none | some bytes ↦ f bytes ])
+      → (bytes : List (Bits 8)) × (e ≡ some bytes)
+  look_up loc f none h = absurd h
+  look_up loc f (some bytes) h = (bytes, refl)
+
+  pub is_good : (Q : Regs → Type 0) (rest : Apic → (ℕ → ℕ) → Regs → Claims)
+      → ((x : Regs) → calm x ≡ x → ((a : Apic) (o : ℕ → ℕ) → Hold (rest a o x)) → Q x)
+      → (p : Prog Regs) (r : Regs) → Claimed r p rest
+      → Good Q r p
+  is_good Q rest end (Prog.ret x) r h =
+      let e = next r x _ (h idle λ i. i) in (e, end x e.0 λ a o. after r x _ a (h a o))
+  is_good Q rest end (Prog.exit _) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask (Req.any bound) k) r h =
+      λ i l. is_good Q rest end (k i) r (choose bound r k rest h i l)
+  is_good Q rest end (Prog.ask (Req.choice d) k) r h = λ b. is_good Q rest end (k b) r (pick b)
+    where
+      pick : (b : Bool) → Claimed r (k b) rest
+      pick false a o = (hold_both _ _ (h a o)).0
+      pick true a o = (hold_both _ _ (h a o)).1
+  is_good Q rest end (Prog.ask (Req.translate la acc) k) r h = ((hold_cond _ _ (h idle λ i. i)).0,
+      is_good Q rest end (k _) r λ a o. (hold_cond _ _ (h a o)).1)
+  is_good Q rest end (Prog.ask (Req.fetch loc) k) r h =
+      let (bytes, e) = look_up loc _ _ (h idle λ i. i) in
+      (bytes, e,
+        is_good Q rest end (k (some bytes)) r λ a o.
+          subst
+            (λ found. Hold (elim found [
+              | none ↦ none
+              | some bytes ↦ tree calm calm_apic known a o r (k (some bytes)) (rest a)
+            ]))
+            e (h a o))
+  is_good Q rest end (Prog.ask (Req.load loc) k) r h =
+      let (bytes, e) = look_up loc _ _ (h idle λ i. i) in
+      (bytes, e,
+        is_good Q rest end (k _) r λ a o.
+          subst
+            (λ found. Hold (elim found [
+              | none ↦ none
+              | some bytes ↦
+                  tree calm calm_apic known a o r (k (Bits.ofBytes (8 * length loc) bytes)) (rest a)
+            ]))
+            e (h a o))
+  is_good Q rest end (Prog.ask (Req.persist f) k) r h = (next r (f r) _ (h idle λ i. i),
+      is_good Q rest end (k tt) (f r) λ a o. after r (f r) _ a (h a o))
+  is_good Q rest end (Prog.ask (Req.changeTlb v) k) r h = ((hold_cond _ _ (h idle λ i. i)).0,
+      is_good Q rest end (k tt) r λ a o. (hold_cond _ _ (h a o)).1)
+  is_good Q rest end (Prog.ask (Req.fence (Fence.buffered _)) k) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask (Req.fence Fence.lfence) k) r h = is_good Q rest end (k tt) r h
+  is_good Q rest end (Prog.ask (Req.fence Fence.drain) k) r h = is_good Q rest end (k tt) r h
+  is_good Q rest end (Prog.ask (Req.fence Fence.discardPrefetch) k) r h =
+      is_good Q rest end (k tt) r h
+  is_good Q rest end (Prog.ask (Req.fence Fence.discardRewritten) k) r h =
+      is_good Q rest end (k tt) r h
+  is_good Q rest end (Prog.ask (Req.writeApic f) k) r h =
+      (λ a. ap (λ p. p.1) (hold_claim _ _ _ (h a λ i. i)).0,
+        is_good Q rest end (k tt) r λ a o. (hold_claim _ _ _ (h a o)).1)
+  is_good Q rest end (Prog.ask (Req.translatePhysical _ _) k) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask (Req.store _ _) k) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask (Req.rmw _ _ _) k) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask Req.readApic k) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask (Req.platform _) k) r h = h idle λ i. i
+  is_good Q rest end (Prog.ask (Req.virt _) k) r h = h idle λ i. i
+
+  -- ## Several instructions
+
+  mod _ (isa : Regs → Prog Regs) where
+    -- `Q` holds after `n` instructions, each of them good.
+    abbrev pub Later : (Q : Regs → Type 0) (n : ℕ) → Regs → Type 0
+    Later Q zero r = Q r
+    Later Q (suc n) r = Good (Later Q n) r (isa r)
+
+    pub later_map : (Q R : Regs → Type 0)
+        → ((x : Regs) → Q x → R x)
+        → (n : ℕ) (r : Regs) → Later Q n r
+        → Later R n r
+    later_map Q R f zero r h = f r h
+    later_map Q R f (suc n) r h = good_map (Later Q n) (Later R n) (later_map Q R f n) (isa r) r h
+
+    pub later_join :
+        (Q : Regs → Type 0) (n m : ℕ) (r : Regs) → Later (Later Q m) n r → Later Q (plus n m) r
+    later_join Q zero m r h = h
+    later_join Q (suc n) m r h =
+        good_map (Later (Later Q m) n) (Later Q (plus n m)) (later_join Q n m) (isa r) r h
+
+    -- What `run` claims of an equal instruction set.
+    pub is_later : (fast : Regs → Prog Regs)
+        → ((r : Regs) → calm r ≡ r → isa r ≡ fast r)
+        → (last : Apic → Regs → Claims) (n : ℕ) (r : Regs) → calm r ≡ r
+        → ((a : Apic) (o : ℕ → ℕ) → Hold (run calm calm_apic known a fast (last a) n o r))
+        → Later (λ x. (calm x ≡ x) × ((a : Apic) → Hold (last a x))) n r
+    is_later fast same last zero r e h = (e, λ a. h a λ i. i)
+    is_later fast same last (suc n) r e h = subst (Good (Later _ n) r) (sym (same r e)) (
+        is_good (Later _ n) (λ a o x. run calm calm_apic known a fast (last a) n o x)
+          (is_later fast same last n) (fast r) r h)

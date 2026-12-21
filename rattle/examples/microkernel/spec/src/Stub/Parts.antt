@@ -1,0 +1,325 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The runs of the boot stub's parts, on any processor and from any registers that fit.
+
+use Microkernel.Stub.Amd
+use Microkernel.Stub.Cases
+from Microkernel.Stub.Evaluate use Hold, are, for_bits, run
+from Microkernel.Stub.Good use hold_bits
+use Microkernel.Stub.Intel
+from Microkernel.Stub.Same use fast_isa
+from Microkernel.Stub.States use
+    at0, at1, at10, at2, at3, at4, at5, at6, at7, at8, at9, calm, calm_apic, given, host, known
+from Prim.Native.Nat use ℕ
+from X86.Base.Bits use Bits
+from X86.Config.Config use CpuModel, Vendor
+use X86.Config.Feature
+from X86.Config.Feature use Feature, eqFeature
+from X86.Init use ◌==◌
+from X86.Proofs.Basics use eq_of_beq
+from X86.State.Apic use Apic
+from X86.State.Regs use Regs
+use X86.Std.List
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+given_same : (feature f : Feature) (g : Feature → Bool)
+    → cond (List.contains [ feature ] f) (g feature) (g f) ≡ g f
+given_same feature f g = go (f == feature) refl
+  where
+    go : (b : Bool) → (f == feature) ≡ b → cond (b || false) (g feature) (g f) ≡ g f
+    go true e = ap g (sym (eq_of_beq f feature e))
+    go false e = refl
+
+given_own : (feature : Feature) (cpu : CpuModel) → given feature (cpu.features feature) cpu ≡ cpu
+given_own feature cpu = λ i. record cpu { features = λ f. given_same feature f cpu.features i }
+
+case0 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part0 v slot cpu r o a [ (at0 r).cr4.de, (at0 r).cr4.lass, (at0 r).cr4.pae,
+          (at0 r).efer.uaie, (at0 r).systemFlags.vif, (at0 r).systemFlags.vip,
+          cpu.features Feature.lam ])
+case0 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part0 Vendor.amd slot cpu r o a) [ (at0 r).cr4.de, (at0 r).cr4.lass,
+        (at0 r).cr4.pae, (at0 r).efer.uaie, (at0 r).systemFlags.vif, (at0 r).systemFlags.vip,
+        cpu.features Feature.lam ]
+      (Amd.run0 slot cpu r o a)
+case0 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part0 Vendor.intel slot cpu r o a) [ (at0 r).cr4.de, (at0 r).cr4.lass,
+        (at0 r).cr4.pae, (at0 r).efer.uaie, (at0 r).systemFlags.vif, (at0 r).systemFlags.vip,
+        cpu.features Feature.lam ]
+      (Intel.run0 slot cpu r o a)
+
+pub part0 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at1)
+          3 o
+          (at0 r))
+part0 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at1) 3 o (at0 r)))
+      (given_own Feature.lam cpu) (case0 v slot cpu r o a)
+
+intel1 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic) (b0 b1 : Bool)
+    → Hold (for_bits 8 λ rest. Cases.part1 Vendor.intel slot cpu r o a (b0 ∷ b1 ∷ rest))
+intel1 slot cpu r o a false false = Intel.run1_ff slot cpu r o a
+intel1 slot cpu r o a false true = Intel.run1_ft slot cpu r o a
+intel1 slot cpu r o a true false = Intel.run1_tf slot cpu r o a
+intel1 slot cpu r o a true true = Intel.run1_tt slot cpu r o a
+
+case1 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part1 v slot cpu r o a [ (at1 r).cr4.de, (at1 r).cr4.lass, (at1 r).cr4.pae,
+          (at1 r).cr4.pge, (at1 r).cr4.pse, (at1 r).cr4.smep, (at1 r).efer.uaie,
+          (at1 r).systemFlags.vif, (at1 r).systemFlags.vip, cpu.features Feature.hypervisor ])
+case1 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part1 Vendor.amd slot cpu r o a) [ (at1 r).cr4.de, (at1 r).cr4.lass,
+        (at1 r).cr4.pae, (at1 r).cr4.pge, (at1 r).cr4.pse, (at1 r).cr4.smep, (at1 r).efer.uaie,
+        (at1 r).systemFlags.vif, (at1 r).systemFlags.vip, cpu.features Feature.hypervisor ]
+      (Amd.run1 slot cpu r o a)
+case1 Vendor.intel slot cpu r o a =
+    hold_bits
+      (λ rest. Cases.part1 Vendor.intel slot cpu r o a ((at1 r).cr4.de ∷ (at1 r).cr4.lass ∷ rest))
+      [ (at1 r).cr4.pae, (at1 r).cr4.pge, (at1 r).cr4.pse, (at1 r).cr4.smep, (at1 r).efer.uaie,
+        (at1 r).systemFlags.vif, (at1 r).systemFlags.vip, cpu.features Feature.hypervisor ]
+      (intel1 slot cpu r o a ((at1 r).cr4.de) ((at1 r).cr4.lass))
+
+pub part1 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at2)
+          2 o
+          (at1 r))
+part1 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at2) 2 o (at1 r)))
+      (given_own Feature.hypervisor cpu) (case1 v slot cpu r o a)
+
+case2 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part2 v slot cpu r o a [ (at2 r).efer.lme, (at2 r).efer.nxe, (at2 r).efer.uaie,
+          (at2 r).systemFlags.vif, (at2 r).systemFlags.vip, cpu.features Feature.hypervisor ])
+case2 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part2 Vendor.amd slot cpu r o a) [ (at2 r).efer.lme, (at2 r).efer.nxe,
+        (at2 r).efer.uaie, (at2 r).systemFlags.vif, (at2 r).systemFlags.vip,
+        cpu.features Feature.hypervisor ]
+      (Amd.run2 slot cpu r o a)
+case2 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part2 Vendor.intel slot cpu r o a) [ (at2 r).efer.lme, (at2 r).efer.nxe,
+        (at2 r).efer.uaie, (at2 r).systemFlags.vif, (at2 r).systemFlags.vip,
+        cpu.features Feature.hypervisor ]
+      (Intel.run2 slot cpu r o a)
+
+pub part2 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at3)
+          4 o
+          (at2 r))
+part2 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at3) 4 o (at2 r)))
+      (given_own Feature.hypervisor cpu) (case2 v slot cpu r o a)
+
+case3 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (Cases.part3 v slot cpu r o a [ (at3 r).systemFlags.vif, (at3 r).systemFlags.vip ])
+case3 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part3 Vendor.amd slot cpu r o a)
+      [ (at3 r).systemFlags.vif, (at3 r).systemFlags.vip ] (Amd.run3 slot cpu r o a)
+case3 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part3 Vendor.intel slot cpu r o a)
+      [ (at3 r).systemFlags.vif, (at3 r).systemFlags.vip ] (Intel.run3 slot cpu r o a)
+
+pub part3 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at4)
+          4 o
+          (at3 r))
+part3 v slot cpu r o a = case3 v slot cpu r o a
+
+case4 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part4 v slot cpu r o a
+          [ (at4 r).systemFlags.vif, (at4 r).systemFlags.vip, cpu.features Feature.hypervisor ])
+case4 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part4 Vendor.amd slot cpu r o a)
+      [ (at4 r).systemFlags.vif, (at4 r).systemFlags.vip, cpu.features Feature.hypervisor ]
+      (Amd.run4 slot cpu r o a)
+case4 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part4 Vendor.intel slot cpu r o a)
+      [ (at4 r).systemFlags.vif, (at4 r).systemFlags.vip, cpu.features Feature.hypervisor ]
+      (Intel.run4 slot cpu r o a)
+
+pub part4 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at5)
+          2 o
+          (at4 r))
+part4 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at5) 2 o (at4 r)))
+      (given_own Feature.hypervisor cpu) (case4 v slot cpu r o a)
+
+case5 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part5 v slot cpu r o a
+          [ (at5 r).systemFlags.vif, (at5 r).systemFlags.vip, cpu.features Feature.la57 ])
+case5 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part5 Vendor.amd slot cpu r o a)
+      [ (at5 r).systemFlags.vif, (at5 r).systemFlags.vip, cpu.features Feature.la57 ]
+      (Amd.run5 slot cpu r o a)
+case5 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part5 Vendor.intel slot cpu r o a)
+      [ (at5 r).systemFlags.vif, (at5 r).systemFlags.vip, cpu.features Feature.la57 ]
+      (Intel.run5 slot cpu r o a)
+
+pub part5 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at6)
+          3 o
+          (at5 r))
+part5 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at6) 3 o (at5 r)))
+      (given_own Feature.la57 cpu) (case5 v slot cpu r o a)
+
+case6 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part6 v slot cpu r o a [ (at6 r).systemFlags.vif, (at6 r).systemFlags.vip,
+          cpu.features Feature.nullSelectorClearsBase ])
+case6 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part6 Vendor.amd slot cpu r o a) [ (at6 r).systemFlags.vif,
+        (at6 r).systemFlags.vip, cpu.features Feature.nullSelectorClearsBase ]
+      (Amd.run6 slot cpu r o a)
+case6 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part6 Vendor.intel slot cpu r o a) [ (at6 r).systemFlags.vif,
+        (at6 r).systemFlags.vip, cpu.features Feature.nullSelectorClearsBase ]
+      (Intel.run6 slot cpu r o a)
+
+pub part6 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at7)
+          7 o
+          (at6 r))
+part6 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at7) 7 o (at6 r)))
+      (given_own Feature.nullSelectorClearsBase cpu) (case6 v slot cpu r o a)
+
+case7 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part7 v slot cpu r o a
+          [ (at7 r).systemFlags.vif, (at7 r).systemFlags.vip, cpu.features Feature.la57 ])
+case7 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part7 Vendor.amd slot cpu r o a)
+      [ (at7 r).systemFlags.vif, (at7 r).systemFlags.vip, cpu.features Feature.la57 ]
+      (Amd.run7 slot cpu r o a)
+case7 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part7 Vendor.intel slot cpu r o a)
+      [ (at7 r).systemFlags.vif, (at7 r).systemFlags.vip, cpu.features Feature.la57 ]
+      (Intel.run7 slot cpu r o a)
+
+pub part7 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at8)
+          1 o
+          (at7 r))
+part7 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at8) 1 o (at7 r)))
+      (given_own Feature.la57 cpu) (case7 v slot cpu r o a)
+
+case8 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (Cases.part8 v slot cpu r o a [ (at8 r).systemFlags.vif, (at8 r).systemFlags.vip ])
+case8 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part8 Vendor.amd slot cpu r o a)
+      [ (at8 r).systemFlags.vif, (at8 r).systemFlags.vip ] (Amd.run8 slot cpu r o a)
+case8 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part8 Vendor.intel slot cpu r o a)
+      [ (at8 r).systemFlags.vif, (at8 r).systemFlags.vip ] (Intel.run8 slot cpu r o a)
+
+pub part8 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at9)
+          4 o
+          (at8 r))
+part8 v slot cpu r o a = case8 v slot cpu r o a
+
+case9 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        Cases.part9 v slot cpu r o a
+          [ (at9 r).systemFlags.vif, (at9 r).systemFlags.vip, cpu.features Feature.misalignedSse ])
+case9 Vendor.amd slot cpu r o a =
+    hold_bits (Cases.part9 Vendor.amd slot cpu r o a)
+      [ (at9 r).systemFlags.vif, (at9 r).systemFlags.vip, cpu.features Feature.misalignedSse ]
+      (Amd.run9 slot cpu r o a)
+case9 Vendor.intel slot cpu r o a =
+    hold_bits (Cases.part9 Vendor.intel slot cpu r o a)
+      [ (at9 r).systemFlags.vif, (at9 r).systemFlags.vip, cpu.features Feature.misalignedSse ]
+      (Intel.run9 slot cpu r o a)
+
+pub part9 : (v : Vendor) (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (
+        run calm calm_apic
+          (known slot)
+          a
+          (fast_isa (host v cpu))
+          (are calm calm_apic (known slot) a at10)
+          1 o
+          (at9 r))
+part9 v slot cpu r o a =
+    subst
+      (λ c. Hold (
+        run calm calm_apic (known slot) a (fast_isa (host v c))
+          (are calm calm_apic (known slot) a at10) 1 o (at9 r)))
+      (given_own Feature.misalignedSse cpu) (case9 v slot cpu r o a)

@@ -1,0 +1,166 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The instruction cycle with the stub's system-register writes replaced is the model's.
+
+from Microkernel.Stub.Checks use cycle, own, run_fetched_with, run_with
+from X86.Config.Choice use Choice
+use X86.Cycle
+from X86.Cycle use Instr-runWithTrapsAs, cycleWith, cycleWithin, instructionCycle, runFetched
+from X86.Init use if◌then◌else◌
+use X86.Insn.Instr
+from X86.Insn.StepTrap use Instr-trapChoice
+use X86.Insn.System.Privileged
+use X86.Machine.Prog
+from X86.Machine.Prog use Prog
+use X86.Sem.Breakpoint
+use X86.Sem.Sem
+from X86.Sem.Sem use Env, Sem
+from X86.State.Regs use Regs
+use X86.Std.List
+from X86.Syntax.Instr use Instr
+from X86.Syntax.System use Privileged, StateInstr
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+same_run : (env : Env) (i : Instr) → run_with (own env) i env ≡ Instr.run i env
+unfolding Instr.run Instr.dispatch Instr.exec Privileged.run Privileged.runWith Privileged.execWith
+    Privileged.SystemAccess-direct X86.Sem.Sem.◌>>=◌
+same_run env (Instr.move i) = refl
+same_run env (Instr.exchange i) = refl
+same_run env (Instr.stack i) = refl
+same_run env (Instr.arithmetic i) = refl
+same_run env (Instr.shift i) = refl
+same_run env (Instr.bitOps i) = refl
+same_run env (Instr.branch i) = refl
+same_run env (Instr.far i) = refl
+same_run env (Instr.string i) = refl
+same_run env (Instr.port i) = refl
+same_run env (Instr.flag i) = refl
+same_run env (Instr.segment i) = refl
+same_run env (Instr.cache i) = refl
+same_run env (Instr.x87 i) = refl
+same_run env (Instr.mmxMove i) = refl
+same_run env (Instr.simdMove i) = refl
+same_run env (Instr.simdInt i) = refl
+same_run env (Instr.simdCompare i) = refl
+same_run env (Instr.simdShuffle i) = refl
+same_run env (Instr.opmask i) = refl
+same_run env (Instr.simdFloat i) = refl
+same_run env (Instr.simdMath i) = refl
+same_run env (Instr.simdConvert i) = refl
+same_run env (Instr.crypto i) = refl
+same_run env (Instr.amx i) = refl
+same_run env (Instr.system i) = refl
+same_run env (Instr.wait i) = refl
+same_run env (Instr.tsx i) = refl
+same_run env (Instr.cet i) = refl
+same_run env (Instr.uintr i) = refl
+same_run env (Instr.vmx i) = refl
+same_run env (Instr.svm i) = refl
+same_run env (Instr.confidential i) = refl
+same_run env (Instr.state (StateInstr.ldmxcsr a0)) = refl
+same_run env (Instr.state (StateInstr.vldmxcsr a0)) = refl
+same_run env (Instr.state (StateInstr.stmxcsr a0)) = refl
+same_run env (Instr.state (StateInstr.vstmxcsr a0)) = refl
+same_run env (Instr.state StateInstr.vzeroupper) = refl
+same_run env (Instr.state StateInstr.vzeroall) = refl
+same_run env (Instr.state StateInstr.emms) = refl
+same_run env (Instr.state (StateInstr.fxsave a0 a1)) = refl
+same_run env (Instr.state (StateInstr.fxrstor a0 a1)) = refl
+same_run env (Instr.state (StateInstr.xsave a0 a1 a2)) = refl
+same_run env (Instr.state (StateInstr.xrstor a0 a1 a2)) = refl
+same_run env (Instr.state StateInstr.xgetbv) = refl
+same_run env (Instr.state StateInstr.xsetbv) = refl
+same_run env (Instr.privileged (Privileged.sysret a0)) = refl
+same_run env (Instr.privileged (Privileged.sysexit a0)) = refl
+same_run env (Instr.privileged Privileged.erets) = refl
+same_run env (Instr.privileged Privileged.eretu) = refl
+same_run env (Instr.privileged Privileged.swapgs) = refl
+same_run env (Instr.privileged Privileged.clac) = refl
+same_run env (Instr.privileged Privileged.stac) = refl
+same_run env (Instr.privileged Privileged.hlt) = refl
+same_run env (Instr.privileged (Privileged.movToCr a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.movFromCr a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.movToDr a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.movFromDr a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.lmsw a0)) = refl
+same_run env (Instr.privileged Privileged.clts) = refl
+same_run env (Instr.privileged Privileged.rdmsr) = refl
+same_run env (Instr.privileged Privileged.wrmsr) = refl
+same_run env (Instr.privileged Privileged.wrmsrns) = refl
+same_run env (Instr.privileged Privileged.rdmsrlist) = refl
+same_run env (Instr.privileged Privileged.wrmsrlist) = refl
+same_run env (Instr.privileged (Privileged.rdmsrImm a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.wrmsrnsImm a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.lgdt a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.lidt a0 a1)) = refl
+same_run env (Instr.privileged (Privileged.lldt a0)) = refl
+same_run env (Instr.privileged (Privileged.ltr a0)) = refl
+same_run env (Instr.privileged (Privileged.lkgs a0)) = refl
+same_run env (Instr.privileged (Privileged.invlpg a0)) = refl
+same_run env (Instr.privileged (Privileged.invlpga a0)) = refl
+same_run env (Instr.privileged (Privileged.invlpgb a0)) = refl
+same_run env (Instr.privileged Privileged.tlbsync) = refl
+same_run env (Instr.privileged (Privileged.invpcid a0 a1)) = refl
+same_run env (Instr.privileged Privileged.invd) = refl
+same_run env (Instr.privileged Privileged.wbinvd) = refl
+same_run env (Instr.privileged Privileged.wbnoinvd) = refl
+same_run env (Instr.privileged Privileged.repneWbinvd) = refl
+same_run env (Instr.privileged Privileged.hreset) = refl
+
+-- ## The cycle only ever runs the instruction in its own environment
+
+if_same : (b : Bool) (m m' k k' : Sem Unit) (env : Env)
+    → m env ≡ m' env
+    → k env ≡ k' env
+    → (if b then m else k) env ≡ (if b then m' else k') env
+if_same true m m' k k' env p q = p
+if_same false m m' k k' env p q = q
+
+bind_same : {A B : Type 0} (m : Sem A) (f g : A → Sem B) (env : Env)
+    → ((a : A) → f a env ≡ g a env)
+    → Sem.◌>>=◌ m f env ≡ Sem.◌>>=◌ m g env
+unfolding X86.Sem.Sem.◌>>=◌
+bind_same m f g env h = λ i r. Prog.bind (m env r) λ x. h x.0 i x.1
+
+first_same : {A B : Type 0} (m m' : Sem A) (f : A → Sem B) (env : Env)
+    → m env ≡ m' env
+    → Sem.◌>>=◌ m f env ≡ Sem.◌>>=◌ m' f env
+unfolding X86.Sem.Sem.◌>>=◌
+first_same m m' f env h = λ i r. Prog.bind (h i r) λ x. f x.0 env x.1
+
+detached_same :
+    {A : Type 0} (m m' : Sem A) (env : Env) → m env ≡ m' env → Sem.detach m env ≡ Sem.detach m' env
+unfolding X86.Sem.Sem.detach
+detached_same m m' env h = λ i r. Prog.ret (Prog.bind (h i r) λ x. Prog.ret x.0, r)
+
+watched_same : (doubt : Choice) (m m' : Sem Unit) (env : Env)
+    → m env ≡ m' env
+    → Breakpoint.watchingAccesses doubt m env ≡ Breakpoint.watchingAccesses doubt m' env
+unfolding Breakpoint.watchingAccesses
+watched_same doubt m m' env h = bind_same Breakpoint.activeBreakpoints _ _ env λ all.
+    if_same (List.isEmpty all.stores && List.isEmpty all.ports) m m' _ _ env h
+      (first_same _ _ _ env (detached_same _ _ env (first_same m m' _ env h)))
+
+traps_same : (start : Regs) (i : Instr) (m m' : Sem Unit) (env : Env)
+    → m env ≡ m' env
+    → Instr-runWithTrapsAs start i m env ≡ Instr-runWithTrapsAs start i m' env
+unfolding Instr-runWithTrapsAs
+traps_same start i m m' env h =
+    bind_same _ _ _ env λ _. first_same _ _ _ env (watched_same (Instr-trapChoice i) m m' env h)
+
+fetched_same : (env : Env) (start : Regs) (i : Option Instr)
+    → run_fetched_with (own env) start i env ≡ runFetched start i env
+unfolding runFetched X86.Cycle.Instr-runWithTraps
+fetched_same env start none = refl
+fetched_same env start (some i) = traps_same start i _ _ env (same_run env i)
+
+pub own_cycle : (env : Env) (r : Regs) → cycle (own env) env r ≡ instructionCycle env r
+unfolding cycleWith instructionCycle cycleWithin
+own_cycle env r =
+    ap (λ f. f r)
+      (bind_same _ _ _ env λ start.
+        bind_same _ _ _ env
+          λ _. bind_same _ _ _ env λ dialect. bind_same _ _ _ env λ i. fetched_same env start i)

@@ -1,0 +1,254 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The boot stub from its first instruction to the kernel's, on any processor that supports it.
+-- `Good` says what each instruction does, whatever the machine answers.
+
+from Microkernel.Boots use needed
+from Microkernel.Stub.Evaluate use Claims, Hold, are, claim, run
+from Microkernel.Stub.Good use Later, hold_claim, is_later, later_join, later_map, plus
+from Microkernel.Stub.Jump use are_set, at11, has, has_jumped, landing, loaded_from, part10, part11
+from Microkernel.Stub.Parts use part0, part1, part2, part3, part4, part5, part6, part7, part8, part9
+from Microkernel.Stub.Same use Supports, fast_isa, is_fast
+from Microkernel.Stub.States use
+    at0, at1, at10, at2, at3, at4, at5, at6, at7, at8, at9, calm, calm_apic, host, known
+from Prim.Native.Nat use ℕ, ◌<◌
+from X86.Base.Bits use Bits, toNat
+use X86.Base.Table
+from X86.Config.Config use CpuModel
+use X86.Config.Feature
+from X86.Config.Feature use Feature, eqFeature
+from X86.Init use ◌#◌, ◌==◌
+from X86.Isa use x86Isa
+from X86.Machine.Processor use EntryPoint
+from X86.Machine.Prog use Prog
+from X86.Proofs.Basics use eq_of_beq
+use X86.Proofs.Unfold
+from X86.State.Apic use Apic, idle
+from X86.State.Mode use Regs-runsPlainly
+from X86.State.Regs use Gpr, Regs
+use X86.Std.List
+from X86.Std.List use ◌∈◌
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The processor
+
+pub record Runs (c : CpuModel) : Type 0 where
+  pub supports : Supports c
+  pub has_features :
+      (feature : Feature) → feature ∈ (Feature.sse ∷ needed) → c.features feature ≡ true
+
+known_feature : (x f : Feature) (rest : Bool) (g : Feature → Bool)
+    → g x ≡ true
+    → cond rest true (g f) ≡ g f
+    → cond ((f == x) || rest) true (g f) ≡ g f
+known_feature x f rest g has others = go (f == x) refl
+  where
+    go : (b : Bool) → (f == x) ≡ b → cond (b || rest) true (g f) ≡ g f
+    go true e = sym (ap g (eq_of_beq f x e) ∙ has)
+    go false e = others
+
+known_features : (fs : List Feature) (g : Feature → Bool)
+    → ((f : Feature) → f ∈ fs → g f ≡ true)
+    → (f : Feature) → cond (List.contains fs f) true (g f) ≡ g f
+known_features [] g all f = refl
+known_features (x ∷ fs) g all f =
+    known_feature x f (List.contains fs f) g (all x ◌∈◌.head)
+      (known_features fs g (λ f m. all f (◌∈◌.tail m)) f)
+
+is_host : (c : CpuModel) → Runs c → host c.vendor c ≡ c
+is_host c runs = λ i. record c {
+  features = λ f. known_features (Feature.sse ∷ needed) c.features runs.has_features f i;
+}
+
+-- ## Calm registers
+
+pub either : {A : Type 0} (P : A → Type 0) (b : Bool) (x y : A) → P x → P y → P (cond b x y)
+either P true x y p q = p
+either P false x y p q = q
+
+pub is_plain : (r : Regs) → calm r ≡ r → Regs-runsPlainly r ≡ true
+unfolding X86.Proofs.Unfold.all
+is_plain r e =
+    subst (λ x. Regs-runsPlainly x ≡ true) e
+      (either (λ x. Regs-runsPlainly x ≡ true) r.cr0.pg _ _ refl refl)
+
+-- ## The parts in turn
+
+-- What may never change.
+calm0 : (r : Regs) → calm (at0 r) ≡ at0 r
+unfolding X86.Proofs.Unfold.all
+calm0 r = refl
+
+calm1 : (r : Regs) → calm (at1 r) ≡ at1 r
+unfolding X86.Proofs.Unfold.all
+calm1 r = refl
+
+calm2 : (r : Regs) → calm (at2 r) ≡ at2 r
+unfolding X86.Proofs.Unfold.all
+calm2 r = refl
+
+calm3 : (r : Regs) → calm (at3 r) ≡ at3 r
+unfolding X86.Proofs.Unfold.all
+calm3 r = refl
+
+calm4 : (r : Regs) → calm (at4 r) ≡ at4 r
+unfolding X86.Proofs.Unfold.all
+calm4 r = refl
+
+calm5 : (r : Regs) → calm (at5 r) ≡ at5 r
+unfolding X86.Proofs.Unfold.all
+calm5 r = refl
+
+calm6 : (r : Regs) → calm (at6 r) ≡ at6 r
+unfolding X86.Proofs.Unfold.all
+calm6 r = refl
+
+calm7 : (r : Regs) → calm (at7 r) ≡ at7 r
+unfolding X86.Proofs.Unfold.all
+calm7 r = refl
+
+calm8 : (r : Regs) → calm (at8 r) ≡ at8 r
+unfolding X86.Proofs.Unfold.all
+calm8 r = refl
+
+calm9 : (r : Regs) → calm (at9 r) ≡ at9 r
+unfolding X86.Proofs.Unfold.all
+calm9 r = refl
+
+calm10 : (r : Regs) → calm (at10 r) ≡ at10 r
+unfolding X86.Proofs.Unfold.all
+calm10 r = refl
+
+calm11 : (r : Regs) → calm (at11 r) ≡ at11 r
+unfolding X86.Proofs.Unfold.all
+calm11 r = refl
+
+fits : (at x : Regs) (claims : Apic → Claims)
+    → ((a : Apic) → Hold (claim (at, a) (x, a) (claims a)))
+    → at ≡ x
+fits at x claims h = ap (λ p. p.0) (hold_claim _ _ _ (h idle)).0
+
+hold_has : (g : Gpr) (v : Bits 64) (x : Regs) (rest : Claims)
+    → Hold (has g v x idle rest)
+    → (Table.get x.gpr g ≡ v) × Hold rest
+hold_has g v x rest h =
+    let (e, more) =
+      hold_claim (record x { rip = Table.get x.gpr g }, idle) (record x { rip = v }, idle) rest h in
+    (ap (λ p. p.0.rip) e, more)
+
+mod _ (slot : ℕ → Bits 8) (c : CpuModel) (runs : Runs c) where
+  abbrev isa : Regs → Prog Regs
+  isa r = x86Isa c r EntryPoint.instruction
+
+  abbrev pub After : (Q : Regs → Type 0) (n : ℕ) → Regs → Type 0
+  After = Later calm calm_apic (known slot) isa
+
+  abbrev Runs_to : (last : Apic → Regs → Claims) (n : ℕ) → CpuModel → Regs → Type 0
+  Runs_to last n c r =
+      (o : ℕ → ℕ) (a : Apic) → Hold (run calm calm_apic (known slot) a (fast_isa c) (last a) n o r)
+
+  runs_on : (last : Apic → Regs → Claims) (n : ℕ) (r : Regs)
+      → calm r ≡ r
+      → Runs_to last n (host c.vendor c) r
+      → After (λ x. (calm x ≡ x) × ((a : Apic) → Hold (last a x))) n r
+  runs_on last n r e h =
+      is_later calm calm_apic (known slot) isa (fast_isa c)
+        (λ r e. is_fast c r runs.supports (is_plain r e)) last n r e
+        λ a o. subst (λ c. Runs_to last n c r) (is_host c runs) h o a
+
+  -- `n` instructions that take registers of the form `from` to those of the form `to`.
+  stage : (from to : Regs → Regs) (n : ℕ)
+      → ((r : Regs) → calm (from r) ≡ from r)
+      → ((r : Regs)
+          → Runs_to (λ a. are calm calm_apic (known slot) a to) n (host c.vendor c) (from r))
+      → (Q : Regs → Type 0) (m : ℕ) → ((x : Regs) → to x ≡ x → After Q m x)
+      → (r : Regs) → from r ≡ r
+      → After Q (plus n m) r
+  stage from to n is_calm part Q m next r e = later_join calm calm_apic (known slot) isa Q n m r (
+      later_map calm calm_apic (known slot) isa _ (After Q m)
+        (λ x h. next x (fits (to x) x (λ _. some []) h.1)) n r
+        (runs_on _ n r (subst (λ r. calm r ≡ r) e (is_calm r))
+          (subst (Runs_to _ n (host c.vendor c)) e (part r))))
+
+  -- The registers when the kernel starts, whose entry `slot` has.
+  abbrev pub at_entry : Regs → Regs
+  at_entry r = record (at11 r) { rip = landing (loaded_from slot); systemFlags.rf = false }
+
+  pub record Entered (x : Regs) : Type 0 where
+    pub registers : at_entry x ≡ x
+    pub stack_bottom : Table.get x.gpr Gpr.rbx ≡ 0x400_0000 # 64
+    pub stack_top : Table.get x.gpr Gpr.rsp ≡ 0x410_0000 # 64
+
+  record Moved (x : Regs) : Type 0 where
+    registers : at11 x ≡ x
+    bottom : Table.get x.gpr Gpr.rbx ≡ 0x400_0000 # 64
+    top : Table.get x.gpr Gpr.rsp ≡ 0x410_0000 # 64
+    target : Table.get x.gpr Gpr.rbp ≡ loaded_from slot
+
+  entered : (r x : Regs) → Moved r → x ≡ at_entry r → Entered x
+  unfolding X86.Proofs.Unfold.all
+  entered r x m e = record {
+    registers = subst (λ x. at_entry x ≡ x) (sym e) refl;
+    stack_bottom = ap (λ x. Table.get x.gpr Gpr.rbx) e ∙ m.bottom;
+    stack_top = ap (λ x. Table.get x.gpr Gpr.rsp) e ∙ m.top;
+  }
+
+  jumps :
+      toNat (landing (loaded_from slot)) < 0x1_0000_0000 → (r : Regs) → Moved r → After Entered 1 r
+  jumps low r m =
+      later_map calm calm_apic (known slot) isa _ Entered
+        (λ x h. entered r x m (
+          fits x _ (λ _. some []) h.1
+          ∙ ap (λ t. record (at11 r) { rip = landing t; systemFlags.rf = false }) m.target))
+        1 r
+        (runs_on (λ a. has_jumped r a) 1 r (subst (λ r. calm r ≡ r) m.registers (calm11 r))
+          (subst (Runs_to (λ a. has_jumped r a) 1 (host c.vendor c)) m.registers λ o a.
+            part11 c.vendor slot c r o a
+              (subst (λ t. toNat (landing t) < 0x1_0000_0000) (sym m.target) low)))
+
+  moved : (x : Regs) → ((a : Apic) → Hold (are_set slot a x)) → Moved x
+  moved x h =
+      let last = has Gpr.rbp (loaded_from slot) x idle (some []) in
+      let middle = has Gpr.rsp (0x410_0000 # 64) x idle last in
+      let first = has Gpr.rbx (0x400_0000 # 64) x idle middle in
+      let (registers, more) = hold_claim (at11 x, idle) (x, idle) first (h idle) in
+      let (bottom, more) = hold_has Gpr.rbx (0x400_0000 # 64) x middle more in
+      let (top, more) = hold_has Gpr.rsp (0x410_0000 # 64) x last more in
+      let (target, _) = hold_has Gpr.rbp (loaded_from slot) x (some []) more in
+      record { registers = ap (λ p. p.0) registers; bottom = bottom; top = top; target = target }
+
+  moves :
+      toNat (landing (loaded_from slot)) < 0x1_0000_0000
+      → (r : Regs) → at10 r ≡ r
+      → After Entered (plus 3 1) r
+  moves low r e = later_join calm calm_apic (known slot) isa Entered 3 1 r (
+      later_map calm calm_apic (known slot) isa _ (After Entered 1)
+        (λ x h. jumps low x (moved x h.1)) 3 r
+        (runs_on (λ a. are_set slot a) 3 r (subst (λ r. calm r ≡ r) e (calm10 r))
+          (subst (Runs_to (λ a. are_set slot a) 3 (host c.vendor c)) e
+            λ o a. part10 c.vendor slot c r o a)))
+
+  -- How many instructions the stub has.
+  abbrev pub steps : ℕ
+  steps = 35
+
+  pub stub_runs :
+      toNat (landing (loaded_from slot)) < 0x1_0000_0000
+      → (r : Regs) → at0 r ≡ r
+      → After Entered steps r
+  stub_runs low =
+      stage at0 at1 3 calm0 (λ r o a. part0 c.vendor slot c r o a) Entered 32
+        (stage at1 at2 2 calm1 (λ r o a. part1 c.vendor slot c r o a) Entered 30
+          (stage at2 at3 4 calm2 (λ r o a. part2 c.vendor slot c r o a) Entered 26
+            (stage at3 at4 4 calm3 (λ r o a. part3 c.vendor slot c r o a) Entered 22
+              (stage at4 at5 2 calm4 (λ r o a. part4 c.vendor slot c r o a) Entered 20
+                (stage at5 at6 3 calm5 (λ r o a. part5 c.vendor slot c r o a) Entered 17
+                  (stage at6 at7 7 calm6 (λ r o a. part6 c.vendor slot c r o a) Entered 10
+                    (stage at7 at8 1 calm7 (λ r o a. part7 c.vendor slot c r o a) Entered 9
+                      (stage at8 at9 4 calm8 (λ r o a. part8 c.vendor slot c r o a) Entered 5
+                        (stage at9 at10 1 calm9 (λ r o a. part9 c.vendor slot c r o a) Entered 4
+                          (moves low))))))))))

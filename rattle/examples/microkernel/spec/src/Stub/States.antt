@@ -1,0 +1,212 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The boot stub's code, and the registers after each part of it. `boot.S` has the source.
+
+from Microkernel.Boots use needed
+from Prim.Native.Nat use ℕ, ◌-◌
+from X86.Base.Address use PAddr
+from X86.Base.Bits use Bits
+from X86.Base.Size use Size16To32
+from X86.Config.Config use CpuModel, Vendor
+use X86.Config.Feature
+from X86.Config.Feature use Feature, eqFeature
+from X86.Init use ◌#◌
+from X86.State.Apic use Apic
+from X86.State.Control use Cr0-ofBits, Cr3-ofBits, Cr4-ofBits, Efer-known
+use X86.State.Mxcsr
+from X86.State.Regs use HiddenRegs-initial, Regs
+use X86.State.Segment
+from X86.State.Segment use CodeSize, Segment, SegmentKind, Selector-ofBits, ring0
+use X86.State.Virt
+use X86.Std.List
+from native.Bool use leb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none
+
+-- The bytes from 0x100020 on. `slot` is the address that the stub jumps to, which klink fills in.
+unfoldable pub before_slot : List ℕ
+before_slot = [ 252, 184, 0, 16, 16, 0, 15, 34, 216, 184, 32, 6, 4, 0, 15, 34, 224, 185, 128, 0, 0,
+    192, 186, 0, 0, 0, 0, 184, 0, 1, 0, 0, 15, 48, 185, 119, 2, 0, 0, 186, 6, 4, 7, 0, 137, 208, 15,
+    48, 184, 51, 0, 1, 128, 15, 34, 192, 188, 0, 0, 0, 0, 15, 1, 21, 238, 0, 16, 0, 234, 128, 0, 16,
+    0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 184, 16, 0, 0, 0, 142,
+    216, 142, 192, 142, 208, 184, 0, 0, 0, 0, 142, 224, 142, 232, 15, 1, 29, 91, 0, 0, 0, 185, 0, 0,
+    0, 0, 186, 0, 0, 0, 0, 184, 7, 0, 0, 0, 15, 1, 209, 15, 174, 21, 20, 0, 0, 0, 187, 0, 0, 0, 4,
+    188, 0, 0, 16, 4, 139, 45, 60, 0, 0, 0, 255, 229, 0, 0, 128, 31, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 255, 255, 0, 0, 0, 155, 175, 0, 255, 255, 0, 0, 0, 147, 207, 0, 0, 0, 0, 0, 0, 0,
+    23, 0, 208, 0, 16, 0, 0, 0, 255, 1, 0, 6, 16, 0, 0, 0, 0, 0 ]
+
+unfoldable pub after_slot : List ℕ
+after_slot = [ 0, 0, 0, 0 ]
+
+unfoldable pub code : (slot : ℕ → Bits 8) → List (Bits 8)
+code slot =
+    map (λ n. n # 8) before_slot
+    ++ [ slot 0, slot 1, slot 2, slot 3 ]
+    ++ map (λ n. n # 8) after_slot
+
+-- What the proof knows of memory, but for the tables of pages.
+unfoldable pub known : (slot : ℕ → Bits 8) → PAddr → Option (Bits 8)
+known slot a = cond (leb 0x100020 a) (get_elem? (code slot) (a - 0x100020)) none
+
+-- `cpu`, but with or without `feature`.
+abbrev pub given : Feature → Bool → CpuModel → CpuModel
+given feature b cpu = record cpu {
+  features = λ f. cond (List.contains [ feature ] f) b (cpu.features f);
+}
+
+abbrev pub feats : CpuModel → Feature → Bool
+feats cpu f = cond (List.contains (Feature.sse ∷ needed) f) true (cpu.features f)
+
+abbrev pub host : Vendor → CpuModel → CpuModel
+host v cpu = record cpu { vendor = v; features = feats cpu }
+
+abbrev pub flat_as : SegmentKind → Segment → Segment
+flat_as k s = record s { kind = k; base = 0 # 64; limit = 0xffffffff # 32; dpl = ring0 }
+
+abbrev pub calm_apic : Apic → Apic
+calm_apic a = record a { nmiPending = false; initPending = false }
+
+abbrev pub calm : Regs → Regs
+calm r =
+    let d = SegmentKind.dataSegment true true false in
+    let x = record r {
+      cr0.pe = true;
+      cr0.cd = false;
+      cr0.nw = false;
+      cpl = ring0;
+      systemFlags.ie = false;
+      systemFlags.vm = false;
+      systemFlags.tf = false;
+      debug.dr7.enables = 0 # 8;
+      cr4.cet = false;
+      cr4.fred = false;
+      cr4.vmxe = false;
+      cr4.pcide = false;
+      efer.svme = false;
+      virt = Virt.initial;
+      tr.size = Size16To32.b32;
+      hidden = record HiddenRegs-initial {
+        interruptShadow = r.interruptShadow;
+        xrstorInfo = r.xrstorInfo;
+        monitored = r.monitored;
+      };
+    } in
+    cond r.cr0.pg
+      (record x {
+        cr3 = Cr3-ofBits (0x101000 # 64);
+        cr4 = Cr4-ofBits (0x40620 # 64);
+        cr0 = Cr0-ofBits (0x80010033 # 64);
+        efer = Efer-known (0x500 # 64);
+        pat = 0x7040600070406 # 64;
+      })
+      x
+
+abbrev pub at0 : Regs → Regs
+at0 r =
+    let d = SegmentKind.dataSegment true true false in
+    record r {
+      rip = 0x100020 # 64;
+      cr0.pe = true;
+      cr0.pg = false;
+      cr0.cd = false;
+      cr0.nw = false;
+      cpl = ring0;
+      cs = flat_as (SegmentKind.codeSegment CodeSize.code32 true false) r.cs;
+      ss = flat_as d r.ss;
+      ds = flat_as d r.ds;
+      es = flat_as d r.es;
+      fs = flat_as d r.fs;
+      gs = flat_as d r.gs;
+      systemFlags.ie = false;
+      systemFlags.vm = false;
+      systemFlags.tf = false;
+      debug.dr7.enables = 0 # 8;
+      cr4.cet = false;
+      cr4.fred = false;
+      cr4.vmxe = false;
+      cr4.pcide = false;
+      efer.svme = false;
+      efer.lma = false;
+      virt = Virt.initial;
+      tr.size = Size16To32.b32;
+      hidden = record HiddenRegs-initial { xrstorInfo = r.xrstorInfo; monitored = r.monitored };
+    }
+
+abbrev pub at1 : Regs → Regs
+at1 r = record (at0 r) { rip = 0x100029 # 64; flags.df = false; cr3 = Cr3-ofBits (0x101000 # 64) }
+
+abbrev pub at2 : Regs → Regs
+at2 r = record (at1 r) { rip = 0x100031 # 64; cr4 = Cr4-ofBits (0x40620 # 64) }
+
+abbrev pub at3 : Regs → Regs
+at3 r = record (at2 r) { rip = 0x100042 # 64; efer = Efer-known (0x100 # 64) }
+
+abbrev pub at4 : Regs → Regs
+at4 r = record (at3 r) { rip = 0x100050 # 64; pat = 0x7040600070406 # 64 }
+
+abbrev pub at5 : Regs → Regs
+at5 r = record (at4 r) {
+  rip = 0x100058 # 64;
+  efer = Efer-known (0x500 # 64);
+  cr0 = Cr0-ofBits (0x80010033 # 64);
+}
+
+abbrev pub loaded : SegmentKind → ℕ → ℕ → Segment
+loaded k sel spare = record {
+  selector = Selector-ofBits (sel # 16);
+  base = 0 # 64;
+  limit = 0xffffffff # 32;
+  kind = k;
+  dpl = ring0;
+  spareBits = spare # 16;
+}
+
+abbrev pub at6 : Regs → Regs
+at6 r = record (at5 r) {
+  rip = 0x100080 # 64;
+  gdtr = record { base = 0x1000d0 # 64; limit = 0x17 # 16 };
+  cs = loaded (SegmentKind.codeSegment CodeSize.code64 true false) 8 0x8001;
+}
+
+abbrev pub at7 : Regs → Regs
+at7 r =
+    let d = loaded (SegmentKind.dataSegment true true false) 16 0x8001 in
+    record (at6 r) {
+      rip = 0x100094 # 64;
+      ds = d;
+      es = d;
+      ss = d;
+      fs = Segment.null ring0;
+      gs = Segment.null ring0;
+    }
+
+abbrev pub at8 : Regs → Regs
+at8 r = record (at7 r) {
+  rip = 0x10009b # 64;
+  idtr = record { base = 0x100600 # 64; limit = 0x1ff # 16 };
+}
+
+abbrev pub at9 : Regs → Regs
+at9 r = record (at8 r) {
+  rip = 0x1000ad # 64;
+  xcr0 = record {
+    x87 = true;
+    sse = true;
+    avx = true;
+    bndregs = false;
+    bndcsr = false;
+    opmask = false;
+    zmmHi256 = false;
+    hi16Zmm = false;
+    pkru = false;
+    tilecfg = false;
+    tiledata = false;
+    apx = false;
+  };
+}
+
+abbrev pub at10 : Regs → Regs
+at10 r = record (at9 r) { rip = 0x1000b4 # 64; mxcsr = Mxcsr.ofBits (0x1f80 # 32) }

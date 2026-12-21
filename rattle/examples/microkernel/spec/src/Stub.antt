@@ -1,0 +1,19 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The proof of the boot stub, `boot.S`.
+
+pub mod Amd
+pub mod Cases
+pub mod Checks
+pub mod Cycle
+pub mod Digits
+pub mod Evaluate
+pub mod Good
+pub mod Intel
+pub mod Jump
+pub mod Low
+pub mod Parts
+pub mod Runs
+pub mod Same
+pub mod States

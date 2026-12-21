@@ -1,0 +1,211 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The model's instruction cycle with the stub's four writes of system registers replaced by equal
+-- ones that don't check what the processor supports. Evaluation gets stuck on such a check, since
+-- the processor is a variable.
+
+use X86.Base.Bits
+from X86.Base.Bits use Bits, toNat
+from X86.Base.Size.Size use b32
+from X86.Config.Choice use Choice
+from X86.Config.Quirk use CpuModel-hasQuirk, Quirk
+from X86.Config.Quirk.Quirk use fredDocumented, pdptesOnDemand
+from X86.Cycle use Instr-runWithTrapsAs, cycleWith, runFetched
+from X86.Init use eqBits, eqBool, !◌, if◌then◌else◌, ◌!=◌, ◌#◌, ◌&&◌, ◌||◌
+use X86.Insn.ExecUnit
+from X86.Insn.ExecUnit use Instr-unit
+use X86.Insn.General.Branch
+use X86.Insn.Instr
+from X86.Insn.ReadWrite use readEdxEax, readGpr
+from X86.Insn.System.ControlReg use checkPdptes, keptLow, loadPdptes, mayCheckPdptes, reloadAfter
+use X86.Insn.System.Privileged
+from X86.Insn.System.Privileged use SystemAccess, SystemAccess-direct
+use X86.Insn.Xsave.StateInstr
+from X86.Insn.Xsave.StateInstr use setXcr0
+from X86.Machine.Memory use Fence
+from X86.Machine.Prog use Prog
+from X86.Machine.Request use Req
+use X86.Msr.MsrSwitch
+from X86.Msr.PagingMsr use changeControls
+from X86.Msr.XsaveOffsets use CpuModel-reportedComponents, CpuModel-userComponents
+from X86.Sem.Access use fence
+from X86.Sem.ControlFlow use checkEndbranch
+from X86.Sem.Fault use gpIf, orStuck, requireCpl0, stuckIf, stuckUnless
+from X86.Sem.PageRoot use changeTlbAfter
+from X86.Sem.Sem use
+    Env, Sem, ask, cpu, pure, quirk, regs, showsBare, showsIf, unlessShownBare, when, ◌>>=◌, ◌>>◌
+from X86.State.Control use Cr3-ofBits, Cr4, Cr4-ofBits, Efer-ofBits, Xcr0-consistent, Xcr0-ofBits
+from X86.State.Mode use Regs-paging
+use X86.State.Paging
+from X86.State.Regs use Gpr, Regs
+from X86.State.Translation use TlbOp
+use X86.Std.List
+from X86.Syntax.General use Branch
+from X86.Syntax.Instr use Instr
+from X86.Syntax.Operand use ControlReg
+from X86.Syntax.System use Privileged, StateInstr
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+
+-- A computation in a fixed environment.
+abbrev pub Fixed : Type 0
+Fixed = Regs → Prog (Unit × Regs)
+
+abbrev pub within : Env → Sem Unit → Fixed
+within env m r = m env r
+
+abbrev pub anywhere : Fixed → Sem Unit
+anywhere m _ r = m r
+
+-- ## The cycle, given the writes
+
+pub record Writes : Type 0 where
+  pub control : ControlReg → Bits 64 → Fixed
+  pub model_specific : Bits 32 → Bits 64 → Fixed
+  pub features : Fixed
+  -- Not a write, but the last one's target is as hard to evaluate.
+  pub jump : Branch → Fixed
+
+abbrev pub access : Writes → SystemAccess
+access w = record SystemAccess-direct {
+  writeCr = λ which value. anywhere (w.control which value);
+  writeMsr = λ index value. anywhere (w.model_specific index value);
+}
+
+abbrev pub run_with : Writes → Instr → Sem Unit
+run_with w (Instr.privileged (Privileged.movToCr which source)) =
+    let i = Privileged.movToCr which source in
+    do
+      when (not (Instr.isBranchTarget (← regs) (Instr.privileged i))) checkEndbranch
+      ExecUnit.enter (Instr-unit (Instr.privileged i))
+      Privileged.runWith i (access w)
+run_with w (Instr.privileged Privileged.wrmsr) =
+    let i = Privileged.wrmsr in
+    do
+      when (not (Instr.isBranchTarget (← regs) (Instr.privileged i))) checkEndbranch
+      ExecUnit.enter (Instr-unit (Instr.privileged i))
+      Privileged.runWith i (access w)
+run_with w (Instr.state StateInstr.xsetbv) = do
+  when (not (Instr.isBranchTarget (← regs) (Instr.state StateInstr.xsetbv))) checkEndbranch
+  ExecUnit.enter (Instr-unit (Instr.state StateInstr.xsetbv))
+  anywhere w.features
+run_with w (Instr.branch i) = do
+  when (not (Instr.isBranchTarget (← regs) (Instr.branch i))) checkEndbranch
+  ExecUnit.enter (Instr-unit (Instr.branch i))
+  anywhere (w.jump i)
+run_with w i = Instr.run i
+
+abbrev pub run_fetched_with : Writes → Regs → Option Instr → Sem Unit
+run_fetched_with w start none = runFetched start none
+run_fetched_with w start (some i) = Instr-runWithTrapsAs start i (run_with w i)
+
+abbrev pub cycle : Writes → Env → Regs → Prog (Unit × Regs)
+cycle w env r = cycleWith (run_fetched_with w) (λ _ _ _. true) env r
+
+-- ## The model's own writes
+
+abbrev pub own : Env → Writes
+own env = record {
+  control = λ which value. within env (SystemAccess-direct.writeCr which value);
+  model_specific = λ index value. within env (SystemAccess-direct.writeMsr index value);
+  features = within env (StateInstr.run StateInstr.xsetbv);
+  jump = λ i. within env (Branch.run i);
+}
+
+-- ## Those without checks
+
+abbrev pub load_root : Bits 64 → Sem Unit
+load_root v = do
+  r ← regs
+  let pcide = r.cr4.pcide
+  let x = Cr3-ofBits v
+  low ← if pcide then pure x.low else keptLow x
+  let change : Regs → Regs = λ s. record s { cr3 = record x { low = low } }
+  let reload = reloadAfter change (TlbOp.invpcidContext (if pcide then low else 0 # 12))
+  if (← showsIf Choice.pdptesPassStores (Paging.usesPae (Regs-paging r)))
+      then do
+        top ← loadPdptes (Regs-paging (change r))
+        reload
+        ask (Req.changeTlb (TlbOp.addPdptes top))
+      else do checkPdptes (Regs-paging (change r)); reload
+
+abbrev pub load_cr4 : Bits 64 → Sem Unit
+load_cr4 v = do
+  r ← regs
+  let x = Cr4-ofBits v
+  gpIf (if r.efer.lma then ! x.pae else x.pcide)
+  gpIf ((x.cet && ! r.cr0.wp) || (x.pcide && ! r.cr4.pcide && r.cr3.low != 0 # 12))
+  stuckIf (← showsIf Choice.la57Changes (r.efer.lma && x.la57 != r.cr4.la57))
+  gpIf (r.efer.lma && x.la57 != r.cr4.la57)
+  stuckUnless (! x.fred || (← quirk fredDocumented))
+  when (List.any [ Cr4.pae, Cr4.pge, Cr4.pse, Cr4.smep ] λ bit. bit x != bit r.cr4)
+      (checkPdptes (record (Regs-paging r) { cr4 = x }))
+  when (Paging.usesPae (Regs-paging r) && x.cet != r.cr4.cet)
+      (mayCheckPdptes (record (Regs-paging r) { cr4 = x }))
+  let change : Regs → Regs = λ s. record s { cr4 = x }
+  let flush = x.pge != r.cr4.pge || x.pae != r.cr4.pae || (r.cr4.pcide && ! x.pcide)
+  kept ←
+      if x.pse != r.cr4.pse || (x.smep && ! r.cr4.smep) then showsBare Choice.controlsKeepTlb
+      else if x.pke && ! r.cr4.pke then showsBare Choice.keysKeepTlb
+      else pure true
+  let drop = if kept && ! flush then TlbOp.dropFailedWalks else TlbOp.dropAll
+  let reloads = x.pse != r.cr4.pse || (x.smep != r.cr4.smep && ! (← quirk pdptesOnDemand))
+  if flush || reloads then reloadAfter change drop else changeTlbAfter change drop
+
+abbrev pub load_efer : Bits 64 → Sem Unit
+load_efer v = do
+  r ← regs
+  c ← cpu
+  x ← orStuck (Efer-ofBits v)
+  when (x.nxe && ! r.efer.nxe) do gpIf (← MsrSwitch.applies MsrSwitch.noExecuteOff)
+  when x.svme do gpIf (← MsrSwitch.applies MsrSwitch.svmDisabled)
+  gpIf (
+      (x.lme != r.efer.lme && r.cr0.pg)
+      || (x.lma != r.efer.lma && CpuModel-hasQuirk c Quirk.extendedEfer))
+  changeControls λ s. record s { efer = record x { lma = r.efer.lma } }
+  when (x.nxe != r.efer.nxe) (
+      unlessShownBare Choice.controlsKeepTlb do
+        when (CpuModel-hasQuirk c Quirk.extendedEfer) (fence Fence.drain)
+        ask (Req.changeTlb TlbOp.dropAll))
+
+-- `v` is among `allowed`, given that 7 is.
+abbrev pub among : (v allowed : Bits 64) → Bool
+among v allowed = cond (eqb (toNat v) 7) true (Bits.subsetOf v allowed)
+
+-- XSETBV, given what the processor reports and what works.
+abbrev pub load_features : (reported works : Bits 64 → Bool) → Sem Unit
+load_features reported works = do
+  requireCpl0
+  v ← readEdxEax
+  gpIf ((← readGpr b32 Gpr.rcx) != 0 # 32 || ! reported v)
+  stuckUnless (works v)
+  x ← orStuck (Xcr0-ofBits v)
+  gpIf (! Xcr0-consistent x)
+  setXcr0 x
+
+abbrev pub is_root : ControlReg → Bool
+is_root ControlReg.cr3 = true
+is_root _ = false
+
+abbrev pub is_cr4 : ControlReg → Bool
+is_cr4 ControlReg.cr4 = true
+is_cr4 _ = false
+
+-- The stub's own writes without checks, and any other as the model has it.
+abbrev pub fast : Env → Writes
+fast env = record {
+  control = λ which value r.
+      cond (is_root which && eqb (toNat value) 0x101000) (within env (load_root (0x101000 # 64)) r)
+        (cond (is_cr4 which && eqb (toNat value) 0x40620) (within env (load_cr4 (0x40620 # 64)) r)
+          ((own env).control which value r));
+  model_specific = λ index value r.
+      cond (eqb (toNat index) 0xC0000080 && eqb (toNat value) 0x100)
+        (within env (load_efer (0x100 # 64)) r) ((own env).model_specific index value r);
+  features = within env (
+      load_features (λ v. among v (CpuModel-reportedComponents env.cpu))
+        λ v. among v (CpuModel-userComponents env.cpu));
+  jump = (own env).jump;
+}

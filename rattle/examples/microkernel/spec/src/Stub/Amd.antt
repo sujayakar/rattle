@@ -1,0 +1,66 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Runs the boot stub on an AMD processor, part by part. `refl` evaluates each part, for each value of
+-- the bits that it depends on.
+
+from Microkernel.Stub.Cases use part0, part1, part2, part3, part4, part5, part6, part7, part8, part9
+from Microkernel.Stub.Evaluate use Hold, for_bits
+from Microkernel.Stub.States use after_slot, before_slot, code, known
+from Prim.Native.Nat use ℕ
+from X86.Base.Bits use Bits
+from X86.Config.Config use CpuModel, Vendor
+use X86.Proofs.Unfold
+from X86.State.Apic use Apic
+from X86.State.Regs use Regs
+from std.Path use refl
+
+pub run0 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 7 (part0 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run0 slot cpu r o a = refl
+
+pub run1 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 10 (part1 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run1 slot cpu r o a = refl
+
+pub run2 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 6 (part2 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run2 slot cpu r o a = refl
+
+pub run3 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 2 (part3 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run3 slot cpu r o a = refl
+
+pub run4 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 3 (part4 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run4 slot cpu r o a = refl
+
+pub run5 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 3 (part5 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run5 slot cpu r o a = refl
+
+pub run6 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 3 (part6 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run6 slot cpu r o a = refl
+
+pub run7 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 3 (part7 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run7 slot cpu r o a = refl
+
+pub run8 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 2 (part8 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run8 slot cpu r o a = refl
+
+pub run9 : (slot : ℕ → Bits 8) (cpu : CpuModel) (r : Regs) (o : ℕ → ℕ) (a : Apic)
+    → Hold (for_bits 3 (part9 Vendor.amd slot cpu r o a))
+unfolding known code before_slot after_slot X86.Proofs.Unfold.all
+run9 slot cpu r o a = refl

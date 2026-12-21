@@ -20,7 +20,7 @@
 .set TRAPS, 0x800
 .set TABLES, 0x1000
 .set PAYLOAD, 0x4000                    # klink knows this too,
-.set ENTRY_SLOT, 0xbf                   # and this.
+.set ENTRY_SLOT, 0x100                  # and this.
 .set STACK_BOTTOM, 0x4000000
 .set STACK_TOP, 0x4100000
 .set COM1, 0x3f8
@@ -76,8 +76,7 @@ long_mode:
 
     movl $STACK_BOTTOM, %ebx
     movl $STACK_TOP, %esp
-.org ENTRY_SLOT - 1, 0x90
-    movl $0, %ebp                       # klink puts the kernel's entry here.
+    movl entry_slot(%rip), %ebp
     jmp *%rbp
 
 .balign 8, 0
@@ -97,6 +96,8 @@ gdt_pointer:
 idt_pointer:
     .word 32 * 16 - 1
     .quad idt
+.org ENTRY_SLOT
+entry_slot: .long 0                     # klink puts the kernel's entry here.
 
 # One interrupt gate for each of the processor's 32 exceptions.
 .org IDT
