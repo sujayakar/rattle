@@ -929,3 +929,37 @@ mod _ where
       (linear (scaled_real t.x R.x σ.x a.x F sx jx ax) (reify atom),
        linear (scaled_real t.y R.y σ.y a.y F sy jy ay) (reify atom),
        linear (scaled_real t.z R.z σ.z a.z F sz jz az) (reify atom))
+
+  -- The stored fields' share of q: with X = dx − S dy for the exact shear S, s = S + d with
+  -- d² IW ≤ ν² IC, and iw, ic within η of IW, IC relatively, the form `fq` computes,
+  -- (dx − s dy)² iw + dy² ic, is within (ν + ν² + η (1 + ν + ν²)) q of q = X² IW + dy² IC. The
+  -- cross term 2 X d dy IW is at most ν q by Cauchy and Schwarz (P Q ≤ (P + Q)² / 4).
+  pub fields_share : (X Y d IW IC iw ic η ν : ℝ) → 𝟘 ≤ IW → 𝟘 ≤ IC → 𝟘 ≤ ν → 𝟘 ≤ η
+      → iw - IW ≤± η * IW → ic - IC ≤± η * IC → d * d * IW ≤ ν * ν * IC
+      → let q = X * X * IW + Y * Y * IC in
+        let q' = (X - d * Y) * (X - d * Y) * iw + Y * Y * ic in
+        q' - q ≤± (ν + ν * ν + η * (𝟙 + ν + ν * ν)) * q
+  fields_share X Y d IW IC iw ic η ν IW0 IC0 ν0 η0 hw hc hd =
+      let P = X * X * IW in
+      let Q = Y * Y * IC in
+      let q = P + Q in
+      let P0 : 𝟘 ≤ P = linear (square X ✕ IW0) (reify atom) in
+      let Q0 : 𝟘 ≤ Q = linear (square Y ✕ IC0) (reify atom) in
+      let gap : 𝟘 ≤ ν * ν * IC - d * d * IW = linear hd (reify atom) in
+      let dY : d * d * Y * Y * IW ≤ ν * ν * Q = linear (square Y ✕ gap) (reify atom) in
+      let gdY : 𝟘 ≤ ν * ν * Q - d * d * Y * Y * IW = linear dY (reify atom) in
+      let c1 : (X * d * Y * IW) * (X * d * Y * IW) ≤ P * (ν * ν * Q) = linear (P0 ✕ gdY) (reify atom) in
+      let c2 : P * (ν * ν * Q) ≤ (ν * q / 2) * (ν * q / 2) =
+        linear (square (P - Q) ✕ square ν) (reify atom) in
+      let b0 : 𝟘 ≤ ν * q / 2 = linear (ν0 ✕ P0 & ν0 ✕ Q0) (reify atom) in
+      let cross : X * d * Y * IW ≤± ν * q / 2 = by_squares (b0, linear (c1 & c2) (reify atom)) in
+      let Z = X - d * Y in
+      let q1 = Z * Z * IW + Q in
+      let s1 : q1 - q ≤± ν * q + ν * ν * q =
+        linear (cross & dY & square d ✕ (square Y ✕ IW0) & square ν ✕ P0) (reify atom) in
+      let mw = ≤±-mul _ _ _ _ (≤±_self _ (square Z)) hw in
+      let mc = ≤±-mul _ _ _ _ (≤±_self _ (square Y)) hc in
+      let s2 : ((Z * Z * iw + Y * Y * ic) - q1) ≤± η * q1 = linear (mw & mc) (reify atom) in
+      let q0 : 𝟘 ≤ q = linear (P0 & Q0) (reify atom) in
+      let g1 : 𝟘 ≤ (𝟙 + ν + ν * ν) * q - q1 = linear (s1 & ν0 ✕ q0 & square ν ✕ q0) (reify atom) in
+      linear (s1 & s2 & η0 ✕ g1 & ν0 ✕ q0 & square ν ✕ q0) (reify atom)
