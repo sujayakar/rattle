@@ -38,6 +38,11 @@ from Rattle.facts.specs.Exists use projects
 from Rattle.lemmas.specs.Prelude use multiple, square, to_≡, ◌✕◌
 from Rattle.lemmas.specs.Reals use bit
 from reals.Field.Size use ≤±_self
+from RattleFloats.Proofs.ErrorFree use Good
+from Rattle.core.specs.Numbers.F64.Operators use IsDifference, IsQuotient, IsSum
+from Rattle.facts.specs.Sums use difference_relative, inverse_of, product_relative, quotient_relative
+from Rattle.lemmas.specs.Floats use tiny
+from Rattle.lemmas.specs.Prelude use ◌≺◌
 
 mod _ where
   unfolding follows
@@ -278,3 +283,54 @@ mod _ where
       let sh : abs (s - h) ≤ F * a * K * (𝟙 + whole 9 * bit 53) + F * bit 53 + whole 65537 + bit 59 =
         abs-≤ _ _ (linear (FU & FUc & ep & Fuc & es & pC & c0 & of_≡ hh & f1 & F0 & aK0 & F0 ✕ aK0) (reify atom)) in
       linear (FUc & ep & Fuc & es & pC & ex2 & sh & Qb & f1 & F0 & aK0 & F0 ✕ aK0 & of_≡ hh) (reify atom)
+
+  -- The same, from the operators' contracts: k = 1 / mz, u = mx k, p = fx u, s = p + cx,
+  -- x = s − 1/2, each rounded once.
+  pub centre_float : (fx cx mx mz kc uc p s x one half : Float) (Mx Mz U K : ℝ)
+      → Good fx → Good cx → Good mx → Good mz
+      → T (fits binary64 kc) → T (fits binary64 uc) → T (fits binary64 p) → T (fits binary64 s)
+      → Good one → real one ≡ 𝟙 → Good half → real half ≡ bit 1
+      → bit 3 ≤ real fx → real fx ≤ whole 65536 → real cx ≤± whole 65536
+      → bit 3 ≤ Mz → bit 3 ≤ real mz → K * Mz ≡ 𝟙 → U * Mz ≡ Mx → abs Mx ≤ whole 28672
+      → real mx - Mx ≤± abs Mx * bit 53 + bit 78 → real mz - Mz ≤± Mz * bit 53 + bit 78
+      → IsQuotient binary64 one mz kc → IsProduct binary64 mx kc uc → IsProduct binary64 fx uc p
+      → IsSum binary64 p cx s → IsDifference binary64 s half x
+      → IsFinite x
+        × (real x - (real fx * U + real cx - real half)
+           ≤± whole 10 * bit 53 * (abs (real fx * U + real cx - real half) + whole 131072))
+  centre_float fx cx mx mz kc uc p s x one half Mx Mz U K FX CX MX MZ fk fu fp fs O ov H hv
+      f0 f1 c0 z0 z1 kz uz ax ex ez ik iu ip is ix =
+      let mpos : 𝟘 ≺ real mz = linear z1 (reify atom) in
+      let (k', kz') = inverse_of one mz O MZ mpos in
+      let m0 : 𝟘 ≤ real mz = linear z1 (reify atom) in
+      let k0 : 𝟘 ≤ k' = linear (of_≡ kz' & m0 ✕ square k' & multiple k' (of_≡ kz')) (reify atom) in
+      let k1 : k' ≤ whole 8 = linear (of_≡ kz' & k0 ✕ z1) (reify atom) in
+      let ok : real one * k' ≡ 𝟙 * k' = ap (λ z. z * k') ov in
+      let hk = quotient_relative one mz kc O MZ ik mpos k' kz' (abs-≤ _ _ (linear (of_≡ ok & k0 & k1) (reify atom))) in
+      let ak : abs (real one * k') ≤ k' = abs-≤ _ _ (linear (of_≡ ok & k0) (reify atom)) in
+      let ek : real kc - k' ≤± bit 53 * (abs k' + bit 70) =
+        linear (hk.1 & ak & ≤±-abs k' & of_≡ ok) (reify atom) in
+      let kcb : real kc ≤± whole 9 = linear (ek & abs-≤ _ _ (≤±_self _ k0) & k0 & k1) (reify atom) in
+      let mxb : real mx ≤± whole 28673 = linear (ex & ≤±_of_abs-≤ _ _ ax & ax) (reify atom) in
+      let muk = ≤±-mul _ _ _ _ mxb kcb in
+      let hu = product_relative mx kc uc MX (hk.0, fk) iu (abs-≤ _ _ (linear muk (reify atom))) in
+      let eu : real uc - real mx * real kc ≤± bit 53 * (abs (real mx * real kc) + bit 70) = linear hu.1 (reify atom) in
+      let amk : abs (real mx * real kc) ≤ whole 258057 = linear (abs-≤ _ _ muk) (reify atom) in
+      let ucb : real uc ≤± whole 258058 = linear (eu & amk & ≤±_of_abs-≤ _ _ amk) (reify atom) in
+      let fxb : real fx ≤± whole 65536 = linear (f0 & f1) (reify atom) in
+      let mfu = ≤±-mul _ _ _ _ fxb ucb in
+      let hp = product_relative fx uc p FX (hu.0, fu) ip (abs-≤ _ _ (linear mfu (reify atom))) in
+      let ep : real p - real fx * real uc ≤± bit 53 * (abs (real fx * real uc) + bit 70) = linear hp.1 (reify atom) in
+      let afu : abs (real fx * real uc) ≤ whole 16912089088 = linear (abs-≤ _ _ mfu) (reify atom) in
+      let pb : real p ≤± whole 16912089089 = linear (ep & afu & ≤±_of_abs-≤ _ _ afu) (reify atom) in
+      let hs = sum_relative p cx s (hp.0, fp) CX is (abs-≤ _ _ (linear (pb & c0) (reify atom))) in
+      let es : real s - (real p + real cx) ≤± bit 53 * (abs (real p + real cx) + bit 70) = linear hs.1 (reify atom) in
+      let apc : abs (real p + real cx) ≤ whole 16912154625 = abs-≤ _ _ (linear (pb & c0) (reify atom)) in
+      let sb : real s ≤± whole 16912154626 = linear (es & apc & ≤±_of_abs-≤ _ _ apc) (reify atom) in
+      let hx = difference_relative s half x (hs.0, fs) H ix (abs-≤ _ _ (linear (sb & of_≡ hv) (reify atom))) in
+      let ex2 : real x - (real s - real half) ≤± bit 53 * (abs (real s - real half) + bit 70) = linear hx.1 (reify atom) in
+      let F0 : 𝟘 ≺ real fx = linear f0 (reify atom) in
+      let (Fi, fi) = inverse_of fx fx FX FX F0 in
+      (hx.0,
+       centre_real (real fx) Fi (real cx) Mx Mz K U (real mx) (real mz) k' (real kc) (real uc) (real p) (real s) (real x) (real half)
+         f0 f1 fi c0 z0 z1 kz uz kz' hv ax ex ez ek eu ep es ex2)
