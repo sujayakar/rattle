@@ -187,3 +187,19 @@ Indexed camera degree gs splats count =
 abbrev pub Basis4 : List (List Float) → ℕ → Type 0
 Basis4 basis l = (j : ℕ) → j Nat.< 16 → (row : List Float) → get_elem? basis j ≡ some row
     → (v : Float) → get_elem? row l ≡ some v → Within 4 v
+
+-- ---- Four lanes at once, as `project_all` holds four Gaussians: each lane k < 4 of a vector.
+
+abbrev pub Lanes4 : (Float → Type 0) → List Float → Type 0
+Lanes4 P v = (k : ℕ) → k Nat.< 4 → (a : Float) → get_elem? v k ≡ some a → P a
+
+-- `two_sum`, lane by lane.
+abbrev pub Split4 : (a b s e : List Float) → Type 0
+Split4 a b s e = (k : ℕ) → k Nat.< 4 → (x y u v : Float) → get_elem? a k ≡ some x → get_elem? b k ≡ some y
+    → get_elem? s k ≡ some u → get_elem? e k ≡ some v → Split2 x y u v
+
+-- `exact_row`, lane by lane.
+abbrev pub Shifted4 : (rx ry rz : Float) (px py pz : List Float) (t : Float) (result : List Float) → Type 0
+Shifted4 rx ry rz px py pz t result = (k : ℕ) → k Nat.< 4 → (x y z a : Float)
+    → get_elem? px k ≡ some x → get_elem? py k ≡ some y → get_elem? pz k ≡ some z
+    → get_elem? result k ≡ some a → Shifted rx ry rz x y z t a

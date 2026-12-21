@@ -41,7 +41,7 @@ ghost { from std.Path use ◌≡◌ };
 ghost { from Rattle.model.specs.Tame use Within };
 ghost { from Rattle.model.specs.Tame use Dim };
 ghost { from Rattle.model.types use Rgb as SpecRgb };
-ghost { from Rattle.fast.specs.Projection use Basis4 };
+ghost { from Rattle.fast.specs.Projection use Basis4, Lanes4, Split4, Shifted4 };
 ghost { use Rattle.model.specs.Splat as spec };
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from Rattle.model.types use Camera as SpecCamera, Quaternion as SpecQuaternion };
@@ -174,7 +174,10 @@ fn exact_row(r: V3, p: V3, t: f64) -> f64
 
 /// `two_sum`, lane by lane.
 #[inline(always)]
-fn two_sum4(a: f64x4, b: f64x4) -> (f64x4, f64x4) {
+fn two_sum4(a: f64x4, b: f64x4) -> (f64x4, f64x4)
+    requires { Lanes4 (Within 1048576) a × Lanes4 (Within 1048576) b }
+    ensures { Split4 a b result.0 result.1 }
+{
     let s = a + b;
     let b_part = s - a;
     (s, (a - (s - b_part)) + (b - b_part))
@@ -182,7 +185,11 @@ fn two_sum4(a: f64x4, b: f64x4) -> (f64x4, f64x4) {
 
 /// `exact_row`, lane by lane, for four points (px, py, pz).
 #[inline(always)]
-fn exact_row4(r: V3, px: f64x4, py: f64x4, pz: f64x4, t: f64) -> f64x4 {
+fn exact_row4(r: V3, px: f64x4, py: f64x4, pz: f64x4, t: f64) -> f64x4
+    requires { Narrow 2 r.x × Narrow 2 r.y × Narrow 2 r.z × Narrow 4096 t }
+    requires { Lanes4 (Narrow 4096) px × Lanes4 (Narrow 4096) py × Lanes4 (Narrow 4096) pz }
+    ensures { Shifted4 r.x r.y r.z px py pz t result }
+{
     let (s, e1) = two_sum4(f64x4::splat(r.x) * px, f64x4::splat(r.y) * py);
     let (s, e2) = two_sum4(s, f64x4::splat(r.z) * pz);
     let (s, e3) = two_sum4(s, f64x4::splat(t));
