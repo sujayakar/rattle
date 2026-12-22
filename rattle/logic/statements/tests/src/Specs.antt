@@ -69,7 +69,7 @@ from RattleStatementsTests.Hosts {𝓁} use
     ProgramIsCorrect, empty_launch, known_test_host, only_functions, ranked, test_host
 from RattleStatementsTests.InStages {𝓁} use linked_correctly, staged
 from RattleTriples.Measure use no_calls, unbounded
-from RattleTriples.Memory {𝓁} use ReportsAreFree, SharesAreFree
+from RattleTriples.Memory {𝓁} use CallsAreKept, ReportsAreFree, SharesAreFree
 from RattleTypes.Builtin.Owned {𝓁} use scalar_in
 from RattleTypes.Observing use observed_always, observed_mono
 from std.Bool use false, true
@@ -259,16 +259,18 @@ needs_a_body :
     → MarkersHold markers × AreReadable markers.constants
     → SharesAreFree
     → ReportsAreFree
+    → CallsAreKept
     → ¬ (
         (f : Callee) (row : Row)
         → (it.specs S.declarations markers 0).Declares f row
         → Declared f row)
-needs_a_body markers it runtime laws shares reports declared =
+needs_a_body markers it runtime laws shares reports calls declared =
     let met =
       (it.holds runtime markers 0
           (record {
             shares = shares;
             reports = reports;
+            calls = calls;
             types = tt;
             impls = tt;
             statics = tt;

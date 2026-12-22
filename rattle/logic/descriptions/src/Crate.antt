@@ -37,7 +37,7 @@ from RattleSpecs.Objects {𝓁} use fn_pointer_type
 from RattleSpecs.Runtime {𝓁} use HasRuntime
 from RattleSpecs.Spec {𝓁} use Specs
 from RattleSpecs.Weakening {𝓁} use IsSound, MayWeaken, Weakening
-from RattleTriples.Memory {𝓁} use ReportsAreFree, SharesAreFree, static_at
+from RattleTriples.Memory {𝓁} use CallsAreKept, ReportsAreFree, SharesAreFree, static_at
 from std.Bool use cond, true
 from std.List use List, [], map, ◌∷◌
 from std.Logic use Lift
@@ -133,6 +133,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (runtime : HasRuntime) (markers : Ma
     -- A partial `main` may detach threads, and a total one starts with no share.
     pub shares : SharesAreFree
     pub reports : ReportsAreFree
+    pub calls : CallsAreKept
     pub types : AreAmong c.types S.declarations.types
     pub impls : AreAmong c.impls S.declarations.impls
     pub statics :

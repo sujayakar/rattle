@@ -27,7 +27,7 @@ from RattleSpecs.Forms.Constants {𝓁} use AreReadable
 from RattleSpecs.Markers {𝓁} use CopyImpl, Holding, Markers, MarkersHold, holding_at
 from RattleSpecs.Runtime {𝓁} use HasRuntime
 from RattleSpecs.Weakening {𝓁} use MayWeaken, Weakening
-from RattleTriples.Memory {𝓁} use ReportsAreFree, SharesAreFree
+from RattleTriples.Memory {𝓁} use CallsAreKept, ReportsAreFree, SharesAreFree
 from std.List use List, [], ◌∷◌
 from std.Logic use Lift
 from std.Option use Option, some
@@ -106,6 +106,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     pub laws : MarkersHold markers
     pub shares : SharesAreFree
     pub reports : ReportsAreFree
+    pub calls : CallsAreKept
 
   abbrev pub the_host : Host
   the_host = record {

@@ -213,7 +213,7 @@ abbrev IsTotalIf : Assumptions → Type 0
 IsTotalIf it = IsCorrect retrying 0 (record terminating { total = some it })
 
 abbrev it_returns : Assumptions
-it_returns = record usual_assumptions { returns = λ _ _. true }
+it_returns = record { returns = λ _ _. true; finitely_many = λ _. false }
 
 endless_retries : ¬ (IsTotalIf it_returns)
 endless_retries correct =
@@ -228,7 +228,7 @@ endless_retries correct =
       })
       0 (λ time _. counts_none (calls_of (after time start).1)) λ _. (_, _, refl)
   where
-    counts_none : (calls : List Exchange) → count usual_assumptions.finitely_many calls ≡ 0
+    counts_none : (calls : List Exchange) → count it_returns.finitely_many calls ≡ 0
     counts_none [] = refl
     counts_none (_ ∷ rest) = let others = counts_none rest in omega only others
 

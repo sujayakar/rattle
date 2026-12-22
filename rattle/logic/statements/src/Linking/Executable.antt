@@ -22,7 +22,7 @@ from RattleDescriptions.Program use
 from RattleDescriptions.Use {𝓁} use Host
 from RattleGuarantees.Calls use calls_of, is_of_report
 from RattleGuarantees.Crates use CrateCode, all_code, link, with_id
-from RattleGuarantees.Guarantee use Assumptions, IsCorrect as KeepsClaim
+from RattleGuarantees.Guarantee use Assumptions, IsCorrect as KeepsClaim, usual_assumptions
 from RattleGuarantees.Limit use DoesOnly, KeepsWithin
 from RattleGuarantees.Verified use with_statics
 from RattleIntegers.Integer use pos
@@ -37,7 +37,7 @@ from RattleOwnership.Stage use everything
 from RattleOwnership.Values use IsValidTarget
 from RattleSep.Conclusion use Guarantees
 from RattleSep.Memory {𝓁} use no_permissions
-from RattleSep.Outside use only_calls, usual_outside
+from RattleSep.Outside use only_calls
 from RattleSep.Proofs.Claim use Covers, Implies, keeps_claim
 from RattleSep.Proofs.Requests use does_only
 from RattleSep.State.Trace {𝓁} use same_calls
@@ -48,7 +48,7 @@ from RattleStatements.Mode {𝓁} use all_but_panics, deepened
 from RattleTriples.Fold use Fold
 from RattleTriples.Measure use Measure
 from RattleTriples.Memory {𝓁} use Protocol
-from RattleTriples.Outside use FreesReports, Outside, is_of, only_events
+from RattleTriples.Outside use FreesReports, KeepsAssumptions, Outside, is_of, only_events
 from RattleTriples.Permissions use Permissions, usual_permissions
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -97,7 +97,10 @@ permissions_of may_panic clauses =
       usual_permissions
 
 abbrev pub outside_of : (may_panic : Bool) → Outside
-outside_of may_panic = record usual_outside { may_hang = λ it. not (may_report may_panic it) }
+outside_of may_panic = record {
+  may_hang = λ it. not (may_report may_panic it || usual_assumptions.returns it.name it.arguments);
+  sets_back = usual_assumptions.finitely_many;
+}
 
 abbrev pub executable_of : (host : Host)
     → IsValidTarget host.target
@@ -163,13 +166,23 @@ abbrev pub is_free_in :
 is_free_in may_panic started clauses it =
     not ((protocol_of started clauses).covers it) && (permissions_of may_panic clauses).calls it
 
+returns_too : (first second : Bool) → first ≡ true → not (first || second) ≡ false
+returns_too = grind_qf
+
 pub frees_reports : (may_panic : Bool) (started : Model) (clauses : MainClauses {κ, μ})
     → may_panic ≡ true
     → FreesReports (outside_of may_panic) (is_free_in may_panic started clauses)
 frees_reports false _ _ clash _ _ = absurd (cc only clash)
-frees_reports true _ unconfined _ _ e = (refl, ap not e)
-frees_reports true _ (without_io _) _ _ e = (e, ap not e)
-frees_reports true _ _ _ _ e = (ap (λ b. not (not b) && b) e, ap not e)
+frees_reports true _ unconfined _ it e = (refl, returns_too (is_report it.name) _ e)
+frees_reports true _ (without_io _) _ it e = (e, returns_too (is_report it.name) _ e)
+frees_reports true _ _ _ it e =
+    (ap (λ b. not (not b) && b) e, returns_too (is_report it.name) _ e)
+
+pub keeps_assumptions : (may_panic : Bool) → KeepsAssumptions (outside_of may_panic)
+keeps_assumptions _ = record {
+  returns = λ _ e. grind_qf only e;
+  ends_waits = λ _ e. e;
+}
 
 -- ---- What a claim sees of a trace
 
@@ -272,7 +285,7 @@ mod _ (host : Host) (valid : IsValidTarget host.target) (crates : List CrateCode
   when_total false _ it claimed = absurd (none-ne-some it claimed)
   when_total true may_panic it claimed = (refl,
       subst (Covers (outside_of may_panic)) (some-injective _ it claimed)
-        (record { returns = λ _ hangs. hangs; setbacks = λ _ never. never }))
+        (record { returns = λ _ hangs. hangs; setbacks = λ _ counts. counts }))
 
   implies_claim : (id : ℕ) (wanted : MainMarks) (clauses : MainClauses {κ, μ})
       → let main : MainContract {κ, μ} = record { id = id; wanted = wanted; clauses = clauses } in

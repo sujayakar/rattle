@@ -8,10 +8,10 @@ from Prim.Native.String use String
 from RattleDenotation.Operations use Builtin, Invocation, call
 from RattleDenotation.Platform use Event, Exchange, SystemRequest, calls_in, requested
 from RattleDenotation.Program use Program
-from RattleGuarantees.Calls use calls_of, count, is_of_report
+from RattleGuarantees.Calls use calls_of, count, is_named, is_of_report
 from RattleGuarantees.Limit use KeepsWithin
 from RattleIntegers.Integer use pos
-from RattleLanguage.Options use bind, without
+from RattleLanguage.Options use any, bind, without
 from RattleLanguage.Syntax use FunctionId, Ty, u8, user_abort
 from RattleLanguage.Target use is_report
 from RattleLanguage.Types use scalar
@@ -134,9 +134,22 @@ pub record IsCorrect {κ μ} (program : Program) (main : FunctionId) (claim : Cl
 
 -- ---- What the compiler puts in a claim
 
--- It assumes nothing of any system call.
+-- These wait for no other program, so a claim assumes that they return. Total code may make them.
+abbrev pub waits_for_nobody : (name : String) → Bool
+waits_for_nobody name =
+    any (λ it. is_named it name) [ "dup2", "fchmod", "ftruncate", "getsid", "sync" ]
+
+-- A program makes this one again and again only while it waits for something, such as for a process
+-- to end. A claim assumes that each such wait ends.
+abbrev pub asks_again : (name : String) → Bool
+asks_again = is_named "getsid"
+
+-- It assumes nothing of any other system call.
 abbrev pub usual_assumptions : Assumptions
-usual_assumptions = record { returns = λ _ _. false; finitely_many = λ _. false }
+usual_assumptions = record {
+  returns = λ name _. waits_for_nobody name;
+  finitely_many = λ call. asks_again call.request.name;
+}
 
 abbrev pub NoIo {κ} : List Event → Type κ
 NoIo events = Lift {0, κ} ([] ≡ events)
@@ -161,6 +174,6 @@ apart_from_reports claim =
       always = λ events. claim.always (seen events);
       ensures = λ status events. claim.ensures status (seen events);
       total = bind claim.total λ it. some (record it {
-        returns = λ name arguments. it.returns name arguments || claim.may_panic && is_report name;
+        returns = λ name arguments. claim.may_panic && is_report name || it.returns name arguments;
       });
     }

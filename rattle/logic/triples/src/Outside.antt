@@ -7,7 +7,7 @@ from Prim.Native.Nat use ℕ
 from RattleDenotation.Operations use Request, await_reply
 from RattleDenotation.Platform use Event, Exchange, SystemRequest, replied, requested
 from RattleGuarantees.Calls use calls_of
-from RattleGuarantees.Guarantee use IsExit
+from RattleGuarantees.Guarantee use IsExit, usual_assumptions
 from RattleLanguage.Target use is_report
 from RattleLanguage.Value use Value
 from RattleMachine.World use RequestChoice
@@ -27,6 +27,15 @@ FreesReports outside is_free =
     (it : SystemRequest)
     → is_report it.name ≡ true
     → (is_free it ≡ true) × (outside.may_hang it ≡ false)
+
+-- Every claim of termination assumes this much of the calls, so every proof may count on it.
+pub record KeepsAssumptions (outside : Outside) : Type 0 where
+  pub returns : (it : SystemRequest)
+      → usual_assumptions.returns it.name it.arguments ≡ true
+      → outside.may_hang it ≡ false
+  pub ends_waits : (call : Exchange)
+      → usual_assumptions.finitely_many call ≡ true
+      → outside.sets_back call ≡ true
 
 -- How a program may end without aborting.
 pub data Ending : Type 0 where

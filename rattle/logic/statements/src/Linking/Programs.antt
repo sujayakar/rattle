@@ -264,6 +264,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (markers : Markers) (one : LinkedCra
       (record {
         shares = inside.shares;
         reports = inside.reports;
+        calls = inside.calls;
         types = types.0;
         impls = impls.0;
         statics = statics.0;
@@ -276,6 +277,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (markers : Markers) (one : LinkedCra
         record {
           shares = inside.shares;
           reports = inside.reports;
+          calls = inside.calls;
           types = types.1;
           impls = impls.1;
           statics = statics.1;

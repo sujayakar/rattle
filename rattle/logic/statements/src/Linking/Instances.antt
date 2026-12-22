@@ -150,6 +150,7 @@ with_instances {c} {imports} {exports} {needs} {offers} more later below one own
           (record {
             shares = inside.shares;
             reports = inside.reports;
+            calls = inside.calls;
             types = inside.types;
             impls = inside.impls;
             statics = inside.statics;
@@ -166,6 +167,7 @@ with_instances {c} {imports} {exports} {needs} {offers} more later below one own
           (record {
             shares = inside.shares;
             reports = inside.reports;
+            calls = inside.calls;
             types = tt;
             impls = tt;
             statics = tt;

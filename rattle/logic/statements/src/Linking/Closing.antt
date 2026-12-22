@@ -69,7 +69,8 @@ pub from RattleStatements.Linking.Distinct {𝓁} use are_distinct, scanned
 from RattleStatements.Linking.Distinct {𝓁} use each_found
 from RattleStatements.Linking.Executable {κ, μ, 𝓁} use
     detaches_or_retires, shares_are_free, RunsCorrectly, beside, executable_of, keeps_main_claim,
-    protocol_of, wanted_of_main, is_the_link, fold_of_main, main_does_only, frees_reports, and_marks
+    protocol_of, wanted_of_main, is_the_link, fold_of_main, main_does_only, frees_reports, and_marks,
+    keeps_assumptions
 from RattleStatements.Linking.Finding {𝓁} use each_equal, every_by, every_in, every_joined, rules_of
 from RattleStatements.Linking.Holdings {𝓁} use all_readable, each_listed
 pub from RattleStatements.Linking.Launching {𝓁} use
@@ -96,8 +97,8 @@ from RattleStatements.Proofs.Pointers {𝓁} use above_alive_floor
 from RattleStatements.Use {𝓁} use calls_function
 from RattleTriples.Fold use Fold
 from RattleTriples.Measure use Measure, no_calls
-from RattleTriples.Memory {𝓁} use ReportsAreFree, SharesAreFree
-from RattleTriples.Outside use FreesReports
+from RattleTriples.Memory {𝓁} use CallsAreKept, ReportsAreFree, SharesAreFree
+from RattleTriples.Outside use FreesReports, KeepsAssumptions
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl
@@ -225,6 +226,7 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
   mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (basics : HasRuntime)
       (same_globals : the_globals ≡ basics.globals.globals) (same_host : host ≡ the_host)
       (zeroed : AllStartZeroed c.thread_locals) (shares : SharesAreFree) (reports : ReportsAreFree)
+      (calls : CallsAreKept)
       (sees : Sees the_crate.exports) (has_inputs : Sees the_loaders.exports)
       (has_foreign : Sees the_assumed) (may : MayWeakenBy (items_at S.declarations c.weakenings))
       (marks : mark_by (rule_for (rules_of c.rules)) ≡ S.mark)
@@ -242,6 +244,7 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
         let inside : InProgram basics the_markers c = record {
           shares = shares;
           reports = reports;
+          calls = calls;
           types = each_found _ c.types (λ i. (distinct i D).0) sees.has_types;
           impls = each_found _ c.impls (λ i. (distinct i D).1) sees.has_impls;
           statics =
@@ -319,7 +322,8 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
         × (host ≡ record { target = D.target; limits = D.limits; system_calls = calls })
         × AllStartZeroed ⦃D = D⦄ c.thread_locals
         × (g.retires_main ≡ true)
-        × (g.fold.may_abort ≡ true → FreesReports g.outside g.is_free);
+        × (g.fold.may_abort ≡ true → FreesReports g.outside g.is_free)
+        × KeepsAssumptions g.outside;
     marks = some the_marks;
   }
 
@@ -335,7 +339,7 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
               (λ may it e.
                 let known = met.0.4 may it e in
                 (ap (λ b. cond b (S.machine.is_free it) false) (sym e) ∙ known.0, known.1))
-              sees sees_inputs sees_foreign may (met.1).0 (subst AllFollowed (met.1).0 followed) in
+              met.0.5 sees sees_inputs sees_foreign may (met.1).0 (subst AllFollowed (met.1).0 followed) in
           it.1.functions (it.2, all_readable ⦃R = R⦄ ⦃S = S⦄ c.statics (it.1.statics it.2))
             (item_in c.functions)
             (each_found _ c.functions (λ i. (distinct i S.declarations).2) λ _ _ e. e)
@@ -437,9 +441,12 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
                   inside.claims
                   λ may.
                     frees_reports main.wanted.may_panic launch.started main.clauses (panics may) in
+              let calls : CallsAreKept =
+                subst (λ (g : Guarantee {𝓁}). KeepsAssumptions g.outside) inside.claims
+                  (keeps_assumptions main.wanted.may_panic) in
               let has_inputs = (inside.sees.1).0 in
               let it =
-                delivered basics refl same_host zeroed shares reports inside.sees.0 has_inputs
+                delivered basics refl same_host zeroed shares reports calls inside.sees.0 has_inputs
                   inside.sees_foreign
                   (are_listed (items_at S.declarations c.weakenings)
                     λ I a s h. inside.weakenings I a s (inl h))
@@ -450,6 +457,7 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
                 laws = it.2;
                 shares = shares;
                 reports = reports;
+                calls = calls;
               } in
               let P = UseHolds G all.height in
               let offer =
@@ -463,7 +471,8 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
                       met = ((refl, same_host, zeroed, are_free,
                             λ may it e.
                               let known = reports may it e in
-                              (ap (λ b. cond b (S.machine.is_free it) false) e ∙ known.0, known.1)),
+                              (ap (λ b. cond b (S.machine.is_free it) false) e ∙ known.0, known.1),
+                            calls),
                           (marks, tt));
                       sees = inside.sees.0 & (inside.sees.1).0 & inside.sees_foreign & no_more;
                       relied_on = tt;

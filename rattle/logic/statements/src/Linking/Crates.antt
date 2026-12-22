@@ -42,7 +42,7 @@ from RattleStatements.Linking.Laws {𝓁} use
     ProvedLaw, every_law, law_answers, laws_hold, were_found_with, with_laws
 from RattleStatements.Linking.SyncStatics {𝓁} use SyncTest, is_sync_with, statics_sync
 from RattleStatements.Use {𝓁} use MeetsOffer, ProvedFunction
-from RattleTriples.Memory {𝓁} use ReportsAreFree, SharesAreFree
+from RattleTriples.Memory {𝓁} use CallsAreKept, ReportsAreFree, SharesAreFree
 from native.Bool use leb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -432,17 +432,18 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (runtime : HasRuntime) (markers : Ma
       },
         each_listed rest λ f row it. declared f row (inr it))
 
-  abbrev basics : MarkersHold markers × SharesAreFree × ReportsAreFree → Basics
+  abbrev basics : MarkersHold markers × SharesAreFree × ReportsAreFree × CallsAreKept → Basics
   basics laws = record {
     runtime = runtime;
     markers = markers;
     laws = laws.0;
     shares = laws.1;
     reports = laws.2;
+    calls = laws.3;
   }
 
   as_uses :
-      (laws : MarkersHold markers × SharesAreFree × ReportsAreFree) (callees : ℕ) (uses : List Use)
+      (laws : MarkersHold markers × SharesAreFree × ReportsAreFree × CallsAreKept) (callees : ℕ) (uses : List Use)
       → AllHold runtime markers callees uses
       → UsesHold (basics laws) callees uses
   as_uses _ _ [] _ = tt
@@ -466,7 +467,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (runtime : HasRuntime) (markers : Ma
           copies_sound rest each.1)
 
     statics_start :
-        MarkersHold markers × SharesAreFree × ReportsAreFree
+        MarkersHold markers × SharesAreFree × ReportsAreFree × CallsAreKept
         → (all : List ProvedStatic) → Every (λ (one : ProvedStatic). AreFound 0 one.uses) all
         → Every CanStart (map static_of all)
     statics_start _ [] _ = tt
@@ -475,7 +476,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (runtime : HasRuntime) (markers : Ma
             (as_uses laws base one.uses (sound 0 one.uses each.0 base omega)),
           statics_start laws rest each.1)
 
-    mod _ (laws : MarkersHold markers × SharesAreFree × ReportsAreFree)
+    mod _ (laws : MarkersHold markers × SharesAreFree × ReportsAreFree × CallsAreKept)
         (readable : AreReadable markers.constants) (bodies : ℕ → Option Function) where
       abbrev MetGiven : RankedFunction → Body → Type (𝓁 + 2)
       MetGiven one body =
@@ -646,12 +647,12 @@ crate_is_proved c imports exports proofs checks =
                       (λ one. map some one.uses) proofs.copies λ i. (answers i).1);
                 statics = λ laws.
                     statics_start runtime markers base finder sound
-                      (laws, inside.shares, inside.reports) proofs.statics
+                      (laws, inside.shares, inside.reports, inside.calls) proofs.statics
                       (each_equal (λ (one : ProvedStatic). map (finder 0) one.uses)
                         (λ one. map some one.uses) proofs.statics λ i. (answers i).2);
                 functions = λ laws bodies among below.
-                    let basics : MarkersHold markers × SharesAreFree × ReportsAreFree =
-                      (laws.0, inside.shares, inside.reports) in
+                    let basics : MarkersHold markers × SharesAreFree × ReportsAreFree × CallsAreKept =
+                      (laws.0, inside.shares, inside.reports, inside.calls) in
                     let found =
                       each_equal (λ (one : RankedFunction). map (finder one.rank) one.uses)
                         (λ one. map some one.uses) functions λ i. (answers i).0 in
