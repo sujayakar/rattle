@@ -29,7 +29,7 @@ use X86.Machine.ReadAhead
 from X86.Machine.ReadAhead use ReadAhead
 from X86.Machine.Request use PlatformReq, Req
 from X86.Machine.Timers use Apic-pulse
-from X86.State.Apic use Apic, ApicSignal, TimerKind
+from X86.State.Apic use Apic, ApicMessage, ApicSignal, TimerKind
 from X86.State.Mode use Regs-paging, Regs-runsPlainly
 from X86.State.Paging use Paging
 from X86.State.Regs use Regs
@@ -57,6 +57,7 @@ pub record Setup : Type 1 where
   -- What its tasks may ask of the machine. The kernel may also name services that it never asks for,
   -- such as those that end a process that panics.
   pub Serves : Service → Type 0
+  pub sends : ApicMessage → Bool  -- the interrupts that its devices may send
 
 abbrev pub count_of : Setup → ℕ
 count_of setup = suc setup.chip.config.lastCore

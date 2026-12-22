@@ -10,7 +10,7 @@ from Rattle.bare.specs.Lemmas.Machine use
     settles, shown_in, updated
 from Rattle.bare.specs.Lemmas.Numbered use internal_steps, numbered, same_contents, serves
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
-from Rattle.bare.specs.Lemmas.Relation use IsTied, IsWellBehaved, processor_of
+from Rattle.bare.specs.Lemmas.Relation use AsksWell, IsTied, processor_of
 from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, count_of, is_port, is_read, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
     asks_platform, follows_step, is_busy, is_commit, silent_shows_nothing
@@ -24,7 +24,7 @@ from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Machine use Process
 from RattleThreads.Proofs.Solo.Systems use by_option
-from RattleThreads.Runs use ProcessSteps
+from RattleThreads.Runs use IsSound, ProcessSteps
 from RattleX86Process.Proofs.Memory use Internal_keeps_others, get-write_unwritten
 from RattleX86Words.Proofs.Equality use beq_of_eq
 from RattleX86Words.Proofs.Lists use not-mem-nil
@@ -138,6 +138,14 @@ from_append _ [] _ _ late it listed = late it listed
 from_append _ (_ ∷ _) _ early _ it ◌∈◌.head = early it ◌∈◌.head
 from_append Holds (_ ∷ before) after early late it (◌∈◌.tail listed) =
     from_append Holds before after (λ it listed. early it (◌∈◌.tail listed)) late it listed
+
+from_map : {A B : Type 0} (f : A → B) (Holds : B → Type 0) (items : List A)
+    → ((it : A) → Holds (f it))
+    → (it : B) → it ∈ L.map f items
+    → Holds it
+from_map _ _ [] _ _ listed = absurd (not-mem-nil listed)
+from_map _ _ (first ∷ _) each _ ◌∈◌.head = each first
+from_map f Holds (_ ∷ items) each it (◌∈◌.tail listed) = from_map f Holds items each it listed
 
 mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     {machine : X86Machine (count_of setup)} {now : Process (processor_of setup)}
@@ -290,7 +298,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
   access_lengthens (some _) served = serving_lengthens served
 
   mod _ (valid : AreValid (pages_in setup)) (goes_on : now.ended ≡ none)
-      (behaves : (id : ThreadId) → IsWellBehaved setup now id) where
+      (are_sound : (id : ThreadId) → IsSound setup.host now id) where
     pub tied : (slot : ℕ) (id : ThreadId)
         → seat slot ≡ some id
         → IsTied setup (numbered machine.mem) seat now slot id
@@ -300,7 +308,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
       seated = seated;
       are_valid = valid;
       matches = running.settled.matches;
-      behaves = behaves id;
+      is_sound = are_sound id;
     }
 
     pub busy_at : (core : Fin (count_of setup)) (id : ThreadId)
@@ -360,6 +368,10 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           (Config.isRam setup.chip.config.cfg)
           (Table.get machine.processors core)
           event c)
+        (is_served : (id : ThreadId)
+          → seat core.val ≡ some id
+          → (Table.get machine.processors core).status ≡ Status.ready
+          → AsksWell setup now id)
         (serves : Machine-Serve setup.chip.config.cfg
           (x86Memory setup.chip.config.cfg.profile)
           machine core event after) where
@@ -463,7 +475,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                 (lost : Table.get (numbered after.mem).buffer (Agent.processor slot)
                   ≡ L.drop 1 (Table.get (numbered machine.mem).buffer (Agent.processor slot))).
               keeps_stores {after = numbered after.mem} longer slot id seated lost in
-          elim (follows_step around services own tables kept calm doing step served.accesses
+          elim (follows_step around services own tables kept calm doing (is_served id here) step served.accesses
             served.arrives) [
               | inl outcome ↦
                   let follows = outcome.follows in
@@ -735,18 +747,45 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     -- ## Any step
 
     pub moves : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
+        -- A processor needs a service of its machine only as it comes to ask for it.
+        → ((core : Fin (count_of setup)) (id : ThreadId)
+            → seat core.val ≡ some id
+            → (Table.get machine.processors core).status ≡ Status.ready
+            → AsksWell setup now id)
         → Machine-Step x86Isa setup.chip.config.cfg
             (x86Memory setup.chip.config.cfg.profile)
             machine label after
-        → X86.Machine.Label.closed (λ _. false) label ≡ true
+        → X86.Machine.Label.closed setup.sends label ≡ true
         → HasFollowed cores seat machine now has_retired label after
-    unfolding X86.Machine.Label.closed X86.Machine.Platform.tick
-    moves (Machine-Step.processor {i} step serves) _ =
-        by_option (seat i.val) (while_idle i step serves) (while_seated i step serves)
-    moves (Machine-Step.memory step) _ = by_memory step
-    moves (Machine-Step.device _) never = absurd (false≢true never)
-    moves Machine-Step.deviceInterrupt never = absurd (false≢true never)
-    moves Machine-Step.tick _ =
+    unfolding X86.Machine.Label.closed X86.Machine.Platform.tick X86.Machine.Platform.post
+        X86.Machine.Platform.targets
+    moves is_served (Machine-Step.processor {i} step serves) _ =
+        by_option (seat i.val) (while_idle i step (is_served i) serves)
+          (while_seated i step (is_served i) serves)
+    moves _ (Machine-Step.memory step) _ = by_memory step
+    moves _ (Machine-Step.device _) never = absurd (false≢true never)
+    moves _ (Machine-Step.deviceInterrupt {m}) sends =
+        stays_put refl refl refl (λ _ _ _. refl)
+          (record {
+            settled = record {
+              same_mapped = running.settled.same_mapped;
+              matches = running.settled.matches;
+              has_tables = running.settled.has_tables;
+              no_shootdowns = running.settled.no_shootdowns;
+              messages = λ core signal.
+                  from_append
+                    (λ (it : Fin (count_of setup) × ApicSignal). (cores.around it.0).MayArrive it.1)
+                    machine.platform.inFlight _ (λ it. running.settled.messages it.0 it.1)
+                    (from_map (λ i. (i, m.signal))
+                      (λ (it : Fin (count_of setup) × ApicSignal). (cores.around it.0).MayArrive it.1)
+                      _ λ core. cores.hears m sends core)
+                    (core, signal);
+            };
+            unseated = running.unseated;
+            each = running.each;
+          })
+          λ _. omega
+    moves _ Machine-Step.tick _ =
         stays_put refl refl refl (λ _ _ _. refl)
           (record {
             settled = record {
@@ -760,10 +799,10 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             each = running.each;
           })
           λ _. omega
-    moves (Machine-Step.timer {i} {which}) _ = ticks i which
-    moves (Machine-Step.shootdown before after sent _ _ _ _) _ =
+    moves _ (Machine-Step.timer {i} {which}) _ = ticks i which
+    moves _ (Machine-Step.shootdown before after sent _ _ _ _) _ =
         absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
-    moves (Machine-Step.skipShootdown before after sent _ _ _) _ =
+    moves _ (Machine-Step.skipShootdown before after sent _ _ _) _ =
         absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
-    moves (Machine-Step.splitShootdown before after sent _ _ _) _ =
+    moves _ (Machine-Step.splitShootdown before after sent _ _ _) _ =
         absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))

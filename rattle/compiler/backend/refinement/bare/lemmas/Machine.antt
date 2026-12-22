@@ -33,7 +33,7 @@ from X86.Machine.Prog use Unmodelled
 from X86.Machine.Step use Processor-Step
 from X86.Machine.Timers use Apic-pulse
 from X86.Proofs.Basics use get_set_other, get_set_same
-from X86.State.Apic use ApicSignal, TimerKind
+from X86.State.Apic use ApicMessage, ApicSignal, TimerKind
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -86,6 +86,9 @@ pub record Cores (setup : Setup) : Type 1 where
   pub around : (core : Fin (count_of setup)) → Surroundings setup core
   pub services : (core : Fin (count_of setup)) → Services (around core)
   pub idling : (core : Fin (count_of setup)) → Idling (around core)
+  pub hears : (message : ApicMessage)
+      → setup.sends message ≡ true
+      → (core : Fin (count_of setup)) → (around core).MayArrive message.signal
   pub same_tables : (one other : Fin (count_of setup)) {contents : _}
       → (around one).HasTables contents
       → (around other).HasTables contents

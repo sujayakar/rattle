@@ -56,14 +56,19 @@ mod _ (setup : Setup) (IsServing : ServiceRelation setup) where
         → IsServing saved status task has_retired
         → IsDoing stable saved status task has_retired
 
+-- A task that asks for a service asks for one that its machine has.
+abbrev pub AsksWell : (setup : Setup) → Process (processor_of setup) → ThreadId → Type 0
+AsksWell setup now id =
+    (registers : Registers) (service : Service)
+    → now.tasks id ≡ Task.ready registers
+    → setup.host.kernel.service_at registers ≡ some service
+    → setup.Serves service
+
 -- What the kernel's own proof says of each of its tasks.
 pub record IsWellBehaved (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId)
     : Type 0 where
   pub is_sound : IsSound setup.host now id
-  pub is_served : (registers : Registers) (service : Service)
-      → now.tasks id ≡ Task.ready registers
-      → setup.host.kernel.service_at registers ≡ some service
-      → setup.Serves service
+  pub is_served : AsksWell setup now id
 
 mod _ (setup : Setup) where
   -- All that a step relies on. `real` is the machine's memory.
@@ -74,4 +79,4 @@ mod _ (setup : Setup) where
     pub seated : seat slot ≡ some id
     pub are_valid : AreValid (pages_in setup)
     pub matches : MemoryMatches (pages_in setup) seat real now.memory
-    pub behaves : IsWellBehaved setup now id
+    pub is_sound : IsSound setup.host now id

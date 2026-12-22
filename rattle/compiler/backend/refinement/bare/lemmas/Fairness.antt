@@ -110,7 +110,7 @@ mod _ {setup : Setup} (run : Running setup) (state : ℕ → X86Machine (count_o
           → IsBusy setup core (run.cores.around core) (Table.get (state time).processors core)
       busy time goes_on =
           busy_at ((at time).runs goes_on) run.are_valid goes_on
-            (run.behaves _ _ (at time).reached goes_on) core id here
+            (λ id. (run.behaves _ _ (at time).reached goes_on id).is_sound) core id here
 
       pace_at : (time : ℕ)
           → (now_at time).ended ≡ none

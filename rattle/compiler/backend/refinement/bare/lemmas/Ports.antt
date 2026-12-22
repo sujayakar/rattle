@@ -265,19 +265,20 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         → now.tasks id ≡ Task.ready (registers_with resumes saved.user)
         → (service : Service)
         → setup.host.kernel.service_at (registers_with resumes saved.user) ≡ some service
+        → setup.Serves service
         → ServesPort saved
             (Status.running EntryPoint.instruction
               (Sem.run instructionCycle (setup.chip.config.cfg.cpu core) saved))
             (Task.ready (registers_with resumes saved.user))
             false
-    starts_port core {saved} {resumes} kept may is_task service asks =
+    starts_port core {saved} {resumes} kept may is_task service asks serves =
         let bytes =
           λ (address : ℕ). toNat (Table.get real.contents (place_of (pages_in setup) address)) in
         let has_image : Holds bytes (code_bytes setup.host.image) = λ address n found.
           tied.matches.ram address (tied.are_valid.image_is_constant address (ap is_some found)).0
           ∙ tied.matches.has_image address n found in
         let (wanted, call, finds) =
-          uses.is_call _ service asks (tied.behaves.is_served _ service is_task asks) in
+          uses.is_call _ service asks serves in
         before_port (record { registers = registers_with resumes saved.user; bytes = bytes }) wanted
           call (service, asks, finds) has_image
           (new_attempt tied.are_valid (code_has_rights tied.are_valid) setup.chip core saved
@@ -735,7 +736,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     tells_nothing = λ _. TellsPort.asks_nothing;
     IsOver = HasLeft around;
     begins =
-        λ tied kept may is_task service asks. starts_port tied core kept may is_task service asks;
+        λ tied kept may is_task service asks serves.
+            starts_port tied core kept may is_task service asks serves;
     is_busy = λ tied kept calm serving. port_is_busy tied around kept calm refl serving;
     follows = λ tied tables busy serving executes served.
         follows_port tied around tables busy.has_control busy.is_calm refl refl serving executes

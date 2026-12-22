@@ -60,7 +60,7 @@ abbrev pub Step : (setup : Setup)
 Step setup before label after =
     Machine-Step x86Isa setup.chip.config.cfg (x86Memory setup.chip.config.cfg.profile) before label
       after
-    × (X86.Machine.Label.closed (λ _. false) label ≡ true)
+    × (X86.Machine.Label.closed setup.sends label ≡ true)
 
 mod _ {setup : Setup} (run : Running setup) where
   -- The process has got here, and unless it has ended, the machine still runs it.
@@ -95,7 +95,9 @@ mod _ {setup : Setup} (run : Running setup) where
       goes goes_on =
           let it =
             moves (old.runs goes_on) run.are_valid goes_on
-              (run.behaves old.labels old.now old.reached goes_on) step quiet in
+              (λ id. (run.behaves old.labels old.now old.reached goes_on id).is_sound)
+              (λ _ id _ _. (run.behaves old.labels old.now old.reached goes_on id).is_served) step
+              quiet in
           record {
             new = record {
               now = it.later;

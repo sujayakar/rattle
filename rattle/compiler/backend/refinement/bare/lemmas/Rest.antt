@@ -178,6 +178,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       services = λ core. port_services uses_none (around core);
       idling = no_idling;
       same_tables = cores.same_tables;
+      hears = cores.hears;
     }
 
     mod _ {there : X86Machine (count_of setup)} {later : Process (processor_of setup)}

@@ -10,7 +10,7 @@ from Rattle.bare.specs.Lemmas.Follows use Follows, IsFollowed, stands_still
 from Rattle.bare.specs.Lemmas.Instructions use
     EachExecutes, follows_answer, follows_beginning, follows_commit, is_justified, keeps_control,
     never_exits
-from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
+from Rattle.bare.specs.Lemmas.Relation use AsksWell, IsDoing, IsTied, ServiceRelation, processor_of
 from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count_of
 from Rattle.bare.specs.Lemmas.Unasked use Arrives, Executes, IsBusy, StaysPut, stays_or_executes
 from Rattle.x86_processor.specs.Instruction use MayResume, Registers, registers_of, registers_with
@@ -159,6 +159,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → now.tasks id ≡ Task.ready (registers_with resumes saved.user)
         → (service : Service)
         → setup.host.kernel.service_at (registers_with resumes saved.user) ≡ some service
+        → setup.Serves service
         → IsServing saved
             (Status.running EntryPoint.instruction
               (Sem.run instructionCycle (setup.chip.config.cfg.cpu core) saved))
@@ -329,11 +330,12 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → real ≡ memory
         → MayResume resumes c.regs.user
         → now.tasks id ≡ Task.ready (registers_with resumes c.regs.user)
+        → AsksWell setup now id
         → Next false false
             (Processor.enter c x86Isa (setup.chip.config.cfg.cpu core) EntryPoint.instruction)
             memory
     unfolding Processor.enter
-    starts {c} {resumes} {memory} kept calm tables same may is_task =
+    starts {c} {resumes} {memory} kept calm tables same may is_task is_served =
         subst⁻¹
           (λ rest.
             Next false false (record c { status = Status.running EntryPoint.instruction rest })
@@ -346,7 +348,9 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
                   may is_task)
                 λ service asks.
                   stands_still tied false is_task tied.matches
-                    (IsDoing.in_service (services.begins tied kept may is_task service asks)) refl
+                    (IsDoing.in_service (
+                      services.begins tied kept may is_task service asks (
+                        is_served _ service is_task asks))) refl
                     λ never. absurd (false≢true never)))
             kept calm tables)
 
@@ -372,22 +376,24 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → c.status ≡ status
         → now.tasks id ≡ task
         → Doing c.regs status task had_retired
+        → (c.status ≡ Status.ready → AsksWell setup now id)
         → Executes setup core c event after
         → Accesses setup slot event real memory
         → NextAfter event had_retired after memory
     unfolding ProcessorEvent-access
-    follows_execution tables kept calm _ is_task (IsDoing.is_between may) (Executes.begins _) same =
+    follows_execution tables kept calm _ is_task (IsDoing.is_between may) is_served
+          (Executes.begins ready) same =
         is_silent refl (
           starts kept calm (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables)
-            same may is_task)
-    follows_execution _ _ _ is_status _ (IsDoing.is_between _) (Executes.is_answered asking _) _ =
+            same may is_task (is_served ready))
+    follows_execution _ _ _ is_status _ (IsDoing.is_between _) _ (Executes.is_answered asking _) _ =
         absurd (cc only (is_status, asking))
-    follows_execution _ _ _ is_status _ (IsDoing.is_between _) (Executes.retires asking) _ =
+    follows_execution _ _ _ is_status _ (IsDoing.is_between _) _ (Executes.retires asking) _ =
         absurd (cc only (is_status, asking))
-    follows_execution _ _ _ is_status _ (IsDoing.is_between _) (Executes.exits _ asking) _ =
+    follows_execution _ _ _ is_status _ (IsDoing.is_between _) _ (Executes.exits _ asking) _ =
         absurd (cc only (is_status, asking))
     follows_execution {c} {memory} {had_retired} tables kept calm is_status is_task
-          (IsDoing.in_instruction within each)
+          (IsDoing.in_instruction within each) _
           (Executes.is_answered {entry} {next} {answer} {after} asking answered) served =
         let same = same_rest (sym is_status ∙ asking) in
         let own = subst (EachExecutes services.IsServing tied within is_task c.regs) same each in
@@ -405,7 +411,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
             (keeps_control services.IsServing tied within is_task entry kept own matched) still_calm
             still_tables)
     follows_execution tables kept calm is_status is_task
-          (IsDoing.in_instruction {entry} {rest} within each) (Executes.retires {r} asking) same =
+          (IsDoing.in_instruction {entry} {rest} within each) _ (Executes.retires {r} asking) same =
         let own =
           subst (EachExecutes services.IsServing tied within is_task _)
             (same_rest (sym is_status ∙ asking)) each in
@@ -415,29 +421,29 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
             (subst (IsFollowed {IsServing = services.IsServing} tied false true r Status.ready) same
               follows)
             control calm (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables))
-    follows_execution _ _ _ is_status is_task (IsDoing.in_instruction within each)
+    follows_execution _ _ _ is_status is_task (IsDoing.in_instruction within each) _
           (Executes.exits how asking) _ =
         absurd (
           never_exits services.IsServing tied within is_task how (
             subst (EachExecutes services.IsServing tied within is_task _)
               (same_rest (sym is_status ∙ asking)) each))
-    follows_execution _ _ _ is_status _ (IsDoing.in_instruction _ _) (Executes.begins ready) _ =
+    follows_execution _ _ _ is_status _ (IsDoing.in_instruction _ _) _ (Executes.begins ready) _ =
         absurd (cc only (is_status, ready))
-    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) (Executes.begins ready) _ =
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) _ (Executes.begins ready) _ =
         absurd (cc only (is_status, ready))
-    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _)
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) _
           (Executes.is_answered asking _) _ =
         absurd (cc only (same_rest (sym is_status ∙ asking)))
-    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) (Executes.exits _ asking) _ =
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) _ (Executes.exits _ asking) _ =
         absurd (cc only (same_rest (sym is_status ∙ asking)))
-    follows_execution tables kept calm is_status is_task (IsDoing.after_last_access control)
+    follows_execution tables kept calm is_status is_task (IsDoing.after_last_access control) _
           (Executes.retires asking) same =
         let ended = same_result (same_rest (sym is_status ∙ asking)) in
         is_silent refl (
           outcome (commits_late is_task ended same) (subst (HasControl setup) ended control) calm
             (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables))
     follows_execution {c} {had_retired} {task} tables kept calm is_status is_task
-          (IsDoing.in_service serving) executes served =
+          (IsDoing.in_service serving) _ executes served =
         services.follows tied tables
           (busy_with kept calm is_status is_task (IsDoing.in_service serving))
           (subst⁻¹ (λ it. services.IsServing c.regs it (now.tasks id) had_retired) is_status
@@ -453,6 +459,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → HasControl setup c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → Doing c.regs c.status (now.tasks id) had_retired
+        → (c.status ≡ Status.ready → AsksWell setup now id)
         → Processor-Step x86Isa setup.chip.config.cfg.profile
             (setup.chip.config.cfg.cpu core)
             (Config.isRam setup.chip.config.cfg)
@@ -462,10 +469,10 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         → NextAfter event had_retired after memory
           ⊎ ((ProcessorEvent-executes event ≡ false)
               × StaysPut setup core around {seat = seat} now c after memory)
-    follows_step tables kept calm doing step served arrives =
+    follows_step tables kept calm doing is_served step served arrives =
         elim (stays_or_executes setup core around now tied tables (is_busy kept calm doing) step
           served arrives) [
             | inl still ↦ inr still
             | inr executes ↦
-                inl (follows_execution tables kept calm refl refl doing executes served)
+                inl (follows_execution tables kept calm refl refl doing is_served executes served)
           ]

@@ -133,7 +133,7 @@ mod _ {setup : Setup} (run : Running setup) where
         λ id here.
           let busy =
             busy_at (stage.runs goes_on) run.are_valid goes_on
-              (run.behaves stage.labels stage.now stage.reached goes_on) core id here in
+              (λ id. (run.behaves stage.labels stage.now stage.reached goes_on id).is_sound) core id here in
           let up =
             busy_is_up (Table.get machine.processors core) busy.never_stops
               λ _ _. busy.never_exits in
