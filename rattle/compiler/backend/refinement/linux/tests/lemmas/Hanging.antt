@@ -32,10 +32,14 @@ from std.Bool use Bool, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
+
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev assuming : (name : String) → Assumptions
 assuming wanted = record usual_assumptions { returns = λ name _. is_named wanted name }
+
+abbrev assuming_none : Assumptions
+assuming_none = record usual_assumptions { returns = λ _ _. false }
 
 abbrev total : Claim {0, 0} → Assumptions → Claim {0, 0}
 total claim assumed = record claim { total = some assumed }
@@ -181,14 +185,14 @@ mod _ (config : RuntimeConfig) (program : Program) (main : FunctionId) (claim : 
   ReaderEnds assumed = MeetsClaim config program main (λ _. total claim assumed) reader
 
   -- It has to end even if every call may hang.
-  naming_no_call_is_refused : ¬ (ReaderEnds usual_assumptions)
+  naming_no_call_is_refused : ¬ (ReaderEnds assuming_none)
   naming_no_call_is_refused meets =
       let (first, found, waits) = when_loaded (loaded reader) (Waits any_call) waits_if_any_may in
       let runs = usually_runs_well (
         meets.runs plain_host launch any_call (in_world first) (host_exists is_plain)
           (starts any_call first reader found)) in
-      runs.ends usual_assumptions refl (λ _ _ never. sym never) (run any_call first)
-        (is_fair first found any_call waits) 40 (settles first found usual_assumptions)
+      runs.ends assuming_none refl (λ _ _ never. sym never) (run any_call first)
+        (is_fair first found any_call waits) 40 (settles first found assuming_none)
         (is_endless first found)
 
   -- This goes through `AnyWorld`, whose world needn't promise a reply to `read`.
