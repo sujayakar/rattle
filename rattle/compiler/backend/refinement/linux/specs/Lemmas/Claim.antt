@@ -7,8 +7,7 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌≤◌
 from Prim.Native.String use String
 from Rattle.linux.specs.Claim use KeepsClaim, MeetsClaim, RunsWell, ShowsOnly, source_of
 from Rattle.linux.specs.Executable use
-    IsCompiledFrom, IsHost, IsStart, Process, RunsAs, is_open, linux_with, outside, snapshot,
-    was_killed
+    IsCompiledFrom, IsHost, IsStart, Process, RunsAs, is_open, linux_with, outside, snapshot, was_killed
 from Rattle.linux.specs.Lemmas.Inputs use inputs_are_possible
 from Rattle.linux.specs.Lemmas.Placement use usually_runs_well
 from Rattle.linux.specs.Lemmas.Traces use
@@ -16,12 +15,11 @@ from Rattle.linux.specs.Lemmas.Traces use
 from Rattle.linux.specs.Observe use status_of
 from Rattle.linux.specs.Settings use config_at, inputs_of, launched
 from RattleBehavior.Behavior use
-    Behavior, Explains, Explanation, HangingCalls, IsSafe, Shows, Snapshot, Source, StartsIn,
-    Status, as_loaded, has_aborted, has_exited, has_returned
+    Behavior, Explains, Explanation, HangingCalls, IsSafe, Shows, Snapshot, Source, StartsIn, Status,
+    as_loaded, has_aborted, has_exited, has_returned
 from RattleBehavior.Budget use RuntimeConfig
 from RattleBehavior.Proofs.Behavior use
-    IsRunning, IsUnfinished, Means, keeps_termination, never_crashes, never_halts, shows_means,
-    steps_to
+    IsRunning, IsUnfinished, Means, keeps_termination, never_crashes, never_halts, shows_means, steps_to
 from RattleBehavior.Proofs.Statics use same_run, same_steps, still_fair
 from RattleDenotation.Operations use Builtin, abort, await_reply, on_world
 from RattleDenotation.Platform use Event, SystemCall, calls_in
@@ -57,6 +55,7 @@ from std.HLevel use ⊥_prop
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Lift, inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
 from std.Option use Option, none, some
+
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Traces
@@ -246,7 +245,7 @@ mod _ (config : RuntimeConfig) (program : Program) (main : FunctionId) where
           ∥∥₁_elim shown ∥∥₁_prop λ (run, time, starts, explains).
             shown_panic (keeps _ starts may passes) starts explains.0 (steps_to run time) same))
 
-abbrev Grants : HangingCalls → Assumptions → Type 0
+abbrev pub Grants : HangingCalls → Assumptions → Type 0
 Grants may_hang assumed =
     (name : String) (arguments : List ℕ)
     → assumed.returns name arguments ≡ true
@@ -312,7 +311,8 @@ mod _ {κ μ} (config : RuntimeConfig) (program : Program) (main : FunctionId) {
     limit = within;
   }
 
-  must_halt : (assumed : Assumptions)
+  -- A run that goes on needs endlessly many of the calls that the claim assumes are few.
+  pub must_halt : (assumed : Assumptions)
       → claim.total ≡ some assumed
       → (may_hang : HangingCalls) → Grants may_hang assumed
       → {behavior : Behavior} (why : Explanation source may_hang behavior) (since : ℕ)

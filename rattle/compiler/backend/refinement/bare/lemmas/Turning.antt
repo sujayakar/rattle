@@ -1,0 +1,228 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A task on a processor that keeps executing advances again and again, for as long as the processor
+-- runs it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.bare.specs.Lemmas.Paces use Paces
+from RattleLists.Cases use by_test
+from X86.Machine.Fair use Status-runnable
+from X86.Machine.Processor use EntryPoint, Status
+from X86.Machine.Prog use Exit, Prog, Stop
+from X86.Machine.Request use Req-Ans
+from X86.State.Regs use Regs
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+is_runnable : (status : Status)
+    → ((stop : Stop) → status ≢ Status.stopped stop)
+    → ((entry : EntryPoint) (how : Exit) → status ≢ Status.running entry (Prog.exit how))
+    → Status-runnable status ≡ true
+unfolding Status-runnable
+is_runnable Status.ready _ _ = refl
+is_runnable (Status.running _ (Prog.exit _)) _ never = absurd (never _ _ refl)
+is_runnable (Status.running _ (Prog.ask _ _)) _ _ = refl
+is_runnable (Status.running _ (Prog.ret _)) _ _ = refl
+is_runnable (Status.stopped stop) never _ = absurd (never stop refl)
+
+same_rest : {first second : EntryPoint} {rest other : Prog Regs}
+    → Status.running first rest ≡ Status.running second other
+    → rest ≡ other
+same_rest {rest} same = ap rest_of same
+  where
+    rest_of : Status → Prog Regs
+    rest_of (Status.running _ it) = it
+    rest_of _ = rest
+
+same_time : (one other : ℕ) → one ≡ other → one ≡ other
+same_time _ _ same = same
+
+not_both : {one other : Bool} → one || other ≡ true → one ≡ false → other ≡ false → ⊥
+not_both = grind_qf
+
+-- What the processor is doing at each time, whether it executes or commits then, whether the task's
+-- instruction has retired early, and whether the task advances.
+mod _ (status : ℕ → Status) (executes commits retired advances : ℕ → Bool) where
+  -- The processor runs the task at this time.
+  pub record RunsTask (time : ℕ) : Type 0 where
+    pub never_stops : (stop : Stop) → status time ≢ Status.stopped stop
+    pub never_exits :
+        (entry : EntryPoint) (how : Exit) → status time ≢ Status.running entry (Prog.exit how)
+    pub pace : Paces (executes time) (commits time) (status time) (status (suc time))
+    -- The task advances between any two commits.
+    pub retires : retired (suc time) ≡ true → retired time || advances time ≡ true
+    pub commits_once :
+        commits time ≡ true → (retired (suc time) ≡ false) × (retired time || advances time ≡ true)
+
+  -- `IsOver` is anything else that may become of the processor, such as that its program has ended.
+  mod _ (IsOver : ℕ → Type 0) (runs : (time : ℕ) → IsOver time ⊎ RunsTask time)
+      (often : (now : ℕ)
+        → (later : ℕ) × now ≤ later
+          × ((Status-runnable (status later) ≡ false) ⊎ (executes later ≡ true))) where
+    abbrev Eventually : (from : ℕ) → (ℕ → Type 0) → Type 0
+    Eventually from Holds = (later : ℕ) × from ≤ later × Holds later
+
+    -- ## Every instruction ends
+
+    abbrev IsDue : ℕ → Type 0
+    IsDue time = IsOver time ⊎ (executes time ≡ true)
+
+    due : (time : ℕ) → (distance : ℕ) × IsDue (distance + time)
+    due time =
+        let (later, order, how) = often time in
+        let same : later ≡ (later - time) + time = omega order in
+        (later - time,
+          subst IsDue same (elim (runs later) [
+            | inl over ↦ inl over
+            | inr it ↦ inr (elim how [
+              | inl never ↦ absurd (false≢true
+                    (sym never ∙ is_runnable (status later) it.never_stops it.never_exits))
+              | inr executes ↦ executes
+            ])
+          ]))
+
+    abbrev Finishes : ℕ → Type 0
+    Finishes time = Eventually time λ later. IsOver later ⊎ (commits later ≡ true)
+
+    later_finishes : (time : ℕ) → Finishes (suc time) → Finishes time
+    later_finishes time (later, order, how) = (later, omega order, how)
+
+    -- What comes after an answer does finish.
+    abbrev FinishesFrom : Prog Regs → Type 0
+    FinishesFrom rest =
+        (time : ℕ) (entry : EntryPoint) → status time ≡ Status.running entry rest → Finishes time
+
+    abbrev Follows : Prog Regs → Type 0
+    Follows (Prog.ask request next) = (answer : Req-Ans request) → FinishesFrom (next answer)
+    Follows _ = Unit
+
+    overdue : (time : ℕ) → executes time ≡ false → IsDue (0 + time) → Finishes time
+    overdue time quiet is_due = elim (subst IsDue (same_time (0 + time) time omega) is_due) [
+      | inl over ↦ (time, omega, inl over)
+      | inr executes ↦ absurd (false≢true (sym quiet ∙ executes))
+    ]
+
+    after_one : {rest : Prog Regs}
+        → Follows rest
+        → (time : ℕ) (entry : EntryPoint) → status time ≡ Status.running entry rest
+        → (executes time ≡ false → status (suc time) ≡ status time → Finishes time)
+        → Finishes time
+    after_one follows time entry here waits = elim (runs time) [
+      | inl over ↦ (time, omega, inl over)
+      | inr it ↦ elim it.pace [
+        | Paces.finishes commits ↦ (time, omega, inr commits)
+        | Paces.begins ready _ ↦ absurd (cc only (here, ready))
+        | Paces.goes_on {request} {next} answer asking after ↦
+            later_finishes time
+              (subst Follows (same_rest (sym here ∙ asking)) follows answer (suc time) _ after)
+        | Paces.rests quiet same ↦ waits quiet same
+      ]
+    ]
+
+    gets_there : {rest : Prog Regs}
+        → Follows rest
+        → (distance time : ℕ) (entry : EntryPoint) → status time ≡ Status.running entry rest
+        → IsDue (distance + time)
+        → Finishes time
+    gets_there follows zero time entry here is_due =
+        after_one follows time entry here λ quiet _. overdue time quiet is_due
+    gets_there follows (suc distance) time entry here is_due =
+        after_one follows time entry here λ _ same.
+          later_finishes time
+            (gets_there follows distance (suc time) entry (same ∙ here) (subst IsDue omega is_due))
+
+    by_being_due : {rest : Prog Regs} → Follows rest → FinishesFrom rest
+    by_being_due follows time entry here =
+        let (distance, is_due) = due time in gets_there follows distance time entry here is_due
+
+    each_finishes : (rest : Prog Regs) → FinishesFrom rest
+    each_finishes (Prog.ask request next) = by_being_due λ answer. each_finishes (next answer)
+    each_finishes (Prog.ret _) = by_being_due tt
+    each_finishes (Prog.exit _) = by_being_due tt
+
+    begins_after : (time : ℕ)
+        → status time ≡ Status.ready
+        → (executes time ≡ false → status (suc time) ≡ status time → Finishes time)
+        → Finishes time
+    begins_after time here waits = elim (runs time) [
+      | inl over ↦ (time, omega, inl over)
+      | inr it ↦ elim it.pace [
+        | Paces.finishes commits ↦ (time, omega, inr commits)
+        | Paces.begins {entry} {rest} _ after ↦
+            later_finishes time (each_finishes rest (suc time) entry after)
+        | Paces.goes_on _ asking _ ↦ absurd (cc only (here, asking))
+        | Paces.rests quiet same ↦ waits quiet same
+      ]
+    ]
+
+    begins :
+        (distance time : ℕ) → status time ≡ Status.ready → IsDue (distance + time) → Finishes time
+    begins zero time here is_due = begins_after time here λ quiet _. overdue time quiet is_due
+    begins (suc distance) time here is_due = begins_after time here λ _ same.
+        later_finishes time (begins distance (suc time) (same ∙ here) (subst IsDue omega is_due))
+
+    finishes : (time : ℕ) → Finishes time
+    finishes time = by_status (status time) refl
+      where
+        by_status : (now : Status) → status time ≡ now → Finishes time
+        by_status Status.ready here =
+            let (distance, is_due) = due time in begins distance time here is_due
+        by_status (Status.running entry rest) here = each_finishes rest time entry here
+        by_status (Status.stopped stop) here = elim (runs time) [
+          | inl over ↦ (time, omega, inl over)
+          | inr it ↦ absurd (it.never_stops stop here)
+        ]
+
+    -- ## Between any two of them, the task advances
+
+    abbrev pub Turns : ℕ → Type 0
+    Turns time = Eventually time λ later. IsOver later ⊎ (advances later ≡ true)
+
+    later_turns : (time : ℕ) → Turns (suc time) → Turns time
+    later_turns time (later, order, how) = (later, omega order, how)
+
+    turns_after : (time : ℕ)
+        → retired time ≡ false
+        → (RunsTask time → advances time ≡ false → retired (suc time) ≡ false → Turns time)
+        → Turns time
+    turns_after time fresh waits = elim (runs time) [
+      | inl over ↦ (time, omega, inl over)
+      | inr it ↦
+          by_test (advances time) (λ advances. (time, omega, inr advances))
+            λ still. waits it still (
+              by_test (retired (suc time))
+                (λ early. absurd (not_both (it.retires early) fresh still)) λ late. late)
+    ]
+
+    abbrev HasFinished : ℕ → Type 0
+    HasFinished time = IsOver time ⊎ (commits time ≡ true)
+
+    turns_within :
+        (distance time : ℕ) → retired time ≡ false → HasFinished (distance + time) → Turns time
+    turns_within zero time fresh how = turns_after time fresh λ it still _.
+        elim (subst HasFinished (same_time (0 + time) time omega) how) [
+          | inl over ↦ (time, omega, inl over)
+          | inr commits ↦ absurd (not_both (it.commits_once commits).1 fresh still)
+        ]
+    turns_within (suc distance) time fresh how = turns_after time fresh λ _ _ still_fresh.
+        later_turns time
+          (turns_within distance (suc time) still_fresh (subst HasFinished omega how))
+
+    pub turns : (time : ℕ) → Turns time
+    turns time =
+        let (first, after, how) = finishes time in
+        elim (runs first) [
+          | inl over ↦ (first, after, inl over)
+          | inr it ↦ elim how [
+            | inl over ↦ (first, after, inl over)
+            | inr commits ↦
+                let (second, order, how) = finishes (suc first) in
+                let (last, beyond, turned) =
+                  turns_within (second - suc first) (suc first) (it.commits_once commits).0
+                    (subst HasFinished (omega order) how) in
+                (last, omega (after, beyond), turned)
+          ]
+        ]
