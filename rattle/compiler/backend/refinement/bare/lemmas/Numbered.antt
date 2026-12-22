@@ -200,11 +200,11 @@ mod _ {n : ℕ} where
     unfolding numbered
     same_buffer = spread_get m.buffer own
 
-    same_copies : Table.get (numbered m).prefetched (named own) ≡ Table.get m.prefetched own
+    pub same_copies : Table.get (numbered m).prefetched (named own) ≡ Table.get m.prefetched own
     unfolding numbered
     same_copies = spread_get m.prefetched own
 
-    same_view : view (numbered m) (named own) ≡ view m own
+    pub same_view : view (numbered m) (named own) ≡ view m own
     unfolding view pending numbered
     same_view = rw same_buffer
 

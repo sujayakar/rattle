@@ -30,7 +30,7 @@ from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- ## A machine whose processors are up is up
 
-busy_is_up : (c : Processor)
+pub busy_is_up : (c : Processor)
     → ((stop : Stop) → c.status ≢ Status.stopped stop)
     → ((entry : _) (how : Exit) → c.status ≢ Status.running entry (Prog.exit how))
     → Processor-outcome c ≡ Outcome.running

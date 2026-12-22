@@ -760,6 +760,15 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     unfolding port_services
     shows_as_port = refl
 
+    -- It serves in the middle of an instruction.
+    pub serving_runs :
+        {saved : Regs} {status : Status} {task : Task (processor_of setup)} {has_retired : Bool}
+        → (port_services around).IsServing saved status task has_retired
+        → status ≢ Status.ready
+    unfolding port_services
+    serving_runs (ServesPort.before_port _ _ _ _ _ _) never = cc only never
+    serving_runs (ServesPort.after_port _ _ _ _ _ _) never = cc only never
+
     pub serves_port :
         {saved : Regs} {status : Status} {task : Task (processor_of setup)} {has_retired : Bool}
         → ServesPort saved status task has_retired
