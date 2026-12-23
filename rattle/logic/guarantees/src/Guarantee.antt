@@ -21,7 +21,8 @@ from RattleMachine.Machine use
     MayEnd, MayHaveTrace, Outcome, Starts, State, aborted, faulted, halted, has_returned, returned,
     running, stopped, trace_of
 from RattleMachine.Thread use Thread
-from native.List use get_elem?
+from native.Bool use eqb
+from native.List use get_elem?, get_or
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Lift, ◌⊎◌
@@ -135,9 +136,11 @@ pub record IsCorrect {κ μ} (program : Program) (main : FunctionId) (claim : Cl
 -- ---- What the compiler puts in a claim
 
 -- These wait for no other program, so a claim assumes that they return. Total code may make them.
-abbrev pub waits_for_nobody : (name : String) → Bool
-waits_for_nobody name =
+-- The last argument of `poll` says how long it may wait.
+abbrev pub waits_for_nobody : (name : String) (arguments : List ℕ) → Bool
+waits_for_nobody name arguments =
     any (λ it. is_named it name) [ "dup2", "fchmod", "ftruncate", "getsid", "sync" ]
+    || is_named "poll" name && eqb (get_or arguments 1 1) 0
 
 -- A program makes this one again and again only while it waits for something, such as for a process
 -- to end. A claim assumes that each such wait ends.
@@ -147,7 +150,7 @@ asks_again = is_named "getsid"
 -- It assumes nothing of any other system call.
 abbrev pub usual_assumptions : Assumptions
 usual_assumptions = record {
-  returns = λ name _. waits_for_nobody name;
+  returns = waits_for_nobody;
   finitely_many = λ call. asks_again call.request.name;
 }
 
