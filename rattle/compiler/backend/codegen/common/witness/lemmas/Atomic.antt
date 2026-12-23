@@ -139,7 +139,7 @@ mod _ (host : Host) {image : Image} {rights : Rights} {cpu : Cpu Registers}
     stops (Prog.ask (Req.translate address access) next) _ gets =
         stops (next _) _ (continues gets (translates (may_translate address access)))
     stops (Prog.ask (Req.fetch loc) next) _ gets =
-        rw (same_code loc (is_safe _ gets).1) (stops (next _) _ (continues gets fetches))
+        rw (same_code loc (is_safe _ gets).1.0) (stops (next _) _ (continues gets fetches))
     stops (Prog.ask (Req.persist _) next) _ gets = stops (next _) _ (continues gets saves)
     stops (Prog.ask (Req.changeTlb _) next) _ gets = stops (next _) _ (continues gets flushes)
     stops _ saved gets = (refl, saved, gets)

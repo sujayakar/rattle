@@ -387,7 +387,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
   unfolding Thread-accesses Thread-updates
   request_uses _ _ (Req.fetch loc) _ _ why _ _ AccessKind.read it (inr listed) =
       let (address, placed, may) =
-        justified_place tied why AccessKind.execute loc why.allowed it listed in
+        justified_place tied why AccessKind.execute loc why.allowed.0 it listed in
       let constant =
         tied.has_pages.are_valid.image_is_constant address
           (has_code_byte host.image address ∙ may) in

@@ -356,7 +356,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
       let fetching =
         fetch_matches tied.has_pages.are_valid tied.matches slot id tied.seated served λ it listed.
           let (address, placed, may) =
-            justified_place why AccessKind.execute loc why.allowed it listed in
+            justified_place why AccessKind.execute loc why.allowed.0 it listed in
           (address, placed, grind_qf only may) in
       (nothing, λ _. got_code fetching.1, nothing_can_act _ _, fetching.0)
   answer_is_matched _ (UserAnswer.load {loc} {v} free unknown served) why fills_nothing =
@@ -458,7 +458,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
     | inr reads ↦ inr (rw (reads.0, (tied.hides_gate address access reads).1))
   ]
   request_is_modeled _ (Req.fetch loc) _ why =
-      inl (is_permitted why AccessKind.execute loc why.allowed)
+      inl (is_permitted why AccessKind.execute loc why.allowed.0)
   request_is_modeled _ (Req.store StoreKind.nonTemporal _) _ why = absurd why.allowed
   request_is_modeled _ (Req.store _ _) _ why = inl (is_permitted why AccessKind.write _ why.allowed)
   request_is_modeled _ (Req.rmw RmwKind.lock loc _) _ why =

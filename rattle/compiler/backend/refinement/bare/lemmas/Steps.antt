@@ -4,7 +4,8 @@
 -- The process follows every step of a processor that runs one of its tasks.
 
 from Prim.Native.Nat use ℕ
-from Rattle.bare.specs.Lemmas.Answers use Accesses, IsJustified, answer_is_matched, may_translate
+from Rattle.bare.specs.Lemmas.Answers use
+    Accesses, IsJustified, answer_is_matched, may_ask, may_translate
 from Rattle.bare.specs.Lemmas.Control use runs_as_boot
 from Rattle.bare.specs.Lemmas.Follows use Follows, IsFollowed, stands_still
 from Rattle.bare.specs.Lemmas.Instructions use
@@ -32,8 +33,7 @@ from X86.Machine.Fair use ProcessorEvent-executes
 from X86.Machine.Memory use MemEvent, Memory
 use X86.Machine.Processor
 from X86.Machine.Processor use
-    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-ofTranslation,
-    Status
+    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-ofTranslation, Status
 from X86.Machine.Prog use Prog
 from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
 from X86.Machine.Step use Processor-Answer, Processor-Step
@@ -45,6 +45,7 @@ from std.Bool use Bool, false, false≢true, true
 from std.List use List, []
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
+
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 abbrev pub is_commit : ProcessorEvent → Bool
@@ -235,6 +236,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
       may_translate = λ asking. cc only (is_status, asking);
       never_physical = λ never. cc only (is_status, never);
       only_ports = λ asking. absurd (cc only (is_status, asking));
+      may_ask = λ asking. absurd (cc only (is_status, asking));
     }
     busy_with {c} kept calm is_status is_task (IsDoing.in_instruction within each) = record {
       has_control = kept;
@@ -252,6 +254,8 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
       only_ports = λ asking. absurd (
           (is_making within is_task each (Req.platform _) _
             (same_rest (sym is_status ∙ asking))).allowed);
+      may_ask = λ asking.
+          may_ask tied _ _ (is_making within is_task each _ _ (same_rest (sym is_status ∙ asking)));
     }
     busy_with {c} kept calm is_status _ (IsDoing.after_last_access _) = record {
       has_control = kept;
@@ -261,6 +265,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
       may_translate = λ asking. absurd (cc only (same_rest (sym is_status ∙ asking)));
       never_physical = λ asking. absurd (cc only (same_rest (sym is_status ∙ asking)));
       only_ports = λ asking. absurd (cc only (same_rest (sym is_status ∙ asking)));
+      may_ask = λ asking. absurd (cc only (same_rest (sym is_status ∙ asking)));
     }
     busy_with {c} {had_retired} {task} kept calm is_status is_task (IsDoing.in_service serving) =
         services.is_busy tied kept calm (
@@ -349,9 +354,9 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
                 λ service asks.
                   stands_still tied false is_task tied.matches
                     (IsDoing.in_service (
-                      services.begins tied kept may is_task service asks (
-                        is_served _ service is_task asks))) refl
-                    λ never. absurd (false≢true never)))
+                      services.begins tied kept may is_task service asks
+                        (is_served _ service is_task asks)))
+                    refl λ never. absurd (false≢true never)))
             kept calm tables)
 
     commits_late : {r last : Regs} {memory : Memory ℕ}
@@ -434,7 +439,8 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
     follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) _
           (Executes.is_answered asking _) _ =
         absurd (cc only (same_rest (sym is_status ∙ asking)))
-    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) _ (Executes.exits _ asking) _ =
+    follows_execution _ _ _ is_status _ (IsDoing.after_last_access _) _ (Executes.exits _ asking)
+          _ =
         absurd (cc only (same_rest (sym is_status ∙ asking)))
     follows_execution tables kept calm is_status is_task (IsDoing.after_last_access control) _
           (Executes.retires asking) same =

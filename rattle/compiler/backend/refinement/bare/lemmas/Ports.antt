@@ -6,18 +6,18 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.bare.specs.Lemmas.Answers use
-    Accesses, IsJustified, answer_is_matched, changed_by, contents_outside, may_translate
+    Accesses, IsJustified, MayAsk, answer_is_matched, changed_by, contents_outside, may_ask,
+    may_translate
 from Rattle.bare.specs.Lemmas.Control use same_paging, stays_set_up
 from Rattle.bare.specs.Lemmas.Follows use Follows
 from Rattle.bare.specs.Lemmas.PortAttempt use
     IsNear, asks_quietly, nears_in, nears_out, never_faults, never_returns
 from Rattle.bare.specs.Lemmas.PortCalls use
-    AsksFor, HasMoved, PortCall, UsesPorts, byte_of, in_call, makes_call, makes_exit, out_call,
-    port_of, returns, shown_as, waits
+    AsksFor, HasMoved, PortCall, UsesPorts, byte_of, in_call, makes_call, makes_exit, out_call, port_of,
+    returns, shown_as, waits
 from Rattle.bare.specs.Lemmas.PortCode use drains, receives, sends, with_byte
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, processor_of
-from Rattle.bare.specs.Lemmas.Setting use
-    HasControl, Setup, Surroundings, count_of, is_port, pages_in
+from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count_of, is_port, pages_in
 from Rattle.bare.specs.Lemmas.Steps use
     Outcome, Services, answer_is_no_commit, answer_is_silent, asks_platform, events_of, is_commit,
     same_rest, silent_shows_nothing
@@ -51,8 +51,7 @@ use X86.Config.Config
 from X86.Cycle use instructionCycle
 from X86.Machine.Memory use Memory
 from X86.Machine.Processor use
-    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate,
-    Status
+    EntryPoint, Processor, ProcessorEvent, ProcessorEvent-access, ProcessorEvent-isWalkUpdate, Status
 from X86.Machine.Prog use Exit, Prog
 use X86.Machine.ReadAhead
 from X86.Machine.Request use PlatformReq, PlatformReq-Ans, Req, Req-Ans
@@ -67,6 +66,7 @@ from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
 from std.List use List, []
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some
+
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (setup : Setup) (r : Regs) (kept : HasControl setup r) where
@@ -255,6 +255,24 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   unfolding IsFence
   ending_is_fence has_yet_to_drain = tt
 
+  fence_may_ask : (request : Req) → IsFence request → MayAsk setup request
+  unfolding IsFence
+  fence_may_ask (Req.fence _) _ = tt
+  fence_may_ask (Req.any _) never = absurd never
+  fence_may_ask (Req.choice _) never = absurd never
+  fence_may_ask (Req.translate _ _) never = absurd never
+  fence_may_ask (Req.translatePhysical _ _) never = absurd never
+  fence_may_ask (Req.fetch _) never = absurd never
+  fence_may_ask (Req.load _) never = absurd never
+  fence_may_ask (Req.store _ _) never = absurd never
+  fence_may_ask (Req.rmw _ _ _) never = absurd never
+  fence_may_ask (Req.platform _) never = absurd never
+  fence_may_ask (Req.persist _) never = absurd never
+  fence_may_ask (Req.changeTlb _) never = absurd never
+  fence_may_ask Req.readApic never = absurd never
+  fence_may_ask (Req.writeApic _) never = absurd never
+  fence_may_ask (Req.virt _) never = absurd never
+
   -- ## The process follows
 
   mod _ {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
@@ -277,8 +295,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         let has_image : Holds bytes (code_bytes setup.host.image) = λ address n found.
           tied.matches.ram address (tied.are_valid.image_is_constant address (ap is_some found)).0
           ∙ tied.matches.has_image address n found in
-        let (wanted, call, finds) =
-          uses.is_call _ service asks serves in
+        let (wanted, call, finds) = uses.is_call _ service asks serves in
         before_port (record { registers = registers_with resumes saved.user; bytes = bytes }) wanted
           call (service, asks, finds) has_image
           (new_attempt tied.are_valid (code_has_rights tied.are_valid) setup.chip core saved
@@ -335,6 +352,26 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           | inr (same_saved, same) ↦ inr (ap asks_for_port same ∙ at_a_port (at_port same_saved))
         ]
 
+    port_may_ask : (request : Req) (later : Req-Ans request → Prog Regs)
+        → asks_for_port (Prog.ask request later) ≡ true
+        → MayAsk setup request
+    unfolding asks_for_port
+    port_may_ask (Req.platform _) _ uses_port = uses_port
+    port_may_ask (Req.any _) _ never = absurd (false≢true never)
+    port_may_ask (Req.choice _) _ never = absurd (false≢true never)
+    port_may_ask (Req.translate _ _) _ never = absurd (false≢true never)
+    port_may_ask (Req.translatePhysical _ _) _ never = absurd (false≢true never)
+    port_may_ask (Req.fetch _) _ never = absurd (false≢true never)
+    port_may_ask (Req.load _) _ never = absurd (false≢true never)
+    port_may_ask (Req.store _ _) _ never = absurd (false≢true never)
+    port_may_ask (Req.rmw _ _ _) _ never = absurd (false≢true never)
+    port_may_ask (Req.fence _) _ never = absurd (false≢true never)
+    port_may_ask (Req.persist _) _ never = absurd (false≢true never)
+    port_may_ask (Req.changeTlb _) _ never = absurd (false≢true never)
+    port_may_ask Req.readApic _ never = absurd (false≢true never)
+    port_may_ask (Req.writeApic _) _ never = absurd (false≢true never)
+    port_may_ask (Req.virt _) _ never = absurd (false≢true never)
+
     port_is_busy :
         {core : Fin (count_of setup)} (around : Surroundings setup core) {c : Processor}
         {status : Status} {task : Task (processor_of setup)} {had_retired : Bool}
@@ -368,6 +405,12 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
                   | inl never ↦ absurd never
                   | inr uses_port ↦ uses_port
                 ];
+          may_ask = λ {request} asking.
+              let now_asks = asking_now (same_rest (sym is_status ∙ asking)) in
+              elim (is_allowed_or_port now_asks call) [
+                | inl allowed ↦ may_ask tied _ _ (justified now_asks allowed)
+                | inr uses_port ↦ port_may_ask request _ uses_port
+              ];
         }
       where
         asking_now : {request : Req} {later : Req-Ans request → Prog Regs}
@@ -390,6 +433,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       may_translate = λ asking. absurd (ending_is_fence (ends_so asking));
       never_physical = λ asking. ending_is_fence (ends_so asking);
       only_ports = λ asking. absurd (ending_is_fence (ends_so asking));
+      may_ask = λ {request} asking. fence_may_ask request (ending_is_fence (ends_so asking));
     }
       where
         ends_so : {entry : EntryPoint} {it : Prog Regs}
@@ -735,9 +779,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     Tells = TellsPort;
     tells_nothing = λ _. TellsPort.asks_nothing;
     IsOver = HasLeft around;
-    begins =
-        λ tied kept may is_task service asks serves.
-            starts_port tied core kept may is_task service asks serves;
+    begins = λ tied kept may is_task service asks serves.
+        starts_port tied core kept may is_task service asks serves;
     is_busy = λ tied kept calm serving. port_is_busy tied around kept calm refl serving;
     follows = λ tied tables busy serving executes served.
         follows_port tied around tables busy.has_control busy.is_calm refl refl serving executes

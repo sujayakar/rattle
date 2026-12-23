@@ -8,15 +8,15 @@ from Rattle.bare.specs.Lemmas.Control use same_paging
 from Rattle.bare.specs.Lemmas.Quiet use read_matches
 from Rattle.bare.specs.Lemmas.Relation use IsTied, processor_of
 from Rattle.bare.specs.Lemmas.Setting use
-    HasControl, IsRight, IsShown, IsShownIfAny, MayTranslate, Setup, Surroundings, count_of,
+    HasControl, IsRight, IsShown, IsShownIfAny, MayTranslate, Setup, Surroundings, count_of, is_port,
     is_read, pages_in
 from Rattle.x86_processor.specs.Instruction use IsAllowed, IsGranted, Registers, grants
 from Rattle.x86_processor.specs.Lemmas.User.Alone use
     Effect, HasRights, IsReading, action_is_granted, chose, faulted, fence_action, fenced, flushed,
-    got_code, granted_has_right, granted_is_readable, granted_place, loaded, nothing, persisted,
-    picked, stored, translated, updated, value_is_granted
+    got_code, granted_has_right, granted_is_readable, granted_place, loaded, nothing, persisted, picked,
+    stored, translated, updated, value_is_granted
 from Rattle.x86_processor.specs.Lemmas.User.Answer use nothing_can_act
-from Rattle.x86_processor.specs.Lemmas.User.Matches use IsPatchFor, MemoryMatches, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Matches use IsPatchFor, MemoryMatches, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Memory use
     after_fence, buffered_address, fence_matches, fetch_matches, patch_for, patch_for_is_right,
     patch_has_bytes, patch_is_held, store_matches, update_matches, view_matches
@@ -36,9 +36,9 @@ use X86.Config.Config
 from X86.Config.Profile use Profile
 from X86.Init use eqNat, !◌, ◌∈◌
 from X86.Machine.Memory use
-    Agent, BufferEntry-bytes, BufferEntry-isWrite, Fence, MemEvent, Memory, RmwKind, Serve,
-    StoreKind, addPrefetched, enqueue, eqAgent, land, noteWrites, overwrite, setBuffer,
-    setPrefetched, view, x86Memory
+    Agent, BufferEntry-bytes, BufferEntry-isWrite, Fence, MemEvent, Memory, RmwKind, Serve, StoreKind,
+    addPrefetched, enqueue, eqAgent, land, noteWrites, overwrite, setBuffer, setPrefetched, view,
+    x86Memory
 use X86.Machine.Mmu
 from X86.Machine.Mmu use Mmu
 use X86.Machine.Processor
@@ -54,11 +54,13 @@ from X86.State.Mode use Regs-paging
 from X86.State.Regs use Regs
 from X86.State.Translation use Access, AccessKind, Lookup, PageFaultCause, Translation
 from X86.Std.Fin use Fin
+use X86.Std.List
 use X86.Std.Option as O
 from std.Bool use Bool, false, false≢true, true
 from std.List use []
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
+
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- How an event changes memory, if it is an access.
@@ -129,6 +131,25 @@ fence_can_act _ _ (Fence.buffered _) =
       refl)
 fence_can_act memory id _ = (nothing_can_act memory id, refl)
 
+-- All of these places hold bytes that the program may use so.
+abbrev pub Reaches : Setup → AccessKind → Loc → Type 0
+Reaches setup kind loc =
+    (it : PAddr)
+    → it ∈ loc
+    → (address : ℕ) × (place_of (pages_in setup) address ≡ it)
+      × (has_right (pages_in setup) kind address ≡ true)
+
+-- What compiled code may ask of its processor, by physical address. Users of these lemmas can tell from it
+-- which memory a processor uses.
+abbrev pub MayAsk : Setup → Req → Type 0
+MayAsk setup (Req.fetch loc) = Reaches setup AccessKind.execute loc × (List.isEmpty loc ≡ false)
+MayAsk setup (Req.load loc) = Reaches setup AccessKind.read loc
+MayAsk setup (Req.store _ bytes) = Reaches setup AccessKind.write (Bytes-loc bytes)
+MayAsk setup (Req.rmw _ loc _) = Reaches setup AccessKind.write loc
+MayAsk _ (Req.translatePhysical _ _) = ⊥
+MayAsk _ (Req.platform asked) = is_port asked ≡ true
+MayAsk _ _ = Unit
+
 mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
     {now : Process (processor_of setup)} {slot : ℕ} {id : ThreadId}
     (tied : IsTied setup real seat now slot id) where
@@ -196,6 +217,35 @@ mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
               view_matches tied.are_valid tied.matches slot id tied.seated address
                 (is_patch.is_present address (ap is_some found)))
             ∙ holds address byte found)
+
+    reaches : (kind : AccessKind) (loc : Loc)
+        → IsGranted why.inside.attempt kind loc
+        → Reaches setup kind loc
+    reaches kind loc allowed it listed =
+        let (address, placed, may) = justified_place kind loc allowed it listed in
+        (address, placed, granted_has_right why.fits kind address may)
+
+  pub may_ask : {saved : Regs} (request : Req) (next : Req-Ans request → Prog Regs)
+      → IsJustified saved request next
+      → MayAsk setup request
+  may_ask (Req.fetch loc) _ why = (reaches why AccessKind.execute loc why.allowed.0, why.allowed.1)
+  may_ask (Req.load loc) _ why = reaches why AccessKind.read loc why.allowed
+  may_ask (Req.store StoreKind.nonTemporal _) _ why = absurd why.allowed
+  may_ask (Req.store StoreKind.plain bytes) _ why = reaches why AccessKind.write _ why.allowed
+  may_ask (Req.store StoreKind.string bytes) _ why = reaches why AccessKind.write _ why.allowed
+  may_ask (Req.rmw RmwKind.implicit _ _) _ why = absurd why.allowed
+  may_ask (Req.rmw RmwKind.lock loc _) _ why = reaches why AccessKind.write loc why.allowed
+  may_ask (Req.any _) _ _ = tt
+  may_ask (Req.choice _) _ _ = tt
+  may_ask (Req.translate _ _) _ _ = tt
+  may_ask (Req.translatePhysical _ _) _ why = absurd why.allowed
+  may_ask (Req.fence _) _ _ = tt
+  may_ask (Req.persist _) _ _ = tt
+  may_ask (Req.changeTlb _) _ _ = tt
+  may_ask Req.readApic _ _ = tt
+  may_ask (Req.writeApic _) _ _ = tt
+  may_ask (Req.platform _) _ why = absurd why.allowed
+  may_ask (Req.virt _) _ _ = tt
 
   -- The process can take the same action, and then still matches.
   abbrev pub IsMatched : (saved : Regs) (request : Req) → Req-Ans request → Regs → Memory ℕ → Type 0
@@ -396,7 +446,7 @@ mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
             let fetching =
               fetch_matches tied.are_valid tied.matches slot id tied.seated served λ it listed.
                 let (address, placed, may) =
-                  justified_place why AccessKind.execute loc why.allowed it listed in
+                  justified_place why AccessKind.execute loc why.allowed.0 it listed in
                 (address, placed, grind_qf only may) in
             ((nothing, got_code fetching.1, nothing_can_act _ _, fetching.0), stays_calm _ calm,
               writes_no_table served writes_nothing)

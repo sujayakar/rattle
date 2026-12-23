@@ -18,6 +18,7 @@ from X86.State.Interrupt use Exception
 from X86.State.Regs use Regs
 from X86.State.Translation use
     Access, Access-isShadow, Access-isUser, AccessKind, TlbOp, Translation
+use X86.Std.List
 from std.List use map
 
 -- What a tree may ask for, and how the machine may answer.
@@ -49,7 +50,7 @@ Allows space (Req.translate address access) =
     (Access-isUser access ≡ ! space.in_ring_0)
     × (Access-isShadow access ≡ false)
     × space.MayTranslate address access.kind
-Allows space (Req.fetch places) = Every places space.IsExecutable
+Allows space (Req.fetch places) = Every places space.IsExecutable × (List.isEmpty places ≡ false)
 Allows space (Req.load places) = Every places space.IsReadable
 Allows space (Req.store kind bytes) = IsOrdered kind × Every (Bytes-loc bytes) space.IsWritable
 Allows space (Req.rmw kind places _) =

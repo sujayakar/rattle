@@ -12,6 +12,7 @@ from Rattle.bare.specs.Lemmas.Alone use
     IsAlone, IsCalm, IsStaying, IsSteady, IsStill, is_running, is_sound, never_leaves
 from Rattle.bare.specs.Lemmas.Jump use IsThere, JumpsToItself, is_still
 from Rattle.bare.specs.Lemmas.Machine use AllGoOn, CoreIs, Cores, Idling, IsRunning, IsSettled, IsUp
+from Rattle.bare.specs.Lemmas.Moves use busy_at
 from Rattle.bare.specs.Lemmas.Numbered use numbered
 from Rattle.bare.specs.Lemmas.PortCalls use UsesPorts, out_call, went_to
 from Rattle.bare.specs.Lemmas.Ports use
@@ -21,6 +22,7 @@ from Rattle.bare.specs.Lemmas.Relation use IsDoing, processor_of
 from Rattle.bare.specs.Lemmas.Runs use Running, Stage, Step
 from Rattle.bare.specs.Lemmas.Safe use Goes, goes, never_traps, shown_along
 from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, Surroundings, count_of, pages_in
+from Rattle.bare.specs.Lemmas.Unasked use IsBusy
 from Rattle.x86_processor.specs.Instruction use Registers, has_byte, registers_of
 from Rattle.x86_processor.specs.Lemmas.Text use byte_in_image
 from Rattle.x86_processor.specs.Lemmas.User.Matches use
@@ -53,6 +55,7 @@ from std.Bool use cond, false, false≢true, true
 from std.List use List, []
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some
+
 
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -359,6 +362,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         pub never_traps : never_traps resting_runs labels
         -- Its control registers and its privilege are what they were.
         pub has_control : HasControl setup (Table.get after.processors core).regs
+        pub is_busy : IsBusy resting core (around core) (Table.get after.processors core)
         pub goes_on : AllGoOn resting_cores seat labels
         pub shows_nothing : shown_along resting_runs labels ≡ []
 
@@ -390,6 +394,10 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
                     CoreIs resting_cores seat core it (Table.get after.processors core)
                       reaches.new.now (reaches.new.has_retired core))
                   seated ((reaches.new.runs goes_on).each core)).0;
+            is_busy =
+                busy_at (reaches.new.runs goes_on) are_valid goes_on
+                  (λ id. (resting_runs.behaves _ _ reaches.new.reached goes_on id).is_sound) core 0
+                  seated;
             goes_on = all;
             shows_nothing =
                 sym reaches.shows

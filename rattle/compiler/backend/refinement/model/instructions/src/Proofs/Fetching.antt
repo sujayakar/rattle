@@ -183,7 +183,7 @@ mod _ {env : Environment} {memory : Contents} where
             LeadsTo-bind LeadsTo-locateCode
               unfold fetchCode Bytes-loc ◌>>=◌ pure Sem.ask Sem.lift Sem.modifyRegs Prog.request
                   Prog.bind in
-                record { out = fetches with_new.0 (arrives (rw (beq_of_eq _ _ earlier.1))) }))
+                record { out = fetches (with_new.0, refl) (arrives (rw (beq_of_eq _ _ earlier.1))) }))
 
   mod _ {bytes : ℕ → ℕ} (has_bytes : HasBytes env bytes memory) {instruction : Instr} where
     LeadsTo-fetch : (parser : Parser Instr) (code seen : List Byte) (held : Bytes) (regs : Regs)

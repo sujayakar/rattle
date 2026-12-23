@@ -155,7 +155,7 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (sound : AllSoun
     allowed_avoids (Prog.ask (Req.translate address access) _) _ (inr at_gate) =
         λ same. gate_is_high address access at_gate (omega only (same, window.2))
     allowed_avoids (Prog.ask (Req.fetch loc) _) inside allowed =
-        granted_is_outside inside AccessKind.execute loc allowed
+        granted_is_outside inside AccessKind.execute loc allowed.0
     allowed_avoids (Prog.ask (Req.load loc) _) inside allowed =
         granted_is_outside inside AccessKind.read loc allowed
     allowed_avoids (Prog.ask (Req.store StoreKind.nonTemporal _) _) _ never = absurd never

@@ -5,7 +5,7 @@
 -- kind leaves alone all that the process can see.
 
 from Prim.Native.Nat use ℕ
-from Rattle.bare.specs.Lemmas.Answers use Accesses, is_shown
+from Rattle.bare.specs.Lemmas.Answers use Accesses, MayAsk, is_shown
 from Rattle.bare.specs.Lemmas.Control use runs_as_boot, same_paging
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
 from Rattle.bare.specs.Lemmas.Relation use IsTied, processor_of
@@ -39,6 +39,7 @@ use X86.Std.Option as O
 from std.Bool use false, true
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, some
+
 from std.Path use refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (setup : Setup) (core : Fin (count_of setup)) where
@@ -92,6 +93,9 @@ mod _ (setup : Setup) (core : Fin (count_of setup)) where
           {entry : EntryPoint} {asked : PlatformReq} {next : PlatformReq-Ans asked → Prog Regs}
           → c.status ≡ Status.running entry (Prog.ask (Req.platform asked) next)
           → is_port asked ≡ true
+      pub may_ask : {entry : EntryPoint} {request : Req} {next : Req-Ans request → Prog Regs}
+          → c.status ≡ Status.running entry (Prog.ask request next)
+          → MayAsk setup request
 
     mod _ {seat : ℕ → Option ThreadId} (now : Process (processor_of setup)) where
       pub record StaysPut (c after : Processor) (memory : Memory ℕ) : Type 0 where

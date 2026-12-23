@@ -135,7 +135,8 @@ mod _ (old new : Image) (same : code_bytes new ≡ code_bytes old) where
       was_allowed (Prog.ask (Req.translate _ access) _) (inl it) =
           inl (it.0, it.1, (it.2.0, was_granted access.kind _ it.2.1))
       was_allowed (Prog.ask (Req.translate _ _) _) (inr it) = inr it
-      was_allowed (Prog.ask (Req.fetch loc) _) it = was_all_granted AccessKind.execute loc it
+      was_allowed (Prog.ask (Req.fetch loc) _) it =
+          (was_all_granted AccessKind.execute loc it.0, it.1)
       was_allowed (Prog.ask (Req.load loc) _) it = was_all_granted AccessKind.read loc it
       was_allowed _ it = it
 

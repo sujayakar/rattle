@@ -286,7 +286,8 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
         × ((canonical attempt.start address ≡ true)
             × (grants image rights access.kind (Bits.toNat address) ≡ true)))
       ⊎ ReadsGate address access
-  IsAllowed (Prog.ask (Req.fetch loc) _) = IsGranted AccessKind.execute loc
+  IsAllowed (Prog.ask (Req.fetch loc) _) =
+      IsGranted AccessKind.execute loc × (List.isEmpty loc ≡ false)
   IsAllowed (Prog.ask (Req.load loc) _) = IsGranted AccessKind.read loc
   IsAllowed (Prog.ask (Req.store StoreKind.nonTemporal _) _) = ⊥
   IsAllowed (Prog.ask (Req.store _ bytes) _) = IsGranted AccessKind.write (Bytes-loc bytes)
