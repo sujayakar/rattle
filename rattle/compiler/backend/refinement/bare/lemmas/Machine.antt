@@ -40,7 +40,7 @@ from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev pub raises : ProcessorEvent → Bool
 raises (ProcessorEvent.raise _) = true
@@ -121,7 +121,8 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
   -- The machine's memory is the process's, and nothing is under way that a processor could not take.
   pub record IsSettled (machine : X86Machine (count_of setup)) (now : Process (processor_of setup))
       : Type 0 where
-    pub same_mapped : now.mapped ≡ setup.mapped
+    -- A kernel may give its tasks more of it as they start.
+    pub are_mapped : (address : ℕ) → now.mapped address ≡ true → setup.mapped address ≡ true
     pub matches : MemoryMatches (pages_in setup) seat (numbered machine.mem) now.memory
     pub has_tables :
         (core : Fin (count_of setup)) → (cores.around core).HasTables machine.mem.contents
@@ -254,7 +255,8 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
           → (cores.around other).MayArrive signal)
       → IsSettled (record after { processors = Table.set machine.processors core c }) later
   settled_by settled core c same_mapped matches tables no_shootdowns messages = record {
-    same_mapped = same_mapped ∙ settled.same_mapped;
+    are_mapped = λ address there.
+        settled.are_mapped address (ap (λ (it : ℕ → Bool). it address) (sym same_mapped) ∙ there);
     matches = matches;
     has_tables = λ other. cores.same_tables core other tables;
     no_shootdowns = no_shootdowns;

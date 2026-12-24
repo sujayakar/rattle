@@ -48,7 +48,7 @@ pub record Setup : Type 1 where
   pub is_kernel : chip.in_ring_0 ≡ true
   pub abi : Abi
   pub host : Executable (x86 chip abi)
-  pub mapped : (address : ℕ) → Bool  -- its stacks, which are always there
+  pub mapped : (address : ℕ) → Bool  -- its stacks, those of tasks that have yet to start too
   pub frame_of : (page : ℕ) → ℕ
   pub is_spare : (frame : ℕ) → Bool
   -- As the code that sets up each processor leaves its control registers. Each may have its own page tables, as long as

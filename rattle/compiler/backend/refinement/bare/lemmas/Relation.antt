@@ -76,7 +76,7 @@ mod _ (setup : Setup) where
   pub record IsTied (real : Memory ℕ) (seat : ℕ → Option ThreadId)
       (now : Process (processor_of setup)) (slot : ℕ) (id : ThreadId) : Type 0 where
     pub is_running : now.ended ≡ none
-    pub same_mapped : now.mapped ≡ setup.mapped
+    pub are_mapped : (address : ℕ) → now.mapped address ≡ true → setup.mapped address ≡ true
     pub seated : seat slot ≡ some id
     pub are_valid : AreValid (pages_in setup)
     pub matches : MemoryMatches (pages_in setup) seat real now.memory

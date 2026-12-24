@@ -97,10 +97,8 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
       let start = registers_with resumes r.user in
       let task : Task (processor_of setup) = Task.executing start [] in
       let held : HasStablePages setup.chip setup.abi setup.host setup.frame_of setup.is_spare
-          setup.mapped setup.mapped =
-        record { are_valid = tied.are_valid; are_mapped = λ _ mapped. mapped } in
-      let stable : assigned now.stable id now.mapped id ≡ setup.mapped =
-        assigned_own now.stable id now.mapped ∙ tied.same_mapped in
+          setup.mapped now.mapped =
+        record { are_valid = tied.are_valid; are_mapped = tied.are_mapped } in
       record {
         labels = [ Label.other_step ];
         later = record now {
@@ -118,7 +116,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
         matches = tied.matches;
         has_retired = false;
         doing = λ _.
-            rw (stable, assigned_own now.tasks id task)
+            rw (assigned_own now.stable id now.mapped, assigned_own now.tasks id task)
               (IsDoing.in_instruction held.are_mapped λ _ _ alone.
                 starts_executing held alone core r (stays_set_up setup core r kept) may at_first
                   (λ address. (alone.has_bytes address, λ _. refl)) false);

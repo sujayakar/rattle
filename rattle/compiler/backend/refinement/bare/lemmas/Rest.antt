@@ -337,7 +337,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       runs : IsRunning resting_cores seat there waiting λ _. true
       runs = record {
         settled = record {
-          same_mapped = sym maps_nothing;
+          are_mapped = λ _ never. absurd (false≢true never);
           matches = matches;
           has_tables = settled.has_tables;
           no_shootdowns = settled.no_shootdowns;

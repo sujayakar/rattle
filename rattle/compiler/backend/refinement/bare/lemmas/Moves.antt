@@ -320,7 +320,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
         → IsTied setup (numbered machine.mem) seat now slot id
     tied slot id seated = record {
       is_running = goes_on;
-      same_mapped = running.settled.same_mapped;
+      are_mapped = running.settled.are_mapped;
       seated = seated;
       are_valid = valid;
       matches = running.settled.matches;
@@ -605,7 +605,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
           still_runs = λ _. record {
             settled = record {
-              same_mapped = running.settled.same_mapped;
+              are_mapped = running.settled.are_mapped;
               matches = matches;
               has_tables = λ core.
                   let around = cores.around core in
@@ -793,7 +793,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
         stays_put refl refl refl (λ _ _ _. refl)
           (record {
             settled = record {
-              same_mapped = running.settled.same_mapped;
+              are_mapped = running.settled.are_mapped;
               matches = running.settled.matches;
               has_tables = running.settled.has_tables;
               no_shootdowns = running.settled.no_shootdowns;
@@ -814,7 +814,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
         stays_put refl refl refl (λ _ _ _. refl)
           (record {
             settled = record {
-              same_mapped = running.settled.same_mapped;
+              are_mapped = running.settled.are_mapped;
               matches = running.settled.matches;
               has_tables = running.settled.has_tables;
               no_shootdowns = running.settled.no_shootdowns;
