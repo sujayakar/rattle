@@ -545,7 +545,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                             still.matches
                             (subst around.HasTables (same_contents after.mem) still.has_tables)
                             served.no_shootdowns served.messages)
-                          (rw here (subst⁻¹ (HasControl setup) still.same_regs kept, still.is_calm,
+                          (rw here (subst⁻¹ (HasControl setup core) still.same_regs kept, still.is_calm,
                             rw (still.same_regs, still.same_status) doing))
                           (λ _ _ _ _. (refl, refl)) λ _ _. refl;
                     when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));

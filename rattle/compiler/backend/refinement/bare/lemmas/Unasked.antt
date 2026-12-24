@@ -76,7 +76,7 @@ mod _ (setup : Setup) (core : Fin (count_of setup)) where
 
     -- What the processor is doing, as far as its unasked steps depend on it.
     pub record IsBusy (c : Processor) : Type 0 where
-      pub has_control : HasControl setup c.regs
+      pub has_control : HasControl setup core c.regs
       pub is_calm : around.IsCalm c.mmu c.readAhead c.apic
       pub never_stops : (stop : Stop) → c.status ≢ Status.stopped stop
       pub never_exits :
@@ -191,16 +191,16 @@ mod _ (setup : Setup) (core : Fin (count_of setup)) where
         stays_or_executes _ (Processor-Step.lose _ _) _ arrives =
             absurd (around.no_startup _ arrives)
         stays_or_executes {c} busy (Processor-Step.walk fill) served _ =
-            let paging = same_paging c.regs setup.boot busy.has_control in
+            let paging = same_paging c.regs (setup.boot core) busy.has_control in
             let (_, seen, shown) = is_shown tied around tables served in
             let (reads, calm) = around.walks seen busy.is_calm (rw paging at fill) shown in
             inl (refl, by_reading refl refl reads calm served)
         stays_or_executes {c} busy (Processor-Step.setDirty asking marked lookup) _ _ =
-            let paging = same_paging c.regs setup.boot busy.has_control in
+            let paging = same_paging c.regs (setup.boot core) busy.has_control in
             let (_, _, same, may) = asked_for busy asking lookup in
             absurd (around.marks_nothing tables busy.is_calm (rw (paging, same) at marked) may)
         stays_or_executes {c} busy (Processor-Step.readAhead _ asking step) served _ =
-            let paging = same_paging c.regs setup.boot busy.has_control in
+            let paging = same_paging c.regs (setup.boot core) busy.has_control in
             let (_, seen, shown) = is_shown tied around tables served in
             let (reads, calm) =
               around.reads_ahead seen busy.is_calm (rw paging at step) (busy.may_translate asking)
@@ -219,5 +219,5 @@ mod _ (setup : Setup) (core : Fin (count_of setup)) where
                 has_tables = subst⁻¹ around.HasTables same tables;
               })
         stays_or_executes {c} busy (Processor-Step.lease used) _ _ =
-            let plain = runs_as_boot c.regs setup.boot busy.has_control ∙ setup.runs_plainly in
+            let plain = runs_as_boot c.regs (setup.boot core) busy.has_control ∙ setup.runs_plainly core in
             absurd (cc only (used, useLease_none c (leases_plain c plain) _))

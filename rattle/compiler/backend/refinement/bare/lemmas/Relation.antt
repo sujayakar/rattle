@@ -5,7 +5,8 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.bare.specs.Lemmas.Setting use HasControl, Setup, pages_in
-from Rattle.x86_processor.specs.Instruction use MayResume, Registers, registers_of, registers_with
+from Rattle.x86_processor.specs.Instruction use
+    MayResume, Registers, control_state, registers_of, registers_with
 from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches
 from Rattle.x86_processor.specs.Lemmas.User.Thread use IsExecuting
 from Rattle.x86_processor.specs.Processor use x86
@@ -47,7 +48,7 @@ mod _ (setup : Setup) (IsServing : ServiceRelation setup) where
                 false rest)
         → IsDoing stable saved (Status.running entry rest) (Task.executing start log) false
     after_last_access : {entry : EntryPoint} {r : Regs}
-        → HasControl setup r
+        → control_state r ≡ control_state saved
         → IsDoing stable saved
             (Status.running entry (Prog.ret r))
             (Task.ready (registers_of r.user))

@@ -82,7 +82,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
   own_paces (Processor-Step.evict _) = Paces.rests refl refl
   own_paces (Processor-Step.prefetch _ _) = Paces.rests refl refl
   own_paces (Processor-Step.lease used) =
-      let plain = runs_as_boot c.regs setup.boot busy.has_control ∙ setup.runs_plainly in
+      let plain = runs_as_boot c.regs (setup.boot core) busy.has_control ∙ setup.runs_plainly core in
       absurd (cc only (used, useLease_none c (leases_plain c plain) _))
 
 mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}

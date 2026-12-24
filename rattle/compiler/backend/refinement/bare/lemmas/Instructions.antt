@@ -86,7 +86,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
 
   pub follows_beginning :
       (core : Fin (count_of setup)) (entry : EntryPoint) (r : Regs) {resumes : Bool}
-      → HasControl setup r
+      → HasControl setup core r
       → MayResume resumes r.user
       → now.tasks id ≡ Task.ready (registers_with resumes r.user)
       → setup.host.kernel.service_at (registers_with resumes r.user) ≡ none
@@ -120,7 +120,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
         doing = λ _.
             rw (stable, assigned_own now.tasks id task)
               (IsDoing.in_instruction held.are_mapped λ _ _ alone.
-                starts_executing held alone core r (stays_set_up setup r kept) may at_first
+                starts_executing held alone core r (stays_set_up setup core r kept) may at_first
                   (λ address. (alone.has_bytes address, λ _. refl)) false);
         on_retiring = λ never. never;
         on_commit = λ never. absurd (false≢true never);
@@ -174,11 +174,11 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
 
       -- ## It retires without another access
 
-      pub follows_commit : {saved r : Regs}
-          → HasControl setup saved
+      pub follows_commit : {core : Fin (count_of setup)} {saved r : Regs}
+          → HasControl setup core saved
           → EachExecutes saved (Prog.ret r)
           → IsFollowed {IsServing = IsServing} tied false true r Status.ready real
-            × HasControl setup r
+            × HasControl setup core r
       follows_commit {r} kept each =
           let ended = each _ _ witness.2 in
           let safe = attempt_is_safe held witness.2 ended.retries ended.inside in
@@ -192,9 +192,9 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
               (inl refl),
             safe.1 ∙ sym safe.0 ∙ kept)
 
-      mod _ {saved new_saved : Regs} {request : Req} {next : Req-Ans request → Prog Regs}
+      mod _ {core : Fin (count_of setup)} {saved new_saved : Regs} {request : Req} {next : Req-Ans request → Prog Regs}
           {answer : Req-Ans request} {new_memory : Memory ℕ} (entry : EntryPoint)
-          (kept : HasControl setup saved) (each : EachExecutes saved (Prog.ask request next)) where
+          (kept : HasControl setup core saved) (each : EachExecutes saved (Prog.ask request next)) where
         -- ## A request that is no access
 
         follows_silent :
@@ -255,7 +255,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
                   absurd (cc only (ap (λ it. read_by it address) is_nothing, found))
 
         pub keeps_control :
-            IsMatched tied saved request answer new_saved new_memory → HasControl setup new_saved
+            IsMatched tied saved request answer new_saved new_memory → HasControl setup core new_saved
         unfolding MayRun
         keeps_control (_, effect, _, _) =
             let under_way = each _ _ witness.2 in
@@ -307,7 +307,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
                       (λ rest.
                         IsDoing setup IsServing (now.stable id) new_saved
                           (Status.running entry rest) (Task.ready (registers_of r.user)) true)
-                      retired (IsDoing.after_last_access (last ∙ sym safe.0 ∙ control)))
+                      retired (IsDoing.after_last_access (last ∙ sym safe.0)))
                     (λ _. refl) (inl refl)
               | inr goes_further ↦
                   let permitted =

@@ -138,7 +138,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
     pub has_tables : around.HasTables memory.contents
     pub goes_on :
         follows.later.ended ≡ none
-        → HasControl setup after.regs × around.IsCalm after.mmu after.readAhead after.apic
+        → HasControl setup core after.regs × around.IsCalm after.mmu after.readAhead after.apic
 
 mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core) where
   -- What the lemmas need of the services that the kernel asks of the machine.
@@ -155,7 +155,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
         {slot : ℕ} {id : ThreadId} {saved : Regs} {resumes : Bool}
         (tied : IsTied setup real seat now slot id)
-        → HasControl setup saved
+        → HasControl setup core saved
         → MayResume resumes saved.user
         → now.tasks id ≡ Task.ready (registers_with resumes saved.user)
         → (service : Service)
@@ -170,7 +170,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
         {slot : ℕ} {id : ThreadId} {c : Processor} {had_retired : Bool}
         (tied : IsTied setup real seat now slot id)
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → IsServing c.regs c.status (now.tasks id) had_retired
         → IsBusy setup core around c
@@ -222,7 +222,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
 
     busy_with :
         {c : Processor} {had_retired : Bool} {status : Status} {task : Task (processor_of setup)}
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → c.status ≡ status
         → now.tasks id ≡ task
@@ -273,7 +273,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
             (subst⁻¹ (λ it. services.IsServing c.regs _ it had_retired) is_task serving))
 
     pub is_busy : {c : Processor} {had_retired : Bool}
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → Doing c.regs c.status (now.tasks id) had_retired
         → IsBusy setup core around c
@@ -282,7 +282,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
     outcome : {had_retired commits : Bool} {after : Processor} {memory : Memory ℕ}
         → IsFollowed {IsServing = services.IsServing} tied had_retired commits after.regs
             after.status memory
-        → HasControl setup after.regs
+        → HasControl setup core after.regs
         → around.IsCalm after.mmu after.readAhead after.apic
         → around.HasTables memory.contents
         → Next had_retired commits after memory
@@ -329,7 +329,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
           })
 
     starts : {c : Processor} {resumes : Bool} {memory : Memory ℕ}
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → around.HasTables memory.contents
         → real ≡ memory
@@ -345,7 +345,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
           (λ rest.
             Next false false (record c { status = Status.running EntryPoint.instruction rest })
               memory)
-          (x86Isa_plain c.regs (runs_as_boot c.regs setup.boot kept ∙ setup.runs_plainly) _)
+          (x86Isa_plain c.regs (runs_as_boot c.regs (setup.boot core) kept ∙ setup.runs_plainly core) _)
           (outcome
             (subst (IsFollowed {IsServing = services.IsServing} tied false false c.regs _) same (
               by_option (setup.host.kernel.service_at (registers_with resumes c.regs.user))
@@ -376,7 +376,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         {c : Processor} {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ}
         {had_retired : Bool} {status : Status} {task : Task (processor_of setup)}
         → around.HasTables real.contents
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → c.status ≡ status
         → now.tasks id ≡ task
@@ -446,7 +446,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
           (Executes.retires asking) same =
         let ended = same_result (same_rest (sym is_status ∙ asking)) in
         is_silent refl (
-          outcome (commits_late is_task ended same) (subst (HasControl setup) ended control) calm
+          outcome (commits_late is_task ended same) (subst (HasControl setup core) ended (control ∙ kept)) calm
             (subst (λ (it : Memory ℕ). around.HasTables it.contents) same tables))
     follows_execution {c} {had_retired} {task} tables kept calm is_status is_task
           (IsDoing.in_service serving) _ executes served =
@@ -462,7 +462,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         {c : Processor} {event : ProcessorEvent} {after : Processor} {memory : Memory ℕ}
         {had_retired : Bool}
         → around.HasTables real.contents
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → Doing c.regs c.status (now.tasks id) had_retired
         → (c.status ≡ Status.ready → AsksWell setup now id)

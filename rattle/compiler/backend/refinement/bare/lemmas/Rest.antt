@@ -328,7 +328,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       serves =
           subst⁻¹ (λ status. ServesPort uses_none saved status task true) left.is_status
             (ServesPort.after_port (after_fetch saved left.next) before _
-              (fetch_keeps_control setup saved left.has_control left.next)
+              (fetch_keeps_control setup core saved left.has_control left.next ∙ sym left.has_control)
               (uses_none.resumes_out before left.next left.was_out left.is_next)
               IsEnding.has_yet_to_drain)
 
@@ -361,7 +361,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         pub up : (core : Fin (count_of setup)) → IsUp (Table.get after.processors core)
         pub never_traps : never_traps resting_runs labels
         -- Its control registers and its privilege are what they were.
-        pub has_control : HasControl setup (Table.get after.processors core).regs
+        pub has_control : HasControl setup core (Table.get after.processors core).regs
         pub is_busy : IsBusy resting core (around core) (Table.get after.processors core)
         pub goes_on : AllGoOn resting_cores seat labels
         pub shows_nothing : shown_along resting_runs labels ≡ []

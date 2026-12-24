@@ -51,9 +51,11 @@ pub record Setup : Type 1 where
   pub mapped : (address : ℕ) → Bool  -- its stacks, which are always there
   pub frame_of : (page : ℕ) → ℕ
   pub is_spare : (frame : ℕ) → Bool
-  pub boot : Regs  -- as the code that sets up the processors leaves the control registers
-  pub is_set_up : KernelMode chip.config boot
-  pub runs_plainly : Regs-runsPlainly boot ≡ true
+  -- As the code that sets up each processor leaves its control registers. Each may have its own page tables, as long as
+  -- they map the kernel's memory in the same way.
+  pub boot : Fin (suc chip.config.lastCore) → Regs
+  pub is_set_up : (core : Fin (suc chip.config.lastCore)) → KernelMode chip.config (boot core)
+  pub runs_plainly : (core : Fin (suc chip.config.lastCore)) → Regs-runsPlainly (boot core) ≡ true
   -- What its tasks may ask of the machine. The kernel may also name services that it never asks for,
   -- such as those that end a process that panics.
   pub Serves : Service → Type 0
@@ -66,8 +68,8 @@ abbrev pub pages_in : Setup → Pages
 pages_in setup = pages_of setup.chip setup.abi setup.host setup.frame_of setup.is_spare setup.mapped
 
 -- Compiled code never changes these.
-abbrev pub HasControl : Setup → Regs → Type 0
-HasControl setup r = control_state r ≡ control_state setup.boot
+abbrev pub HasControl : (setup : Setup) → Fin (count_of setup) → Regs → Type 0
+HasControl setup core r = control_state r ≡ control_state (setup.boot core)
 
 -- What such an access finds in memory. A fetch may find an old copy.
 abbrev pub IsShown : Contents → MemEvent → Type 0
@@ -117,7 +119,7 @@ mod _ (setup : Setup) where
 
   mod _ (core : Fin (count_of setup)) where
     abbrev paging : Paging
-    paging = Regs-paging setup.boot
+    paging = Regs-paging (setup.boot core)
 
     -- What processor `core` has cached and may be sent, as long as the page tables stay the same.
     pub record Surroundings : Type 1 where
@@ -202,14 +204,14 @@ mod _ (setup : Setup) where
       pub pulses :
           {mmu : Mmu} {ahead : Option ReadAhead} {apic : Apic} {r : Regs} (time : ℕ)
           (which : TimerKind)
-          → HasControl setup r
+          → HasControl setup core r
           → IsCalm mmu ahead apic
           → IsCalm mmu ahead (Apic-pulse apic r time which).0
             × ((signal : ApicSignal)
                 → (Apic-pulse apic r time which).1 ≡ some signal
                 → MayArrive signal)
       pub no_interrupt : (c : Processor) (it : Accepted) {apic : Apic}
-          → HasControl setup c.regs
+          → HasControl setup core c.regs
           → IsCalm c.mmu c.readAhead c.apic
           → Status-accepts c.status it ≡ true
           → ((stop : Stop) → c.status ≢ Status.stopped stop)

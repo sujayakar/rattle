@@ -100,7 +100,7 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
       → Process (processor_of setup)
       → (has_retired : Bool) → Type 0
   CoreIs core (some id) c now has_retired =
-      HasControl setup c.regs
+      HasControl setup core c.regs
       × (cores.around core).IsCalm c.mmu c.readAhead c.apic
       × IsDoing setup ((cores.services core).IsServing) (now.stable id) c.regs c.status
           (now.tasks id) has_retired

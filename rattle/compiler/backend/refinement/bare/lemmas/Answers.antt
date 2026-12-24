@@ -343,7 +343,7 @@ mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
     pub answer_is_matched :
         {c after : Processor} {request : Req} {answer : Req-Ans request} {event : ProcessorEvent}
         {memory : Memory ℕ} (next : Req-Ans request → Prog Regs)
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → Processor-Answer setup.chip.config.cfg.profile
             (setup.chip.config.cfg.cpu core)
@@ -356,8 +356,8 @@ mod _ {setup : Setup} {real : Memory ℕ} {seat : ℕ → Option ThreadId}
         ProcessorEvent-access BufferEntry-isWrite BufferEntry-bytes changed_by
     answer_is_matched {c} next kept calm = by_answer next
       where
-        same : Regs-paging c.regs ≡ Regs-paging setup.boot
-        same = same_paging c.regs setup.boot kept
+        same : Regs-paging c.regs ≡ Regs-paging (setup.boot core)
+        same = same_paging c.regs (setup.boot core) kept
 
         stays_calm : {mmu : Mmu} (request : Req)
             → around.IsCalm mmu c.readAhead c.apic

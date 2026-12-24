@@ -69,18 +69,18 @@ from std.Option use Option, none, none-ne-some, some
 
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
-mod _ (setup : Setup) (r : Regs) (kept : HasControl setup r) where
-  pub fetch_keeps_control : (next : Bits 64) → HasControl setup (after_fetch r next)
+mod _ (setup : Setup) (core : Fin (count_of setup)) (r : Regs) (kept : HasControl setup core r) where
+  pub fetch_keeps_control : (next : Bits 64) → HasControl setup core (after_fetch r next)
   unfolding control_state
   fetch_keeps_control next =
       let mode =
         subst (λ ring. cond ring (KernelMode setup.chip.config r) (LinuxMode setup.chip.config r))
-          setup.is_kernel (stays_set_up setup r kept) in
+          setup.is_kernel (stays_set_up setup core r kept) in
       let same : control_state (after_fetch r next) ≡ control_state r =
         rw (← mode.owes_nothing.0) in
       same ∙ kept
 
-  byte_keeps_control : (byte : Bits 8) → HasControl setup (with_byte r byte)
+  byte_keeps_control : (byte : Bits 8) → HasControl setup core (with_byte r byte)
   unfolding control_state
   byte_keeps_control byte = kept
 
@@ -142,7 +142,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     after_port :
         {entry : EntryPoint} {rest : Prog Regs} {result : _} (r : Regs) (registers : Registers)
         (service : Service)
-        → HasControl setup r
+        → control_state r ≡ control_state saved
         → setup.host.kernel.Resumes registers result (registers_of r.user)
         → IsEnding r rest
         → ServesPort saved
@@ -163,7 +163,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       pub is_next : toNat next ≡ toNat c.regs.rip + 1
       pub rests : uses.Rests (toNat c.regs.rip)
       pub was_out : has_byte setup.host.image (toNat c.regs.rip) 0xEE ≡ true
-      pub has_control : HasControl setup c.regs
+      pub has_control : HasControl setup core c.regs
       pub is_calm : around.IsCalm c.mmu c.readAhead c.apic
 
   -- ## Before the port
@@ -278,7 +278,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   mod _ {real : Memory ℕ} {seat : ℕ → Option ThreadId} {now : Process (processor_of setup)}
       {slot : ℕ} {id : ThreadId} (tied : IsTied setup real seat now slot id) where
     starts_port : (core : Fin (count_of setup)) {saved : Regs} {resumes : Bool}
-        → HasControl setup saved
+        → HasControl setup core saved
         → MayResume resumes saved.user
         → now.tasks id ≡ Task.ready (registers_with resumes saved.user)
         → (service : Service)
@@ -299,7 +299,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         before_port (record { registers = registers_with resumes saved.user; bytes = bytes }) wanted
           call (service, asks, finds) has_image
           (new_attempt tied.are_valid (code_has_rights tied.are_valid) setup.chip core saved
-            (stays_set_up setup saved kept) may bytes (λ address. BitVec.toNat_lt _) has_image
+            (stays_set_up setup core saved kept) may bytes (λ address. BitVec.toNat_lt _) has_image
             false)
 
     justified :
@@ -375,7 +375,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
     port_is_busy :
         {core : Fin (count_of setup)} (around : Surroundings setup core) {c : Processor}
         {status : Status} {task : Task (processor_of setup)} {had_retired : Bool}
-        → HasControl setup c.regs
+        → HasControl setup core c.regs
         → around.IsCalm c.mmu c.readAhead c.apic
         → c.status ≡ status
         → ServesPort c.regs status task had_retired
@@ -492,7 +492,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         → TellsPort event over
         → around.HasTables memory.contents
         → (follows.later.ended ≡ none
-            → HasControl setup after.regs × around.IsCalm after.mmu after.readAhead after.apic)
+            → HasControl setup core after.regs × around.IsCalm after.mmu after.readAhead after.apic)
         → Next event had_retired around after memory
     concludes {event} around shows same_commit follows has_ended tells tables calm =
         rw (shows, same_commit)
@@ -504,7 +504,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           })
 
     mod _ {core : Fin (count_of setup)} (around : Surroundings setup core) {c : Processor}
-        (tables : around.HasTables real.contents) (kept : HasControl setup c.regs)
+        (tables : around.HasTables real.contents) (kept : HasControl setup core c.regs)
         (calm : around.IsCalm c.mmu c.readAhead c.apic) where
       abbrev Answers : (request : Req) → Req-Ans request → ProcessorEvent → Processor → Type 0
       Answers =
@@ -522,7 +522,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           → around.IsCalm c.mmu
               (O.bind c.readAhead λ it. ReadAhead.after it (Regs-paging c.regs) false request)
               c.apic
-      stays_calm request = rw (same_paging c.regs setup.boot kept) (around.answers request calm)
+      stays_calm request = rw (same_paging c.regs (setup.boot core) kept) (around.answers request calm)
 
       byte_fits : (byte : Bits 8) → fits i64 (pos (toNat byte)) ≡ true
       byte_fits byte = grind_qf (BitVec.toNat_lt byte)
@@ -555,7 +555,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           concludes around (rw other refl) refl
             (follows_move (λ how. HasLeft around how _) true called (same_matches same)
               (λ _. IsDoing.in_service (
-                after_port r _ _ (fetch_keeps_control setup c.regs kept next)
+                after_port r _ _ (fetch_keeps_control setup core c.regs kept next ∙ sym kept)
                   (uses.resumes_out _ next has ends) has_yet_to_drain))
               (λ how never. absurd (none-ne-some how never)) (λ _. refl)
               λ never. absurd (false≢true never))
@@ -572,7 +572,8 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
             (follows_move (λ how. HasLeft around how _) true called (same_matches same)
               (λ _. IsDoing.in_service (
                 after_port (with_byte r byte) _ _
-                  (byte_keeps_control setup r (fetch_keeps_control setup c.regs kept next) byte)
+                  (byte_keeps_control setup core r (fetch_keeps_control setup core c.regs kept next) byte
+                    ∙ sym kept)
                   (uses.resumes_in _ next byte has ends) has_drained))
               (λ how never. absurd (none-ne-some how never)) (λ _. refl)
               λ never. absurd (false≢true never))
@@ -649,7 +650,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
                     (λ how never. absurd (none-ne-some how never))
                     (λ never. absurd (false≢true never)) λ never. absurd (false≢true never))
                   waited.has_ended (TellsPort.asks_nothing silent_step) still_tables
-                  λ _. (subst⁻¹ (HasControl setup) same_regs kept, still_calm)
+                  λ _. (subst⁻¹ (HasControl setup core) same_regs kept, still_calm)
             | inr (same_saved, same_rest) ↦
                 uses_port entry (is_task ∙ ap Task.ready (sym (starts_with inside same_saved)))
                   (subst (λ it. AsksFor setup it service) (sym (starts_with inside same_saved))
@@ -674,7 +675,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           {r : Regs} {registers : Registers} {service : Service} {result : ℤ} {request : Req}
           {later : Req-Ans request → Prog Regs} {answer : Req-Ans request} {event : ProcessorEvent}
           {after : Processor} {memory : Memory ℕ} (entry : EntryPoint)
-          → HasControl setup r
+          → control_state r ≡ control_state c.regs
           → setup.host.kernel.Resumes registers result (registers_of r.user)
           → now.tasks id ≡ Task.in_kernel registers service (Phase.answered result)
           → IsEnding r (Prog.ask request later)
@@ -706,7 +707,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       retires_late :
           {r last : Regs} {registers : Registers} {service : Service} {result : ℤ}
           {memory : Memory ℕ} (entry : EntryPoint)
-          → HasControl setup r
+          → control_state r ≡ control_state c.regs
           → setup.host.kernel.Resumes registers result (registers_of r.user)
           → now.tasks id ≡ Task.in_kernel registers service (Phase.answered result)
           → IsEnding r (Prog.ret last)
@@ -727,7 +728,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
               (returns setup now id tied.is_running is_task resumes).has_ended
               (TellsPort.asks_nothing refl);
         has_tables = same_tables same;
-        goes_on = λ _. (control, calm);
+        goes_on = λ _. (control ∙ kept, calm);
       }
 
       follows_port :
