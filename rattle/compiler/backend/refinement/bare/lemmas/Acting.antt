@@ -3,16 +3,117 @@
 
 -- Which thread takes the steps of a process.
 
-from Prim use Unit
+from Prim use Unit, tt
 from RattleFunction.Processor use Processor
 from RattleMemory.Memory use ThreadId
-from RattleThreads.Machine use Host, Label, Process
+from RattleThreads.Buffers use Buffered, assigned, no_patch, patched
+from RattleThreads.Machine use Host, KernelStep, Label, Process, ProcessStep, Task, UserStep
 from RattleThreads.Runs use ProcessSteps
-from std.List use List
-from std.Path use ◌≡◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌, inl, inr
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
 
 -- Thread `id` takes each of them.
 abbrev pub AllBy : {processor : Processor} {host : Host processor} {now later : Process processor} {labels : List Label}
     → ThreadId → ProcessSteps host now labels later → Type 0
 AllBy _ ProcessSteps.stays = Unit
 AllBy id (ProcessSteps.then_steps own _ _ rest) = (own ≡ id) × AllBy id rest
+
+-- Whether a store of the thread's reaches memory, and nothing else happens
+abbrev pub lands : {processor : Processor} {host : Host processor} {now : Process processor} {id : ThreadId}
+    {after : Process processor} {label : Label} → ProcessStep host now id label after → Bool
+lands (ProcessStep.by_user _ _) = false
+lands (ProcessStep.by_kernel _ _) = false
+lands (ProcessStep.flushes _ _ _) = true
+lands (ProcessStep.flushes_early _ _ _ _ _ _) = true
+
+-- Meanwhile, thread `id` itself does nothing.
+abbrev pub Spares : {processor : Processor} {host : Host processor} {now later : Process processor} {labels : List Label}
+    → ThreadId → ProcessSteps host now labels later → Type 0
+Spares _ ProcessSteps.stays = Unit
+Spares id (ProcessSteps.then_steps own _ step rest) = ((own ≢ id) ⊎ (lands step ≡ true)) × Spares id rest
+
+pub spares_others : {processor : Processor} {host : Host processor} {now later : Process processor} {labels : List Label}
+    {own id : ThreadId} (steps : ProcessSteps host now labels later)
+    → own ≢ id → AllBy own steps → Spares id steps
+spares_others ProcessSteps.stays _ _ = tt
+spares_others (ProcessSteps.then_steps _ _ _ rest) differs (same, others) =
+    (inl λ is. differs (sym same ∙ is), spares_others rest differs others)
+
+-- ## Without its threads, a process does nothing but have its stores land.
+
+mod _ {processor : Processor} {host : Host processor} where
+  abbrev pub idle : Process processor → Process processor
+  idle now = record now { tasks = λ _. Task.absent }
+
+  never_ready : {id : ThreadId} {task : Task processor} {now after : Process processor} {label : Label}
+      → Task.absent ≡ task → ¬ (UserStep host now id task label after)
+  never_ready same (UserStep.begins _) = absurd (cc only same)
+  never_ready same (UserStep.acts _ _ _) = absurd (cc only same)
+  never_ready same (UserStep.retires _ _ _ _) = absurd (cc only same)
+  never_ready same (UserStep.enters _) = absurd (cc only same)
+  never_ready same (UserStep.resumes _) = absurd (cc only same)
+  never_ready same UserStep.leaves = absurd (cc only same)
+
+  -- So a process with threads can do the same.
+  pub record Landing (now : Process processor) (id : ThreadId) (label : Label) (next : Process processor) : Type 0 where
+    pub memory : Buffered
+    pub same : next ≡ idle (record now { memory = memory })
+    pub step : ProcessStep host now id label (record now { memory = memory })
+    pub is_landing : lands step ≡ true
+
+  one_lands : (now : Process processor) {start : Process processor} {id : ThreadId} {next : Process processor} {label : Label}
+      → start ≡ idle now → ProcessStep host start id label next → Landing now id label next
+  one_lands now {id = id} same (ProcessStep.by_user is step) =
+      absurd (never_ready (sym (ap (λ (it : Process processor). it.tasks id) same) ∙ is) step)
+  one_lands now {id = id} same (ProcessStep.by_kernel is _) =
+      let never = sym (ap (λ (it : Process processor). it.tasks id) same) ∙ is in absurd (cc only never)
+  one_lands now {id = id} same (ProcessStep.flushes oldest rest held) = record {
+    memory = record { ram = patched oldest.patch now.memory.ram; buffers = assigned now.memory.buffers id rest };
+    same = λ i. record (same i) {
+      memory = record {
+        ram = patched oldest.patch (same i).memory.ram;
+        buffers = assigned (same i).memory.buffers id rest;
+      };
+    };
+    step = ProcessStep.flushes oldest rest (sym (ap (λ (it : Process processor). it.memory.buffers id) same) ∙ held);
+    is_landing = refl;
+  }
+  one_lands now {id = id} same (ProcessStep.flushes_early older patch newer stays held apart) = record {
+    memory = record {
+      ram = patched patch now.memory.ram;
+      buffers = assigned now.memory.buffers id
+        (older ++ record { patch = cond stays patch no_patch; is_unordered = true } ∷ newer);
+    };
+    same = λ i. record (same i) {
+      memory = record {
+        ram = patched patch (same i).memory.ram;
+        buffers = assigned (same i).memory.buffers id
+          (older ++ record { patch = cond stays patch no_patch; is_unordered = true } ∷ newer);
+      };
+    };
+    step = ProcessStep.flushes_early older patch newer stays
+      (sym (ap (λ (it : Process processor). it.memory.buffers id) same) ∙ held) apart;
+    is_landing = refl;
+  }
+
+  pub record Lands (now : Process processor) (labels : List Label) (last : Process processor) : Type 0 where
+    pub memory : Buffered
+    pub same : last ≡ idle (record now { memory = memory })
+    pub steps : ProcessSteps host now labels (record now { memory = memory })
+    pub spares : (id : ThreadId) → Spares id steps
+
+  pub only_lands : (now : Process processor) {start last : Process processor} {labels : List Label}
+      → start ≡ idle now → ProcessSteps host start labels last → Lands now labels last
+  only_lands now same ProcessSteps.stays =
+      record { memory = now.memory; same = same; steps = ProcessSteps.stays; spares = λ _. tt }
+  only_lands now same (ProcessSteps.then_steps id goes step more) =
+      let one = one_lands now same step in
+      let then = only_lands (record now { memory = one.memory }) one.same more in
+      record {
+        memory = then.memory;
+        same = then.same;
+        steps = ProcessSteps.then_steps id (sym (ap (λ (it : Process processor). it.ended) same) ∙ goes) one.step then.steps;
+        spares = λ other. (inr one.is_landing, then.spares other);
+      }

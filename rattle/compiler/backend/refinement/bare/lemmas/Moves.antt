@@ -3,7 +3,7 @@
 
 -- The process follows every step of a machine that nothing outside it disturbs.
 
-from Rattle.bare.specs.Lemmas.Acting use AllBy
+from Rattle.bare.specs.Lemmas.Acting use AllBy, idle, only_lands, spares_others
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess
 from Rattle.bare.specs.Lemmas.Machine use
@@ -366,6 +366,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
       same_rest = (refl, refl, refl);
       others = λ _ _ _ _. (refl, refl);
       by_one = λ _ _ _ _. tt;
+      spares = λ _ _ _ _. tt;
       never_traps = quiet;
       has_retired = has_retired;
       still_runs = λ _. runs;
@@ -446,6 +447,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             same_rest = (refl, refl, refl);
             others = λ _ _ _ _. (refl, refl);
             by_one = λ _ _ _ _. tt;
+            spares = λ _ _ _ _. tt;
             never_traps = quiet;
             has_retired = updated cores seat has_retired core (has_retired core);
             still_runs = λ _.
@@ -515,6 +517,9 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                             ∙ ap (λ (it : Fin (count_of setup)). seat it.val) (eqFin.eq_of_beq other core same)
                             ∙ here))
                           follows.by_one;
+                    spares = λ other found seated differs. spares_others follows.steps
+                        (λ same. false≢true (sym differs ∙ same_core other found seated (ap some (sym same) ∙ sym here)))
+                        follows.by_one;
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core follows.has_retired;
                     when_ended = λ how over. record {
@@ -565,6 +570,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     same_rest = (refl, refl, refl);
                     others = λ _ _ _ _. (refl, refl);
                     by_one = λ _ _ _ _. tt;
+                    spares = λ _ _ _ _. tt;
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core (has_retired core);
                     still_runs = λ _.
@@ -611,18 +617,23 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             (λ it.
               Internal setup.chip.config.cfg.profile (numbered machine.mem) it (numbered after))
             is_slot there in
-        let (labels, memory, steps, matches, lands) =
-          internal_matches valid setup.host now goes_on running.settled.matches slot id seated
+        -- Only stores land, as they would if no thread could do anything.
+        let (labels, memory, steps, there_matches, lands) =
+          internal_matches valid setup.host (idle {host = setup.host} now) goes_on running.settled.matches slot id seated
             landing in
+        let landed = only_lands now refl steps in
+        let same : memory ≡ landed.memory = ap (λ (it : Process (processor_of setup)). it.memory) landed.same in
+        let matches = subst (MemoryMatches (pages_in setup) seat (numbered after)) same there_matches in
         record {
           labels = labels;
-          later = record now { memory = memory };
-          steps = steps;
+          later = record now { memory = landed.memory };
+          steps = landed.steps;
           shows = sym (append-nil now.trace);
           tells = goes_on;
           same_rest = (refl, refl, refl);
           others = λ _ _ _ _. (refl, refl);
           by_one = λ _ _ _ never. absurd (false≢true never);
+          spares = λ _ id _ _. landed.spares id;
           never_traps = refl;
           has_retired = has_retired;
           when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
@@ -733,6 +744,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           same_rest = (refl, refl, refl);
           others = λ _ _ _ _. (refl, refl);
           by_one = λ _ _ _ _. tt;
+          spares = λ _ _ _ _. tt;
           never_traps = refl;
           has_retired = updated cores seat has_retired core (has_retired core);
           still_runs = λ _.
