@@ -56,7 +56,7 @@ pub data Paces (executes commits : Bool) (before after : Status) : Type 0 where
 
 mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup core)
     {c : Processor} (busy : IsBusy setup core around c) where
-  own_paces : {event : ProcessorEvent} {after : Processor}
+  pub own_paces : {event : ProcessorEvent} {after : Processor}
       → Processor-Step x86Isa setup.chip.config.cfg.profile
           (setup.chip.config.cfg.cpu core)
           (Config.isRam setup.chip.config.cfg)
