@@ -799,6 +799,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     pub moves : {label : Label (count_of setup)} {after : X86Machine (count_of setup)}
         -- A processor needs a service of its machine only as it comes to ask for it.
         → ((core : Fin (count_of setup)) (id : ThreadId)
+            → cores.is_away core ≡ false
             → seat core.val ≡ some id
             → (Table.get machine.processors core).status ≡ Status.ready
             → AsksWell setup now id)
@@ -811,8 +812,8 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     unfolding X86.Machine.Label.closed X86.Machine.Platform.tick X86.Machine.Platform.post
         X86.Machine.Platform.targets
     moves is_served stays (Machine-Step.processor {i} step serves) _ =
-        by_option (seat i.val) (while_idle i step (is_served i) serves stays)
-          λ id here. while_seated i step (is_served i) serves id here stays
+        by_option (seat i.val) (while_idle i step (λ id. is_served i id stays) serves stays)
+          λ id here. while_seated i step (λ id. is_served i id stays) serves id here stays
     moves _ _ (Machine-Step.memory step) _ = by_memory step
     moves _ _ (Machine-Step.device _) never = absurd (false≢true never)
     moves _ _ (Machine-Step.deviceInterrupt {m}) sends =

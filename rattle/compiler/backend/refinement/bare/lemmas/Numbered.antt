@@ -154,6 +154,16 @@ mod _ {n : ℕ} where
   unfolding numbered
   same_contents m = refl
 
+  pub same_buffers : (a b : Memory (Fin n)) → a.buffer ≡ b.buffer → (numbered a).buffer ≡ (numbered b).buffer
+  unfolding numbered
+  same_buffers _ _ same = ap spread same
+
+  pub same_prefetched : (a b : Memory (Fin n))
+      → a.prefetched ≡ b.prefetched
+      → (numbered a).prefetched ≡ (numbered b).prefetched
+  unfolding numbered
+  same_prefetched _ _ same = ap spread same
+
   spread_map : {A B : Type 0} (table : Table (Agent (Fin n)) (List A)) (f : A → B)
       → spread (Table.map table (L.map f)) ≡ Table.map (spread table) (L.map f)
   unfolding spread Table.get Table.ofFn Table.map

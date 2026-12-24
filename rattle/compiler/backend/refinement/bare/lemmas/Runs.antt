@@ -97,7 +97,7 @@ mod _ {setup : Setup} (run : Running setup) where
           let it =
             moves (old.runs goes_on) run.are_valid goes_on
               (λ id. (run.behaves old.labels old.now old.reached goes_on id).is_sound)
-              (λ _ id _ _. (run.behaves old.labels old.now old.reached goes_on id).is_served)
+              (λ _ id _ _ _. (run.behaves old.labels old.now old.reached goes_on id).is_served)
               (away_never run.cores run.seat run.none_away label) step
               quiet in
           record {
