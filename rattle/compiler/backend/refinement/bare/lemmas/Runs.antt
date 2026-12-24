@@ -4,7 +4,7 @@
 -- A run of the machine gives one of the process, which is fair if the machine's is.
 
 from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.bare.specs.Lemmas.Machine use Cores, HasFollowed, IsRunning
+from Rattle.bare.specs.Lemmas.Machine use Cores, HasFollowed, IsRunning, away_never
 from Rattle.bare.specs.Lemmas.Moves use moves
 from Rattle.bare.specs.Lemmas.Relation use IsWellBehaved, processor_of
 from Rattle.bare.specs.Lemmas.Setting use Setup, count_of, pages_in
@@ -41,6 +41,7 @@ steps_append (ProcessSteps.then_steps id alive step more) rest =
 -- What a run relies on: which processor runs which task, and that the process never goes wrong.
 pub record Running (setup : Setup) : Type 1 where
   pub cores : Cores setup
+  pub none_away : (core : Fin (count_of setup)) → cores.is_away core ≡ false
   pub seat : ℕ → Option ThreadId
   pub are_valid : AreValid (pages_in setup)
   pub find_seat : (id : ThreadId)
@@ -96,7 +97,8 @@ mod _ {setup : Setup} (run : Running setup) where
           let it =
             moves (old.runs goes_on) run.are_valid goes_on
               (λ id. (run.behaves old.labels old.now old.reached goes_on id).is_sound)
-              (λ _ id _ _. (run.behaves old.labels old.now old.reached goes_on id).is_served) step
+              (λ _ id _ _. (run.behaves old.labels old.now old.reached goes_on id).is_served)
+              (away_never run.cores run.seat run.none_away label) step
               quiet in
           record {
             new = record {

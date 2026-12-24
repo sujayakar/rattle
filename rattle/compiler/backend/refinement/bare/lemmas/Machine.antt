@@ -89,21 +89,33 @@ pub record Cores (setup : Setup) : Type 1 where
   pub hears : (message : ApicMessage)
       → setup.sends message ≡ true
       → (core : Fin (count_of setup)) → (around core).MayArrive message.signal
+  -- Such a processor has left the compiled code for a while, as in a stub that the kernel's own proof covers. Its task
+  -- waits meanwhile, and nothing here says what the processor does.
+  pub is_away : Fin (count_of setup) → Bool
   pub same_tables : (one other : Fin (count_of setup)) {contents : _}
       → (around one).HasTables contents
       → (around other).HasTables contents
 
 mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) where
+  -- A processor runs the code of its task.
+  abbrev pub IsHere : (core : Fin (count_of setup))
+      → ThreadId
+      → Processor
+      → Process (processor_of setup)
+      → (has_retired : Bool) → Type 0
+  IsHere core id c now has_retired =
+      HasControl setup core c.regs
+      × (cores.around core).IsCalm c.mmu c.readAhead c.apic
+      × IsDoing setup ((cores.services core).IsServing) (now.stable id) c.regs c.status
+          (now.tasks id) has_retired
+
   abbrev pub CoreIs : (core : Fin (count_of setup))
       → Option ThreadId
       → Processor
       → Process (processor_of setup)
       → (has_retired : Bool) → Type 0
   CoreIs core (some id) c now has_retired =
-      HasControl setup core c.regs
-      × (cores.around core).IsCalm c.mmu c.readAhead c.apic
-      × IsDoing setup ((cores.services core).IsServing) (now.stable id) c.regs c.status
-          (now.tasks id) has_retired
+      cond (cores.is_away core) Unit (IsHere core id c now has_retired)
   CoreIs core none c _ _ = (cores.idling core).IsIdle c
 
   -- The machine's memory is the process's, and nothing is under way that a processor could not take.
@@ -167,6 +179,24 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
   abbrev pub is_trap : Label (count_of setup) → Bool
   is_trap (Label.processor _ event) = raises event
   is_trap _ = false
+
+  -- Whether a step is one of a processor that is away.
+  abbrev pub is_of_away : Label (count_of setup) → Bool
+  is_of_away (Label.processor core _) = cores.is_away core
+  is_of_away (Label.timer core _) = cores.is_away core
+  is_of_away _ = false
+
+  pub away_never : ((core : Fin (count_of setup)) → cores.is_away core ≡ false)
+      → (label : Label (count_of setup))
+      → is_of_away label ≡ false
+  away_never never (Label.processor core _) = never core
+  away_never never (Label.timer core _) = never core
+  away_never _ (Label.memory _) = refl
+  away_never _ (Label.device _ _) = refl
+  away_never _ (Label.deviceInterrupt _) = refl
+  away_never _ (Label.tick _) = refl
+  away_never _ (Label.shootdown _) = refl
+  away_never _ Label.silent = refl
 
   abbrev pub is_commit_of : Fin (count_of setup) → Label (count_of setup) → Bool
   is_commit_of core (Label.processor own event) = (core == own) && is_commit event
@@ -263,12 +293,18 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
                     (running.each other));
       }
     where
+      still_there : (is_away : Bool) {other : Fin (count_of setup)} {id : ThreadId} {c : Processor} {retired : Bool}
+          → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id)
+          → cond is_away Unit (IsHere other id c now retired)
+          → cond is_away Unit (IsHere other id c later retired)
+      still_there true _ _ = tt
+      still_there false (tasks, stable) (kept, calm, doing) = (kept, calm, rw (tasks, stable) doing)
+
       unmoved : (other : Fin (count_of setup)) (occupant : Option ThreadId)
           → ((id : ThreadId)
               → occupant ≡ some id
               → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id))
           → CoreIs other occupant (Table.get machine.processors other) now (has_retired other)
           → CoreIs other occupant (Table.get machine.processors other) later (has_retired other)
-      unmoved _ none _ idle = idle
-      unmoved other (some id) same (kept, calm, doing) =
-          let (tasks, stable) = same id refl in (kept, calm, rw (tasks, stable) doing)
+      unmoved _ none _ = λ idle. idle
+      unmoved other (some id) same = still_there (cores.is_away other) (same id refl)

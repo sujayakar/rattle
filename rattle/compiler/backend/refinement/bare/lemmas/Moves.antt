@@ -6,7 +6,7 @@
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess
 from Rattle.bare.specs.Lemmas.Machine use
-    CoreIs, Cores, HasFollowed, IsRunning, TellsOf, is_commit_of, is_trap, raises, settled_by,
+    CoreIs, Cores, HasFollowed, IsHere, IsRunning, TellsOf, is_commit_of, is_of_away, is_trap, raises, settled_by,
     settles, shown_in, updated
 from Rattle.bare.specs.Lemmas.Numbered use internal_steps, numbered, same_contents, serves
 from Rattle.bare.specs.Lemmas.Quiet use copy_matches, read_matches
@@ -56,7 +56,7 @@ from X86.State.Regs use Regs
 from X86.Std.Fin use Fin, eqFin
 use X86.Std.List as L
 use X86.Std.Nat
-from std.Bool use Bool, false, false≢true, true
+from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -290,6 +290,22 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
     is_tame (Processor-Step.raise raised) = absurd (busy.never_exits raised)
     is_tame _ = (refl, refl)
 
+  -- A processor that isn't away runs its task.
+  in_place : (core : Fin (count_of setup)) (id : ThreadId)
+      → seat core.val ≡ some id
+      → cores.is_away core ≡ false
+      → IsHere cores seat core id (Table.get machine.processors core) now (has_retired core)
+  in_place core id here stays =
+      subst
+        (λ is_away.
+          cond is_away Unit
+            (IsHere cores seat core id (Table.get machine.processors core) now (has_retired core)))
+        stays
+        (subst
+          (λ it.
+            CoreIs cores seat core it (Table.get machine.processors core) now (has_retired core))
+          here (running.each core))
+
   -- What an access adds to the buffers stays there.
   access_lengthens : {slot : ℕ} {before after : Memory ℕ} (access : Option MemEvent)
       → ByAccess setup slot access before after
@@ -313,13 +329,10 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
 
     pub busy_at : (core : Fin (count_of setup)) (id : ThreadId)
         → seat core.val ≡ some id
+        → cores.is_away core ≡ false
         → IsBusy setup core (cores.around core) (Table.get machine.processors core)
-    busy_at core id here =
-        let (kept, calm, doing) =
-          subst
-            (λ it.
-              CoreIs cores seat core it (Table.get machine.processors core) now (has_retired core))
-            here (running.each core) in
+    busy_at core id here stays =
+        let (kept, calm, doing) = in_place core id here stays in
         is_busy (cores.around core) (cores.services core) (tied core.val id here) kept calm doing
 
     keeps_stores : {after : Memory ℕ}
@@ -453,14 +466,9 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                   lost);
           }
 
-      while_seated : (id : ThreadId) → seat core.val ≡ some id → Next
-      while_seated id here =
-          let (kept, calm, doing) =
-            subst
-              (λ it.
-                CoreIs cores seat core it (Table.get machine.processors core) now
-                  (has_retired core))
-              here (running.each core) in
+      while_seated : (id : ThreadId) → seat core.val ≡ some id → cores.is_away core ≡ false → Next
+      while_seated id here stays =
+          let (kept, calm, doing) = in_place core id here stays in
           let own = tied core.val id here in
           let around = cores.around core in
           let services = cores.services core in
@@ -502,7 +510,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     still_runs = λ goes_on.
                         let (kept, calm) = outcome.goes_on goes_on in
                         settles cores seat {after = after} running core c follows.has_retired
-                          settled (rw here (kept, calm, follows.doing goes_on))
+                          settled (rw (here, stays) (kept, calm, follows.doing goes_on))
                           (λ other found differs seated. follows.others found λ same.
                             false≢true (
                               sym differs ∙ same_core other found seated (ap some same ∙ sym here)))
@@ -545,7 +553,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                             still.matches
                             (subst around.HasTables (same_contents after.mem) still.has_tables)
                             served.no_shootdowns served.messages)
-                          (rw here (subst⁻¹ (HasControl setup core) still.same_regs kept, still.is_calm,
+                          (rw (here, stays) (subst⁻¹ (HasControl setup core) still.same_regs kept, still.is_calm,
                             rw (still.same_regs, still.same_status) doing))
                           (λ _ _ _ _. (refl, refl)) λ _ _. refl;
                     when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
@@ -656,6 +664,14 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             number (Agent.processor it) = it
             number _ = one
 
+        same_place : {memory : _} (is_away : Bool) {core : Fin (count_of setup)} {id : ThreadId}
+            {c : Processor} {retired : Bool}
+            → cond is_away Unit (IsHere cores seat core id c now retired)
+            → cond is_away Unit
+                (IsHere cores seat core id c (record now { memory = memory }) retired)
+        same_place true _ = tt
+        same_place false it = it
+
         same_core : {memory : _} (core : Fin (count_of setup)) (occupant : Option ThreadId)
             → CoreIs cores seat core occupant
                 (Table.get machine.processors core)
@@ -666,16 +682,17 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                 (record now { memory = memory })
                 (has_retired core)
         same_core _ none it = it
-        same_core _ (some _) it = it
+        same_core {memory} core (some _) it = same_place {memory = memory} (cores.is_away core) it
 
     -- ## A timer
 
     ticks : (core : Fin (count_of setup)) (which : TimerKind)
+        → cores.is_away core ≡ false
         → HasFollowed cores seat machine now has_retired
             (Label.timer core which)
             (Machine-timerStep machine core which)
     unfolding Machine-timerStep X86.Machine.Platform.post
-    ticks core which =
+    ticks core which stays =
         let time = Table.get machine.platform.time core in
         let c = Table.get machine.processors core in
         let (own, may) = pulsing (seat core.val) time (running.each core) in
@@ -740,9 +757,16 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                   → (Apic-pulse c.apic c.regs time which).1 ≡ some signal
                   → (cores.around core).MayArrive signal)
         pulsing none time idle = (cores.idling core).pulses time which idle
-        pulsing (some _) time (kept, calm, doing) =
+        pulsing (some id) time there =
+            let (kept, calm, doing) =
+              subst
+                (λ is_away.
+                  cond is_away Unit
+                    (IsHere cores seat core id (Table.get machine.processors core) now
+                      (has_retired core)))
+                stays there in
             let (still, may) = (cores.around core).pulses time which kept calm in
-            ((kept, still, doing), may)
+            (rw stays (kept, still, doing), may)
 
     -- ## Any step
 
@@ -752,6 +776,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             → seat core.val ≡ some id
             → (Table.get machine.processors core).status ≡ Status.ready
             → AsksWell setup now id)
+        → is_of_away cores seat label ≡ false
         → Machine-Step x86Isa setup.chip.config.cfg
             (x86Memory setup.chip.config.cfg.profile)
             machine label after
@@ -759,12 +784,12 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
         → HasFollowed cores seat machine now has_retired label after
     unfolding X86.Machine.Label.closed X86.Machine.Platform.tick X86.Machine.Platform.post
         X86.Machine.Platform.targets
-    moves is_served (Machine-Step.processor {i} step serves) _ =
+    moves is_served stays (Machine-Step.processor {i} step serves) _ =
         by_option (seat i.val) (while_idle i step (is_served i) serves)
-          (while_seated i step (is_served i) serves)
-    moves _ (Machine-Step.memory step) _ = by_memory step
-    moves _ (Machine-Step.device _) never = absurd (false≢true never)
-    moves _ (Machine-Step.deviceInterrupt {m}) sends =
+          λ id here. while_seated i step (is_served i) serves id here stays
+    moves _ _ (Machine-Step.memory step) _ = by_memory step
+    moves _ _ (Machine-Step.device _) never = absurd (false≢true never)
+    moves _ _ (Machine-Step.deviceInterrupt {m}) sends =
         stays_put refl refl refl (λ _ _ _. refl)
           (record {
             settled = record {
@@ -785,7 +810,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             each = running.each;
           })
           λ _. omega
-    moves _ Machine-Step.tick _ =
+    moves _ _ Machine-Step.tick _ =
         stays_put refl refl refl (λ _ _ _. refl)
           (record {
             settled = record {
@@ -799,10 +824,10 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             each = running.each;
           })
           λ _. omega
-    moves _ (Machine-Step.timer {i} {which}) _ = ticks i which
-    moves _ (Machine-Step.shootdown before after sent _ _ _ _) _ =
+    moves _ stays (Machine-Step.timer {i} {which}) _ = ticks i which stays
+    moves _ _ (Machine-Step.shootdown before after sent _ _ _ _) _ =
         absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
-    moves _ (Machine-Step.skipShootdown before after sent _ _ _) _ =
+    moves _ _ (Machine-Step.skipShootdown before after sent _ _ _) _ =
         absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))
-    moves _ (Machine-Step.splitShootdown before after sent _ _ _) _ =
+    moves _ _ (Machine-Step.splitShootdown before after sent _ _ _) _ =
         absurd (split_ne_nil before _ after (sym running.settled.no_shootdowns ∙ sent))

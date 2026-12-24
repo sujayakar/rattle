@@ -68,6 +68,7 @@ pub record Kernel (setup : Setup) : Type 1 where
       → setup.Serves service ⊎ IsRuledOut source service
   -- The processors, and which task each of them runs.
   pub cores : Cores setup
+  pub none_away : (core : Fin (count_of setup)) → cores.is_away core ≡ false
   pub seat : ℕ → Option ThreadId
   pub are_valid : AreValid (pages_in setup)
   pub find_seat : (id : ThreadId)
@@ -145,6 +146,7 @@ mod _ {setup : Setup} (kernel : Kernel setup) where
   abbrev pub kernel_runs : Running setup
   kernel_runs = record {
     cores = kernel.cores;
+    none_away = kernel.none_away;
     seat = kernel.seat;
     are_valid = kernel.are_valid;
     find_seat = kernel.find_seat;

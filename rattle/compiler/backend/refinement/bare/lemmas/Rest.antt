@@ -183,6 +183,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       idling = no_idling;
       same_tables = cores.same_tables;
       hears = cores.hears;
+      is_away = λ _. false;
     }
 
     mod _ {there : X86Machine (count_of setup)} {later : Process (processor_of setup)}
@@ -312,6 +313,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       abbrev pub resting_runs : Running resting
       resting_runs = record {
         cores = resting_cores;
+        none_away = λ _. refl;
         seat = seat;
         are_valid = are_valid;
         find_seat = find_seat;
@@ -397,7 +399,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
             is_busy =
                 busy_at (reaches.new.runs goes_on) are_valid goes_on
                   (λ id. (resting_runs.behaves _ _ reaches.new.reached goes_on id).is_sound) core 0
-                  seated;
+                  seated refl;
             goes_on = all;
             shows_nothing =
                 sym reaches.shows
