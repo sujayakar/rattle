@@ -108,6 +108,7 @@ mod _ {setup : Setup} (IsServing : ServiceRelation setup) {real : Memory ℕ}
         steps =
             ProcessSteps.then_steps id tied.is_running
               (ProcessStep.by_user is_task (TaskStep.begins asks)) ProcessSteps.stays;
+        by_one = (refl, tt);
         same_mapped = refl;
         same_rest = (refl, refl);
         when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));

@@ -4,6 +4,7 @@
 -- How a process follows a step of the processor that runs one of its tasks: by standing still, or
 -- by a step of the task.
 
+from Rattle.bare.specs.Lemmas.Acting use AllBy
 from Prim.Native.Nat use ℕ
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, IsTied, ServiceRelation, processor_of
 from Rattle.bare.specs.Lemmas.Setting use Setup, pages_in
@@ -37,6 +38,7 @@ mod _ (setup : Setup) (IsServing : ServiceRelation setup) (seat : ℕ → Option
     pub labels : List Label
     pub later : Process (processor_of setup)
     pub steps : ProcessSteps setup.host now labels later
+    pub by_one : AllBy id steps
     pub same_mapped : later.mapped ≡ now.mapped
     pub same_rest : (later.leaving ≡ now.leaving) × (later.task_count ≡ now.task_count)
     pub when_ended : (how : Ending) → later.ended ≡ some how → Ends how
@@ -74,6 +76,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
     labels = [];
     later = now;
     steps = ProcessSteps.stays;
+    by_one = tt;
     same_mapped = refl;
     same_rest = (refl, refl);
     when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));
@@ -109,6 +112,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
         steps =
             ProcessSteps.then_steps id tied.is_running (ProcessStep.by_user is_task step)
               ProcessSteps.stays;
+        by_one = (refl, tt);
         same_mapped = refl;
         same_rest = (refl, refl);
         when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));

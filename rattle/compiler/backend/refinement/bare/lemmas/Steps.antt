@@ -291,6 +291,7 @@ mod _ {setup : Setup} {core : Fin (count_of setup)} (around : Surroundings setup
         labels = follows.labels;
         later = follows.later;
         steps = follows.steps;
+        by_one = follows.by_one;
         same_mapped = follows.same_mapped;
         same_rest = follows.same_rest;
         when_ended = λ how ended. absurd (follows.when_ended how ended);

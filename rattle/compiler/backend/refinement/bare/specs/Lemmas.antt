@@ -6,6 +6,7 @@ pub mod Setting
 pub mod Relation
 pub mod Answers
 pub mod Control
+pub mod Acting
 pub mod Follows
 pub mod Instructions
 pub mod Quiet

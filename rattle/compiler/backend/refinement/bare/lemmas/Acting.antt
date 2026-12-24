@@ -1,0 +1,18 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Which thread takes the steps of a process.
+
+from Prim use Unit
+from RattleFunction.Processor use Processor
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Machine use Host, Label, Process
+from RattleThreads.Runs use ProcessSteps
+from std.List use List
+from std.Path use ◌≡◌
+
+-- Thread `id` takes each of them.
+abbrev pub AllBy : {processor : Processor} {host : Host processor} {now later : Process processor} {labels : List Label}
+    → ThreadId → ProcessSteps host now labels later → Type 0
+AllBy _ ProcessSteps.stays = Unit
+AllBy id (ProcessSteps.then_steps own _ _ rest) = (own ≡ id) × AllBy id rest

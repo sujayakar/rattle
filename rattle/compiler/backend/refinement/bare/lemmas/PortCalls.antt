@@ -3,6 +3,7 @@
 
 -- What a task's port I/O is to its process: a call that sends and fills no buffer.
 
+from Rattle.bare.specs.Lemmas.Acting use AllBy
 from Prim.Native.Nat use ℕ, ◌+◌
 from Prim.Native.String use String
 from Rattle.bare.specs.Lemmas.Relation use processor_of
@@ -145,6 +146,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
     pub labels : List Label
     pub later : Process (processor_of setup)
     pub steps : ProcessSteps setup.host now labels later
+    pub by_one : AllBy id steps
     pub same :
         (later.mapped ≡ now.mapped) × (later.memory ≡ now.memory) × (later.stable ≡ now.stable)
     pub same_rest : (later.leaving ≡ now.leaving) × (later.task_count ≡ now.task_count)
@@ -210,6 +212,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
                         (ProcessStep.by_kernel (assigned_own three.tasks id _)
                           (KernelStep.has_copied λ _ never. absurd (cc only never)))
                         ProcessSteps.stays))));
+          by_one = (refl, (refl, (refl, (refl, (refl, tt)))));
           same = (refl, refl, refl);
           same_rest = (refl, refl);
           has_task = assigned_own four.tasks id _;
@@ -242,6 +245,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
                 ProcessSteps.then_steps id running
                   (ProcessStep.by_kernel (assigned_own now.tasks id _) KernelStep.ends)
                   ProcessSteps.stays);
+          by_one = (refl, (refl, tt));
           same = (refl, refl, refl);
           same_rest = (refl, refl);
           has_task = assigned_own one.tasks id _;
@@ -264,6 +268,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
     steps =
         ProcessSteps.then_steps id running (ProcessStep.by_user is_task (TaskStep.resumes resumes))
           ProcessSteps.stays;
+    by_one = (refl, tt);
     same = (refl, refl, refl);
     same_rest = (refl, refl);
     has_task = assigned_own now.tasks id _;
@@ -281,6 +286,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
     labels = [];
     later = now;
     steps = ProcessSteps.stays;
+    by_one = tt;
     same = (refl, refl, refl);
     same_rest = (refl, refl);
     has_task = is_task;

@@ -3,6 +3,7 @@
 
 -- The process follows every step of a machine that nothing outside it disturbs.
 
+from Rattle.bare.specs.Lemmas.Acting use AllBy
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.bare.specs.Lemmas.Answers use Accesses, ByAccess
 from Rattle.bare.specs.Lemmas.Machine use
@@ -364,6 +365,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
       tells = subst⁻¹ (TellsOf cores seat label) goes_on tells;
       same_rest = (refl, refl, refl);
       others = λ _ _ _ _. (refl, refl);
+      by_one = λ _ _ _ _. tt;
       never_traps = quiet;
       has_retired = has_retired;
       still_runs = λ _. runs;
@@ -443,6 +445,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
             tells = rw free (silent, goes_on);
             same_rest = (refl, refl, refl);
             others = λ _ _ _ _. (refl, refl);
+            by_one = λ _ _ _ _. tt;
             never_traps = quiet;
             has_retired = updated cores seat has_retired core (has_retired core);
             still_runs = λ _.
@@ -505,6 +508,13 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                     same_rest = (follows.same_mapped, follows.same_rest.0, follows.same_rest.1);
                     others = λ other found seated differs. follows.others found λ same.
                         false≢true (sym differs ∙ same_core other found seated (ap some same ∙ sym here));
+                    by_one = λ other found seated same.
+                        subst⁻¹ (λ it. AllBy it follows.steps)
+                          (some-injective found id (
+                            sym seated
+                            ∙ ap (λ (it : Fin (count_of setup)). seat it.val) (eqFin.eq_of_beq other core same)
+                            ∙ here))
+                          follows.by_one;
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core follows.has_retired;
                     when_ended = λ how over. record {
@@ -554,6 +564,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
                           (services.tells_nothing event silent));
                     same_rest = (refl, refl, refl);
                     others = λ _ _ _ _. (refl, refl);
+                    by_one = λ _ _ _ _. tt;
                     never_traps = quiet;
                     has_retired = updated cores seat has_retired core (has_retired core);
                     still_runs = λ _.
@@ -611,6 +622,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           tells = goes_on;
           same_rest = (refl, refl, refl);
           others = λ _ _ _ _. (refl, refl);
+          by_one = λ _ _ _ never. absurd (false≢true never);
           never_traps = refl;
           has_retired = has_retired;
           when_ended = λ how over. absurd (none-ne-some how (sym goes_on ∙ over));
@@ -720,6 +732,7 @@ mod _ {setup : Setup} {cores : Cores setup} {seat : ℕ → Option ThreadId}
           tells = goes_on;
           same_rest = (refl, refl, refl);
           others = λ _ _ _ _. (refl, refl);
+          by_one = λ _ _ _ _. tt;
           never_traps = refl;
           has_retired = updated cores seat has_retired core (has_retired core);
           still_runs = λ _.

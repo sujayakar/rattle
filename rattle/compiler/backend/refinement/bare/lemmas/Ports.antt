@@ -458,6 +458,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           labels = moved.labels;
           later = moved.later;
           steps = moved.steps;
+          by_one = moved.by_one;
           same_mapped = moved.same.0;
           same_rest = moved.same_rest;
           when_ended = λ how over. ends how (sym moved.has_ended ∙ over);
@@ -820,3 +821,10 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         → (port_services around).IsServing saved status task has_retired
     unfolding port_services
     serves_port serves = serves
+
+    pub port_serves :
+        {saved : Regs} {status : Status} {task : Task (processor_of setup)} {has_retired : Bool}
+        → (port_services around).IsServing saved status task has_retired
+        → ServesPort saved status task has_retired
+    unfolding port_services
+    port_serves serves = serves

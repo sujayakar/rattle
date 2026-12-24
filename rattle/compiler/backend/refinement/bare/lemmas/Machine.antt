@@ -3,6 +3,7 @@
 
 -- What ties a machine to the process whose tasks its processors run.
 
+from Rattle.bare.specs.Lemmas.Acting use AllBy
 from Prim.Native.Nat use ℕ
 from Rattle.bare.specs.Lemmas.Numbered use numbered
 from Rattle.bare.specs.Lemmas.Relation use IsDoing, processor_of
@@ -235,6 +236,10 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
         → seat core.val ≡ some id
         → is_step_of core label ≡ false
         → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id)
+    pub by_one : (core : Fin (count_of setup)) (id : ThreadId)
+        → seat core.val ≡ some id
+        → is_step_of core label ≡ true
+        → AllBy id steps
     pub never_traps : is_trap label ≡ false
     pub has_retired : Fin (count_of setup) → Bool
     pub still_runs : later.ended ≡ none → IsRunning after later has_retired
