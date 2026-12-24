@@ -147,6 +147,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
     pub steps : ProcessSteps setup.host now labels later
     pub same :
         (later.mapped ≡ now.mapped) × (later.memory ≡ now.memory) × (later.stable ≡ now.stable)
+    pub same_rest : (later.leaving ≡ now.leaving) × (later.task_count ≡ now.task_count)
     pub has_task : later.tasks id ≡ task
     pub has_ended : later.ended ≡ ended
     pub shows : later.trace ≡ now.trace ++ shown
@@ -210,6 +211,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
                           (KernelStep.has_copied λ _ never. absurd (cc only never)))
                         ProcessSteps.stays))));
           same = (refl, refl, refl);
+          same_rest = (refl, refl);
           has_task = assigned_own four.tasks id _;
           has_ended = running;
           shows = append_assoc now.trace [ requested id (request_for it []) ] _;
@@ -241,6 +243,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
                   (ProcessStep.by_kernel (assigned_own now.tasks id _) KernelStep.ends)
                   ProcessSteps.stays);
           same = (refl, refl, refl);
+          same_rest = (refl, refl);
           has_task = assigned_own one.tasks id _;
           has_ended = refl;
           shows = sym (append-nil now.trace);
@@ -262,6 +265,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
         ProcessSteps.then_steps id running (ProcessStep.by_user is_task (TaskStep.resumes resumes))
           ProcessSteps.stays;
     same = (refl, refl, refl);
+    same_rest = (refl, refl);
     has_task = assigned_own now.tasks id _;
     has_ended = running;
     shows = sym (append-nil now.trace);
@@ -278,6 +282,7 @@ mod _ (setup : Setup) (now : Process (processor_of setup)) (id : ThreadId) where
     later = now;
     steps = ProcessSteps.stays;
     same = (refl, refl, refl);
+    same_rest = (refl, refl);
     has_task = is_task;
     has_ended = running;
     shows = sym (append-nil now.trace);

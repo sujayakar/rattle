@@ -92,7 +92,9 @@ pub record Cores (setup : Setup) : Type 1 where
   -- Such a processor has left the compiled code for a while, as in a stub that the kernel's own proof covers. Its task
   -- waits meanwhile, and nothing here says what the processor does.
   pub is_away : Fin (count_of setup) → Bool
+  -- One that is away may have none yet.
   pub same_tables : (one other : Fin (count_of setup)) {contents : _}
+      → is_away other ≡ false
       → (around one).HasTables contents
       → (around other).HasTables contents
 
@@ -125,7 +127,9 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
     pub are_mapped : (address : ℕ) → now.mapped address ≡ true → setup.mapped address ≡ true
     pub matches : MemoryMatches (pages_in setup) seat (numbered machine.mem) now.memory
     pub has_tables :
-        (core : Fin (count_of setup)) → (cores.around core).HasTables machine.mem.contents
+        (core : Fin (count_of setup))
+        → cores.is_away core ≡ false
+        → (cores.around core).HasTables machine.mem.contents
     pub no_shootdowns : machine.platform.shootdowns ≡ []
     pub messages : (core : Fin (count_of setup)) (signal : ApicSignal)
         → (core, signal) ∈ machine.platform.inFlight
@@ -203,6 +207,11 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
   is_commit_of core (Label.processor own event) = (core == own) && is_commit event
   is_commit_of _ _ = false
 
+  -- Any other step leaves the task of processor `core` as it is.
+  abbrev pub is_step_of : Fin (count_of setup) → Label (count_of setup) → Bool
+  is_step_of core (Label.processor own _) = core == own
+  is_step_of _ _ = false
+
   -- A processor's task has ended the process.
   pub record HasEnded (after : X86Machine (count_of setup)) (later : Process (processor_of setup))
       (how : Ending) : Type 0 where
@@ -219,6 +228,13 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
     pub steps : ProcessSteps setup.host now labels later
     pub shows : later.trace ≡ now.trace ++ shown_in label
     pub tells : TellsOf label later.ended
+    pub same_rest :
+        (later.mapped ≡ now.mapped) × (later.leaving ≡ now.leaving)
+        × (later.task_count ≡ now.task_count)
+    pub others : (core : Fin (count_of setup)) (id : ThreadId)
+        → seat core.val ≡ some id
+        → is_step_of core label ≡ false
+        → (later.tasks id ≡ now.tasks id) × (later.stable id ≡ now.stable id)
     pub never_traps : is_trap label ≡ false
     pub has_retired : Fin (count_of setup) → Bool
     pub still_runs : later.ended ≡ none → IsRunning after later has_retired
@@ -258,7 +274,7 @@ mod _ {setup : Setup} (cores : Cores setup) (seat : ℕ → Option ThreadId) whe
     are_mapped = λ address there.
         settled.are_mapped address (ap (λ (it : ℕ → Bool). it address) (sym same_mapped) ∙ there);
     matches = matches;
-    has_tables = λ other. cores.same_tables core other tables;
+    has_tables = λ other stays. cores.same_tables core other stays tables;
     no_shootdowns = no_shootdowns;
     messages = messages;
   }

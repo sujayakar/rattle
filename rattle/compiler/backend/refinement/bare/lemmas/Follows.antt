@@ -38,6 +38,7 @@ mod _ (setup : Setup) (IsServing : ServiceRelation setup) (seat : ℕ → Option
     pub later : Process (processor_of setup)
     pub steps : ProcessSteps setup.host now labels later
     pub same_mapped : later.mapped ≡ now.mapped
+    pub same_rest : (later.leaving ≡ now.leaving) × (later.task_count ≡ now.task_count)
     pub when_ended : (how : Ending) → later.ended ≡ some how → Ends how
     pub shows : later.trace ≡ now.trace ++ shown
     pub others : (other : ThreadId)
@@ -74,6 +75,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
     later = now;
     steps = ProcessSteps.stays;
     same_mapped = refl;
+    same_rest = (refl, refl);
     when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));
     shows = sym (append-nil now.trace);
     others = λ _ _. (refl, refl);
@@ -108,6 +110,7 @@ mod _ {setup : Setup} {IsServing : ServiceRelation setup} {real : Memory ℕ}
             ProcessSteps.then_steps id tied.is_running (ProcessStep.by_user is_task step)
               ProcessSteps.stays;
         same_mapped = refl;
+        same_rest = (refl, refl);
         when_ended = λ how ended. absurd (none-ne-some how (sym tied.is_running ∙ ended));
         shows = sym (append-nil now.trace);
         others = λ other differs. (assigned_other now.tasks id task other differs, refl);

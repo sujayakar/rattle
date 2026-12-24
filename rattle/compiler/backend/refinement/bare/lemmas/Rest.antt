@@ -135,6 +135,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
   }
 
   mod _ (cores : Cores setup) (seat : ℕ → Option ThreadId) (are_valid : AreValid (pages_in setup))
+      (none_away : (core : Fin (count_of setup)) → cores.is_away core ≡ false)
       (maps_nothing : setup.mapped ≡ λ _. false) (core : Fin (count_of setup))
       (is_only_core : (other : Fin (count_of setup)) → core ≡ other)
       (seated : seat core.val ≡ some 0)
@@ -181,7 +182,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
       around = around;
       services = λ core. port_services uses_none (around core);
       idling = no_idling;
-      same_tables = cores.same_tables;
+      same_tables = λ one other _ tables. cores.same_tables one other (none_away other) tables;
       hears = cores.hears;
       is_away = λ _. false;
     }
@@ -339,7 +340,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
         settled = record {
           are_mapped = λ _ never. absurd (false≢true never);
           matches = matches;
-          has_tables = settled.has_tables;
+          has_tables = λ core _. settled.has_tables core (none_away core);
           no_shootdowns = settled.no_shootdowns;
           messages = settled.messages;
         };

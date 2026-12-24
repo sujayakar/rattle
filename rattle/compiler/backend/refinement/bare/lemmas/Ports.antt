@@ -459,6 +459,7 @@ mod _ {setup : Setup} (uses : UsesPorts setup) where
           later = moved.later;
           steps = moved.steps;
           same_mapped = moved.same.0;
+          same_rest = moved.same_rest;
           when_ended = λ how over. ends how (sym moved.has_ended ∙ over);
           shows = moved.shows;
           others = λ other differs. (moved.others other differs, ap (λ it. it other) moved.same.2);
