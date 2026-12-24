@@ -5,7 +5,8 @@ from RattleDenotation.Platform use
     Event, Exchange, SystemCall, SystemRequest, map_refused, replied, requested
 from RattleDenotation.Program use Program
 from RattleGuarantees.Calls use calls_of, count, is_named
-from RattleGuarantees.Guarantee use AfterEachCall, IsCorrect, MayEndAs, OfCalls, main_call
+from RattleGuarantees.Guarantee use
+    AfterEachCall, IsCorrect, MayEndAs, OfCalls, main_call, usual_assumptions
 from RattleGuarantees.Proofs.Endings use bad_ending, bad_trace
 from RattleGuaranteesTests.Endings use on_linux, only_safe, request
 from RattleIntegers.Integer use negsuc, pos
@@ -19,6 +20,7 @@ from RattleMachine.Machine use MayEnd, Outcome, returned, stopped
 from RattleMachineTests.Build use at, fn, word, ◌≔◌
 from RattleMachineTests.Run use by_running
 from RattleMachineTests.Script use no_scripts
+from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use none, some
@@ -42,6 +44,22 @@ in_order_of_reply = refl
 
 one_is_a_read : count (λ call. is_named "read" call.request.name) [ wrote, failed ] ≡ 1
 one_is_a_read = refl
+
+-- ---- The calls that a claim to end assumes to return
+
+-- `poll` returns if it only looks. If it waits, it need not. A request has no addresses among its
+-- arguments, so these are a count and a timeout.
+looks_only : usual_assumptions.returns "poll" [ 1, 0 ] ≡ true
+looks_only = refl
+
+may_wait : usual_assumptions.returns "poll" [ 1, 5 ] ≡ false
+may_wait = refl
+
+-- With too few arguments, nothing is known of how long it waits.
+may_wait_for_all_we_know : usual_assumptions.returns "poll" [ 1 ] ≡ false
+may_wait_for_all_we_know = refl
+
+-- ---- What the clauses see
 
 always_sees_both : AfterEachCall (λ calls. calls ≡ [ wrote, failed ]) overlapping
 always_sees_both = inr refl
